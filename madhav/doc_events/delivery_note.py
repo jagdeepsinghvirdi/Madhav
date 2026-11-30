@@ -3354,7 +3354,7 @@ def on_cancel(doc, method=None):
 		return
 
 	release_stock_used_by_delivery_note(doc)
-	restore_released_so_reservations(doc)
+	restored_leftovers = restore_released_so_reservations(doc)
 	# The submit log already reversed exactly what this note delivered
 	# (selling_controller.update_stock_reservation_entries). Undoing again by
 	# batch took back another note's delivery of the same batch (round 4 fix).
@@ -3363,6 +3363,7 @@ def on_cancel(doc, method=None):
 	restore_stock_reservations_after_cancel(doc)
 	update_sales_order_quantities_on_cancel(doc)
 	sync_batch_master_qty_from_delivery(doc)
+	keep_released_weight_taken_by_later_plans(doc, restored_leftovers)
 
 
 def release_stock_used_by_delivery_note(doc):
@@ -5227,9 +5228,15 @@ def release_fully_delivered_so_reservations(doc):
     for so_detail in {r.so_detail for r in doc.items if r.so_detail}:
         names = list(_stuck_sres_for_so_line(so_detail))
         names += [n for n in _sres_with_all_bars_delivered(so_detail) if n not in names]
+        planned = None
         for sre_name in names:
             rec = _release_leftover_on_sre(sre_name)
             if rec:
+                if planned is None:
+                    planned = _line_planned_qty(so_detail)
+                # The line's plan at release: on cancel, a plan made later may
+                # have taken this weight (team feedback 5).
+                rec.update({"so_detail": so_detail, "planned": planned})
                 released.append(rec)
 
     if released:
@@ -5243,7 +5250,12 @@ def release_fully_delivered_so_reservations(doc):
 
 
 def restore_released_so_reservations(doc):
-    """Undo release_fully_delivered_so_reservations for a cancelled DN."""
+    """Undo release_fully_delivered_so_reservations for a cancelled DN.
+
+    Returns what was put back per SRE batch entry, for
+    ``keep_released_weight_taken_by_later_plans`` once the cancel is done.
+    """
+    restored = []
     comments = frappe.get_all(
         "Comment",
         filters={
@@ -5261,18 +5273,115 @@ def restore_released_so_reservations(doc):
         for rec in records:
             if not frappe.db.exists("Stock Reservation Entry", {"name": rec["sre"], "docstatus": 1}):
                 continue
+            entries = []
             for e in rec.get("entries") or []:
-                if frappe.db.exists("Serial and Batch Entry", e["name"]):
-                    frappe.db.set_value(
-                        "Serial and Batch Entry", e["name"], "qty", flt(e["qty"]),
-                        update_modified=False,
-                    )
+                current = frappe.db.get_value("Serial and Batch Entry", e["name"], "qty")
+                if current is None:
+                    continue
+                frappe.db.set_value(
+                    "Serial and Batch Entry", e["name"], "qty", flt(e["qty"]),
+                    update_modified=False,
+                )
+                if flt(e["qty"]) - flt(current) > 1e-9:
+                    entries.append({"name": e["name"], "qty": flt(e["qty"]) - flt(current)})
             frappe.db.set_value(
                 "Stock Reservation Entry", rec["sre"], "reserved_qty", flt(rec["reserved_qty"]),
                 update_modified=False,
             )
             _refresh_sre_totals(rec["sre"])
+            if rec.get("so_detail") and rec.get("planned") is not None and entries:
+                restored.append({
+                    "sre": rec["sre"], "so_detail": rec["so_detail"],
+                    "planned": flt(rec["planned"]), "entries": entries,
+                })
         frappe.delete_doc("Comment", c.name, ignore_permissions=True, force=True)
+    return restored
+
+
+def _line_planned_qty(so_detail):
+    from madhav.madhav.override.production_plan import line_plan_figures
+
+    return line_plan_figures(so_detail).planned
+
+
+def keep_released_weight_taken_by_later_plans(doc, restored):
+    """Do not put back released leftover weight that a later plan has taken.
+
+    Team feedback 5 (30 Nov 2026), SO MU-SO26-00626: a note released the
+    0.01 t its bars did not weigh, a Production Plan then planned 8.01 t
+    (including that 0.01), and cancelling the note put the full reservation
+    back - the 0.01 t was counted twice, in the plan and in the reservation.
+
+    Runs at the end of the cancel, when the line's deliveries and
+    reservations are back to what they were before the note. Bars always
+    come back reserved; only weight is held back, and only up to:
+    - what was released and put back by this cancel,
+    - how much the line's effective plan grew since the release, and
+    - how far the line is now over its order.
+    """
+    if not restored:
+        return
+    from madhav.madhav.override.production_plan import line_plan_figures
+
+    held_back = []
+    by_line = {}
+    for rec in restored:
+        by_line.setdefault(rec["so_detail"], []).append(rec)
+    for so_detail, recs in by_line.items():
+        figures = line_plan_figures(so_detail)
+        over = max(0.0, -flt(figures.uncovered))
+        grown = max(0.0, flt(figures.planned) - min(flt(r["planned"]) for r in recs))
+        to_hold = flt(min(over, grown), 6)
+        if to_hold <= 1e-6:
+            continue
+        for rec in recs:
+            if to_hold <= 1e-6:
+                break
+            taken = 0.0
+            for e in rec["entries"]:
+                row = frappe.db.get_value(
+                    "Serial and Batch Entry", e["name"], ["qty", "delivered_qty"], as_dict=True
+                )
+                if not row:
+                    continue
+                take = flt(min(to_hold - taken, flt(e["qty"]), flt(row.qty) - flt(row.delivered_qty)), 6)
+                if take <= 1e-9:
+                    continue
+                frappe.db.set_value(
+                    "Serial and Batch Entry", e["name"], "qty", flt(row.qty) - take,
+                    update_modified=False,
+                )
+                taken += take
+            if taken <= 1e-9:
+                continue
+            reserved = flt(frappe.db.get_value("Stock Reservation Entry", rec["sre"], "reserved_qty"))
+            frappe.db.set_value(
+                "Stock Reservation Entry", rec["sre"], "reserved_qty", flt(reserved - taken, 6),
+                update_modified=False,
+            )
+            _refresh_sre_totals(rec["sre"])
+            to_hold = flt(to_hold - taken, 6)
+            held_back.append((rec["sre"], taken))
+
+    if held_back:
+        text = ", ".join(f"{flt(q, 3)} t on {sre}" for sre, q in held_back)
+        frappe.get_doc({
+            "doctype": "Comment",
+            "comment_type": "Info",
+            "reference_doctype": "Delivery Note",
+            "reference_name": doc.name,
+            "content": _(
+                "Not reserved again on cancel: {0}. A Production Plan made after this note "
+                "already planned that weight; it stays free on the batch."
+            ).format(text),
+        }).insert(ignore_permissions=True)
+        frappe.msgprint(
+            _(
+                "The bars are reserved again. Leftover weight not reserved again: {0}, "
+                "because a Production Plan made after this note already planned it."
+            ).format(text),
+            alert=True,
+        )
 
 
 @frappe.whitelist()

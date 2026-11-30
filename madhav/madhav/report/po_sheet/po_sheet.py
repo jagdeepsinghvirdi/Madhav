@@ -221,6 +221,40 @@ def get_columns(filters=None):
     return columns
 
 
+def get_line_reservations(sales_order, sales_order_item, fields):
+    """Submitted Stock Reservation Entries of one order line.
+
+    Cancelled ones were counted too (docstatus 1 and 2), adding reservations
+    that no longer exist to Clearance (team feedback 5, 30 Nov 2026).
+    """
+    return frappe.get_all(
+        "Stock Reservation Entry",
+        filters={
+            "voucher_type": "Sales Order",
+            "voucher_no": sales_order,
+            "voucher_detail_no": sales_order_item,
+            "docstatus": 1,
+        },
+        fields=fields,
+    )
+
+
+def get_line_dispatch(sales_order_item):
+    """(pieces, qty) invoiced against one order line, from submitted Sales Invoices.
+
+    Was matched by order + item code, so an order with the same item on two
+    lines (two lengths) showed the dispatch of both on each line, and draft
+    and cancelled invoices counted (team feedback 5, 30 Nov 2026). Returns
+    carry negative qty and net off.
+    """
+    rows = frappe.get_all(
+        "Sales Invoice Item",
+        filters={"so_detail": sales_order_item, "docstatus": 1},
+        fields=["qty", "pieces"],
+    )
+    return sum(flt(d.pieces) for d in rows), sum(flt(d.qty) for d in rows)
+
+
 def get_sle_by_batch(item_code, batch_no):
     """
     Get Stock Ledger Entries for a batch.
@@ -473,15 +507,8 @@ def get_data(filters):
 
                 clearence = flt(soi.stock_reserved_qty)
 
-                sre_rows = frappe.get_all(
-                    "Stock Reservation Entry",
-                    filters={
-                        "voucher_type": "Sales Order",
-                        "voucher_no": so.name,
-                        "voucher_detail_no": soi.name,
-                        "docstatus": ["in", [1, 2]]
-                    },
-                    fields=["name", "reserved_qty", "delivered_qty", "warehouse"]
+                sre_rows = get_line_reservations(
+                    so.name, soi.name, ["name", "reserved_qty", "delivered_qty", "warehouse"]
                 )
 
                 if not clearence:
@@ -667,16 +694,7 @@ def get_data(filters):
                 # Clearence should only be for non-rejected stock
                 clearence = ready_weight - after_clr_rejected
 
-                sre_rows = frappe.get_all(
-                    "Stock Reservation Entry",
-                    filters={
-                        "voucher_type": "Sales Order",
-                        "voucher_no": so.name,
-                        "voucher_detail_no": soi.name,
-                        "docstatus": ["in", [1, 2]]
-                    },
-                    fields=["name", "reserved_qty", "warehouse"]
-                )
+                sre_rows = get_line_reservations(so.name, soi.name, ["name", "reserved_qty", "warehouse"])
 
                 sre_qty_by_warehouse = {}
 
@@ -759,14 +777,7 @@ def get_data(filters):
 
             grade, section = get_grade_and_section(soi.item_code, soi.item_name)
 
-            si_items = frappe.get_all(
-                "Sales Invoice Item",
-                filters={"sales_order": so.name, "item_code": soi.item_code},
-                fields=["qty", "pieces"]
-            )
-
-            dispatch_pcs = sum(flt(d.pieces) for d in si_items)
-            dispatch_weight = sum(flt(d.qty) for d in si_items)
+            dispatch_pcs, dispatch_weight = get_line_dispatch(soi.name)
 
             balance_pcs = total_pcs - dispatch_pcs
             balance_weight = total_weight - dispatch_weight
@@ -779,15 +790,6 @@ def get_data(filters):
             # APPEND DATA
             # -----------------------------------
             if soi.is_manufacture and show_batch_wise_flag and matching_pwo_rows:
-
-                # ============================================
-                # DIAGNOSTIC: Show warehouse mismatch
-                # ============================================
-                frappe.msgprint({
-                    "SO Warehouse": soi.warehouse,
-                    "Reserved Map": str(sre_qty_by_warehouse),
-                    "PWO Warehouse Map": str(pwo_warehouse_map)
-                })
 
                 # ============================================
                 # FIX: Track remaining reserved qty per ACTUAL

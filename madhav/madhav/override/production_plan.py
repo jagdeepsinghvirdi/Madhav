@@ -271,16 +271,29 @@ def pending_for_new_production_plan(
 	SO 100, no PP, 20 delivered from stock      -> 80.
 	SO 10, PP 5.98, 6.435 produced and reserved   -> 3.565.
 	"""
-	delivered_outside_bwrt = max(0, flt(delivered) - flt(bwrt_delivered))
 	return max(
 		0,
-		flt(
-			flt(so_qty)
-			- max(flt(production_plan_qty), delivered_outside_bwrt + flt(production_open))
-			- flt(bwrt_open)
-			- flt(bwrt_delivered),
-			6,
+		uncovered_for_production_plan(
+			so_qty, production_plan_qty, delivered, bwrt_open, bwrt_delivered, production_open
 		),
+	)
+
+
+def uncovered_for_production_plan(
+	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0
+):
+	"""``pending_for_new_production_plan`` before it is clamped at 0.
+
+	A negative result is how far plans, deliveries and reservations together
+	go beyond the order line.
+	"""
+	delivered_outside_bwrt = max(0, flt(delivered) - flt(bwrt_delivered))
+	return flt(
+		flt(so_qty)
+		- max(flt(production_plan_qty), delivered_outside_bwrt + flt(production_open))
+		- flt(bwrt_open)
+		- flt(bwrt_delivered),
+		6,
 	)
 
 
@@ -328,13 +341,39 @@ def get_remaining_unreserved_stock_qty(sales_order_item):
 	)
 	if not so_item:
 		return 0
+	return max(0, line_plan_figures(sales_order_item, so_item).uncovered)
+
+
+def line_plan_figures(sales_order_item, so_item=None):
+	"""Effective planned qty of an SO line and what is still uncovered.
+
+	``uncovered`` is not clamped: below 0 means the line's plans, deliveries
+	and reservations together exceed the order (used when a Delivery Note
+	cancel would put back weight a later Production Plan already took).
+	"""
+	if so_item is None:
+		so_item = frappe.db.get_value(
+			"Sales Order Item",
+			sales_order_item,
+			[
+				"stock_qty",
+				"qty",
+				"conversion_factor",
+				"delivered_qty",
+				"production_plan_qty",
+				"production_plan_pieces",
+			],
+			as_dict=True,
+		)
+	if not so_item:
+		return frappe._dict(planned=0.0, uncovered=0.0)
 	conversion_factor = flt(so_item.conversion_factor) or 1
 	# Planned production that Work Orders released (closed / cancelled) or
 	# that a Party Transfer gave to another order no longer covers this line.
 	effective_planned = get_effective_planned(
 		sales_order_item, so_item.production_plan_qty, so_item.production_plan_pieces
 	).qty
-	return pending_for_new_production_plan(
+	uncovered = uncovered_for_production_plan(
 		flt(so_item.stock_qty) or flt(so_item.qty) * conversion_factor,
 		effective_planned,
 		flt(so_item.delivered_qty) * conversion_factor,
@@ -342,6 +381,7 @@ def get_remaining_unreserved_stock_qty(sales_order_item):
 		get_bwrt_delivered_qty(sales_order_item),
 		production_open=get_production_coverage(sales_order_item)[0],
 	)
+	return frappe._dict(planned=flt(effective_planned, 6), uncovered=uncovered)
 
 
 def get_remaining_pieces_for_new_production_plan(sales_order_item, so_pieces, production_plan_pieces):
