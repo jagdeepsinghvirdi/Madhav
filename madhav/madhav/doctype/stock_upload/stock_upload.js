@@ -2,6 +2,12 @@
 // For license information, please see license.txt
 
 frappe.ui.form.on("Stock Upload", {
+    setup: function (frm) {
+        // Cancelling the upload cancels its reservations and its Material Receipt
+        // itself; the form's Cancel All must not cancel the reservations first.
+        frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"];
+    },
+
     read_file: function (frm) {
         if (!frm.doc.upload_file) {
             frappe.msgprint(__("Please attach the file first."));

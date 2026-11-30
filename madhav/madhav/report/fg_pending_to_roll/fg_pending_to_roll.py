@@ -32,8 +32,8 @@ def get_columns():
 		{"label": "Sales Order", "fieldname": "sales_order", "fieldtype": "Link", "options": "Sales Order", "width": 140},
 		{"label": "Party Name", "fieldname": "party_name", "fieldtype": "Data", "width": 200},
 		{"label": "Customer PO No.", "fieldname": "po_no", "fieldtype": "Data", "width": 120},
-		{"label": "SO Length", "fieldname": "length", "fieldtype": "Float", "precision": 2, "width": 90},
+		{"label": "SO Length", "fieldname": "length", "fieldtype": "Data", "width": 90},
 		{"label": "Delivery Date", "fieldname": "delivery_date", "fieldtype": "Date", "width": 100},
-		{"label": "Pending To Ready Pcs", "fieldname": "pending_pcs", "fieldtype": "Float", "precision": 0, "width": 120},
+		{"label": "Pending To Ready Pcs", "fieldname": "pending_pcs", "fieldtype": "Int", "width": 120},
 		{"label": "Pending To Ready Weight", "fieldname": "pending_weight", "fieldtype": "Float", "precision": 3, "width": 140},
 	]

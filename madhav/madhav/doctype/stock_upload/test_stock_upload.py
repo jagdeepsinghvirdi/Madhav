@@ -68,3 +68,18 @@ class TestStagedOverflow(FrappeTestCase):
 			self.assertEqual(doc._staged_overflow("SO-1", {"L1": 3.5}), 1.5)
 			self.assertEqual(doc._staged_overflow("SO-2", {"L1": 3.5}), 0)  # another order's line
 		self.assertEqual(doc._staged_overflow("SO-1", {}), 0)
+
+
+class TestCancelFromTheForm(FrappeTestCase):
+	def test_own_reservations_do_not_block_cancel(self):
+		# Cancel All on the form cancelled the reservation first, which its link to
+		# the still-submitted upload refused (demo, 30 Nov 2026).
+		doc = frappe.new_doc("Stock Upload")
+		doc.before_cancel()
+		self.assertIn("Stock Reservation Entry", doc.ignore_linked_doctypes)
+
+	def test_form_leaves_reservations_out_of_cancel_all(self):
+		import os
+
+		js = open(os.path.join(os.path.dirname(su.__file__), "stock_upload.js")).read()
+		self.assertIn('ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"]', js)

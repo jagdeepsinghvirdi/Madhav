@@ -403,6 +403,11 @@ class StockUpload(Document):
 			wide=True,
 		)
 
+	def before_cancel(self):
+		# The reservations (and the Material Receipt) are cancelled in
+		# on_cancel; their links to this upload must not block it first.
+		self.ignore_linked_doctypes = ["Stock Reservation Entry", "Stock Entry"]
+
 	def on_cancel(self):
 		for name in frappe.get_all(
 			"Stock Reservation Entry",

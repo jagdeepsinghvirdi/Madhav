@@ -84,11 +84,16 @@ def pending_to_roll(lines):
             out.append(frappe._dict(
                 section=section, grade=grade, indent=1, is_group=0,
                 sales_order=r.get("sales_order"), party_name=r.get("party_name"),
-                po_no=r.get("po_no"), length=r.get("length"), delivery_date=r.get("delivery_date"),
+                po_no=r.get("po_no"), length=_length_text(r.get("length")), delivery_date=r.get("delivery_date"),
                 pending_pcs=max(0, flt(r.get("pending_ready_pc"))),
                 pending_weight=flt(r.get("pending_ready_weight")),
             ))
     return out
+
+
+def _length_text(length):
+    """Line length as text, so size + grade rows show it blank rather than 0.00."""
+    return f"{flt(length):.2f}" if flt(length) else ""
 
 
 def pending_orders(lines):
