@@ -1,0 +1,217 @@
+{
+ "actions": [],
+ "creation": "2026-11-30 19:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "customer",
+  "customer_name",
+  "po_no",
+  "sales_order",
+  "item_code",
+  "item_name",
+  "column_break_a",
+  "length",
+  "assorted_length",
+  "pieces",
+  "qty",
+  "warehouse",
+  "section_weight",
+  "rate",
+  "section_break_result",
+  "result",
+  "sales_order_item",
+  "reserve_qty",
+  "reserve_pieces",
+  "column_break_b",
+  "for_mill_qty",
+  "for_mill_pieces",
+  "batch_no",
+  "for_mill_batch_no",
+  "stock_reservation_entry"
+ ],
+ "fields": [
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer ID",
+   "options": "Customer",
+   "in_list_view": 0
+  },
+  {
+   "fieldname": "customer_name",
+   "fieldtype": "Data",
+   "label": "Customer Name"
+  },
+  {
+   "fieldname": "po_no",
+   "fieldtype": "Data",
+   "label": "Customer PO Number"
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item Code",
+   "options": "Item",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_a",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "length",
+   "fieldtype": "Float",
+   "label": "Length",
+   "precision": "2",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "assorted_length",
+   "fieldtype": "Data",
+   "label": "Assorted Length"
+  },
+  {
+   "fieldname": "pieces",
+   "fieldtype": "Int",
+   "label": "Pcs",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "label": "Quantity (MT)",
+   "precision": "3",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "warehouse",
+   "fieldtype": "Link",
+   "label": "Warehouse",
+   "options": "Warehouse",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_weight",
+   "fieldtype": "Float",
+   "label": "Section Weight",
+   "precision": "3"
+  },
+  {
+   "fieldname": "rate",
+   "fieldtype": "Currency",
+   "label": "Rate"
+  },
+  {
+   "fieldname": "section_break_result",
+   "fieldtype": "Section Break",
+   "label": "Result"
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Small Text",
+   "label": "Result",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 3,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "sales_order_item",
+   "fieldtype": "Data",
+   "label": "Sales Order Item",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "reserve_qty",
+   "fieldtype": "Float",
+   "label": "Reserve Qty",
+   "precision": "3",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "reserve_pieces",
+   "fieldtype": "Int",
+   "label": "Reserve Pcs",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "column_break_b",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "for_mill_qty",
+   "fieldtype": "Float",
+   "label": "To For Mill Qty",
+   "precision": "3",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "for_mill_pieces",
+   "fieldtype": "Int",
+   "label": "To For Mill Pcs",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "batch_no",
+   "fieldtype": "Link",
+   "label": "Batch",
+   "options": "Batch",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "for_mill_batch_no",
+   "fieldtype": "Link",
+   "label": "For Mill Batch",
+   "options": "Batch",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "stock_reservation_entry",
+   "fieldtype": "Link",
+   "label": "Stock Reservation Entry",
+   "options": "Stock Reservation Entry",
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "istable": 1,
+ "links": [],
+ "modified": "2026-11-30 19:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Madhav",
+ "name": "Stock Upload Item",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

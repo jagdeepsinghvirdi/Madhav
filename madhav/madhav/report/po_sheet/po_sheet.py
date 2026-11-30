@@ -8,6 +8,37 @@ def execute(filters=None):
     return columns, data
 
 
+SORT_BY_ORDER_NO = "Sales Order No"
+SORT_BY_ORDER_DATE = "Sales Order Date"
+
+
+def line_is_complete(row):
+    """Complete order line: nothing left to dispatch, or the order is Completed / Closed.
+
+    Team (SO Itemized Status, 30 Nov 2026): the Complete filter shows lines
+    with 0 balance pieces and qty.
+    """
+    if row.get("so_status") in ("Completed", "Closed"):
+        return True
+    return flt(row.get("balance_pcs")) <= 0 and flt(row.get("balance_weight")) <= 0.0005
+
+
+def filter_by_order_status(data, order_status):
+    """order_status: "Complete", "Incomplete", or blank for all lines."""
+    if order_status == "Complete":
+        return [r for r in data if line_is_complete(r)]
+    if order_status == "Incomplete":
+        return [r for r in data if not line_is_complete(r)]
+    return data
+
+
+def order_by_for(sort_by):
+    """Sales Order sort for the report: by order date (then number), or by order number."""
+    if sort_by == SORT_BY_ORDER_NO:
+        return "name asc"
+    return "transaction_date asc, name asc"
+
+
 def get_columns(filters=None):
     filters = filters or {}
     show_batch_wise_flag = filters.get("show_batch_wise")
@@ -240,19 +271,56 @@ def get_line_reservations(sales_order, sales_order_item, fields):
 
 
 def get_line_dispatch(sales_order_item):
-    """(pieces, qty) invoiced against one order line, from submitted Sales Invoices.
+    """(pieces, qty) dispatched against one order line.
 
-    Was matched by order + item code, so an order with the same item on two
-    lines (two lengths) showed the dispatch of both on each line, and draft
-    and cancelled invoices counted (team feedback 5, 30 Nov 2026). Returns
-    carry negative qty and net off.
+    Delivery Notes of the line, plus invoices of the line that moved stock
+    themselves (Update Stock, not made from a Delivery Note). Returns carry
+    negative qty and net off.
+
+    Dispatch was taken from Sales Invoices: first by order + item code (both
+    lines of the same item showed both lines' dispatch), then by the invoice's
+    order line. But almost no invoice carries its order line: Nov 2026, 7 of
+    1,321 invoice items did, against 277 of 332 Delivery Note items. Qty is
+    the weight that left the yard, the same figure as the line's Delivered
+    Qty (team feedback 5, 30 Nov 2026).
     """
+    if not sales_order_item:
+        return 0, 0
     rows = frappe.get_all(
-        "Sales Invoice Item",
+        "Delivery Note Item",
         filters={"so_detail": sales_order_item, "docstatus": 1},
         fields=["qty", "pieces"],
     )
+    invoice_rows = frappe.get_all(
+        "Sales Invoice Item",
+        filters={"so_detail": sales_order_item, "docstatus": 1},
+        fields=["qty", "pieces", "parent", "dn_detail", "delivery_note"],
+    )
+    invoice_rows = [r for r in invoice_rows if not r.dn_detail and not r.delivery_note]
+    if invoice_rows:
+        stock_invoices = set(
+            frappe.get_all(
+                "Sales Invoice",
+                filters={"name": ["in", list({r.parent for r in invoice_rows})], "update_stock": 1},
+                pluck="name",
+            )
+        )
+        rows += [r for r in invoice_rows if r.parent in stock_invoices]
     return sum(flt(d.pieces) for d in rows), sum(flt(d.qty) for d in rows)
+
+
+def reserved_qty_by_warehouse(sre_rows):
+    """Reserved qty of a line's reservations, per warehouse; each counted once.
+
+    The trading branch added each reservation twice: its total, then again
+    batch by batch, so Clearance could show up to double the reserved weight
+    (team feedback 5, 30 Nov 2026).
+    """
+    out = {}
+    for sre in sre_rows:
+        wh = sre.warehouse or ""
+        out[wh] = out.get(wh, 0) + flt(sre.reserved_qty)
+    return out
 
 
 def get_sle_by_batch(item_code, batch_no):
@@ -389,13 +457,22 @@ def get_data(filters):
     if filters.get("po_no"):
         so_filters["po_no"] = ["like", f"%{filters.get('po_no')}%"]
 
+    if filters.get("submitted_only"):
+        so_filters["docstatus"] = 1
+
+    if filters.get("order_status") == "Incomplete" or filters.get("skip_closed_orders"):
+        # Completed / Closed orders are always complete; skip them early.
+        so_filters["status"] = ["not in", ["Completed", "Closed"]]
+
     sales_orders = frappe.get_all(
         "Sales Order",
         filters=so_filters,
         fields=[
             "name", "customer", "customer_name", "po_no",
-            "po_date", "delivery_date", "customer_address"
-        ]
+            "po_date", "delivery_date", "customer_address",
+            "transaction_date", "status"
+        ],
+        order_by=order_by_for(filters.get("sort_by")),
     )
 
     data = []
@@ -514,13 +591,7 @@ def get_data(filters):
                 if not clearence:
                     clearence = sum(flt(sre.reserved_qty) for sre in sre_rows)
 
-                sre_qty_by_warehouse = {}
-                if sre_rows:
-                    for sre in sre_rows:
-                        wh = sre.warehouse or ""
-                        if wh not in sre_qty_by_warehouse:
-                            sre_qty_by_warehouse[wh] = 0
-                        sre_qty_by_warehouse[wh] += flt(sre.reserved_qty)
+                sre_qty_by_warehouse = reserved_qty_by_warehouse(sre_rows)
 
 
                 if all_wo_names:
@@ -695,23 +766,7 @@ def get_data(filters):
                 clearence = ready_weight - after_clr_rejected
 
                 sre_rows = get_line_reservations(so.name, soi.name, ["name", "reserved_qty", "warehouse"])
-
-                sre_qty_by_warehouse = {}
-
-                for sre in sre_rows:
-                    wh = sre.warehouse or ""
-                    sre_qty_by_warehouse[wh] = sre_qty_by_warehouse.get(wh, 0) + flt(sre.reserved_qty)
-
-                    try:
-                        sre_doc = frappe.get_doc("Stock Reservation Entry", sre.name)
-                        if hasattr(sre_doc, "sb_entries"):
-                            for sb in sre_doc.sb_entries:
-                                wh = sb.warehouse or wh
-                                sre_qty_by_warehouse[wh] = (
-                                    sre_qty_by_warehouse.get(wh, 0) + flt(sb.qty)
-                                )
-                    except Exception:
-                        pass
+                sre_qty_by_warehouse = reserved_qty_by_warehouse(sre_rows)
 
                 all_batches = []
                 all_lengths = []
@@ -872,6 +927,9 @@ def get_data(filters):
                         "customer": so.customer,
                         "party_name": so.customer_name,
                         "sales_order": so.name,
+                        "so_status": so.status,
+                        "so_date": so.transaction_date,
+                        "item_name": soi.item_name,
                         "grade": grade,
                         "po_no": so.po_no,
                         "section": section,
@@ -959,6 +1017,9 @@ def get_data(filters):
                     "customer": so.customer,
                     "party_name": so.customer_name,
                     "sales_order": so.name,
+                    "so_status": so.status,
+                    "so_date": so.transaction_date,
+                    "item_name": soi.item_name,
                     "grade": grade,
                     "po_no": so.po_no,
                     "section": section,
@@ -990,7 +1051,7 @@ def get_data(filters):
                     "warehouse": warehouse_display,
                 })
 
-    return data
+    return filter_by_order_status(data, filters.get("order_status"))
 
 
 def get_grade_and_section(item_code, item_name):

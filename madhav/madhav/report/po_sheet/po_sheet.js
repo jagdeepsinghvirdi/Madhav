@@ -56,6 +56,41 @@ frappe.query_reports["PO Sheet"] = {
             "label": "Show Batch Wise",
             "fieldtype": "Check",
             "default": 0
+        },
+        {
+            fieldname: "order_status",
+            label: __("Order Status"),
+            fieldtype: "Select",
+            options: ["", "Incomplete", "Complete"],
+            description: __("Complete: nothing left to dispatch, or the order is Completed / Closed"),
+        },
+        {
+            fieldname: "sort_by",
+            label: __("Sort By"),
+            fieldtype: "Select",
+            options: ["Sales Order Date", "Sales Order No"],
+            default: "Sales Order Date",
         }
-    ]
+    ],
+
+    onload: function (report) {
+        // Team (30 Nov 2026): open these two from the PO Sheet, with its filters.
+        ["FG Pending To Roll", "Pending Sales Order Sheet"].forEach(function (name) {
+            report.page.add_inner_button(__(name), function () {
+                madhav_open_from_po_sheet(name, report.get_filter_values());
+            }, __("Open"));
+        });
+    }
 };
+
+function madhav_open_from_po_sheet(report_name, values) {
+    const keep = ["type", "sales_order", "from_date", "to_date", "party_name", "item_code", "po_no", "order_status"];
+    const filters = {};
+    keep.forEach(function (key) {
+        const v = values[key];
+        if (v && !(Array.isArray(v) && !v.length)) {
+            filters[key] = v;
+        }
+    });
+    frappe.set_route("query-report", report_name, filters);
+}

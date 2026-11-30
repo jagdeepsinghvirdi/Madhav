@@ -18,3 +18,4 @@ madhav.patches.v1_0.party_transfer_reports_no_total
 madhav.patches.v1_0.recount_sales_order_work_order_qty
 madhav.patches.v1_0.work_order_pending_qty_recount
 madhav.patches.v1_0.delivery_note_invoice_qty_totals
+madhav.patches.v1_0.work_order_planned_qty_from_pp
