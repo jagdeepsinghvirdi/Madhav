@@ -27,6 +27,15 @@ from frappe.utils import cint, flt
 LENGTH_MATCH = 0.005  # metres: "same length" to the centimetre
 EPS = 0.0005
 
+# Size (tested 2 Dec 2026 with the whole stock, 3,590 rows): Submit takes
+# about 0.15 s and 32 writes a row, Cancel 0.11 s and 21 writes, so above
+# QUEUE_ABOVE_ROWS both run as a background job, like ERPNext's Stock
+# Reconciliation. MAX_ROWS keeps one upload to a few minutes of locks and far
+# below Frappe's 200,000 writes in one action; split bigger files.
+QUEUE_ABOVE_ROWS = 100
+MAX_ROWS = 2000
+JOB_TIMEOUT = 2 * 60 * 60  # below Frappe's 3-hour document lock
+
 # Normalised column heading -> row field. Headings of Stock Report-Sales and
 # of the team's own stock report.
 HEADINGS = {
@@ -91,6 +100,10 @@ def parse_rows(rows):
 				row[key] = str(row[key]).strip()
 		for key in ("length", "qty", "section_weight", "rate"):
 			row[key] = flt(row.get(key))
+		# The row keeps 3 decimals of length, as order lines do (11.725 m). The
+		# preview must match what is saved, or a row shown as reserved goes to
+		# For Mill on Submit.
+		row["length"] = flt(row["length"], 3)
 		row["pieces"] = cint(flt(row.get("pieces")))
 		out.append(row)
 	return out
@@ -126,11 +139,48 @@ def whole_bars(qty, pieces, fit_qty):
 
 
 class StockUpload(Document):
+	def onload(self):
+		self.set_onload("queued", bool(self.creation and self.is_locked))
+
 	def validate(self):
+		self._check_size(len(self.items))
 		self.plan_rows()
-		if getattr(self, "_action", None) == "submit" and self.error_rows:
+		if getattr(self, "_action", None) == "submit":
+			self._check_error_rows()
+
+	def _check_size(self, rows):
+		if rows > MAX_ROWS:
+			frappe.throw(
+				_("The file has {0} rows; one Stock Upload takes at most {1}. Split it into files of {1} rows or fewer, for example by warehouse.").format(rows, MAX_ROWS),
+				title=_("File too large"),
+			)
+
+	def _check_error_rows(self):
+		if self.error_rows:
 			bad = [f"Row {r.idx}: {r.result}" for r in self.items if (r.result or "").startswith("Error")]
 			frappe.throw(_("Please correct these rows first:") + "<br>" + "<br>".join(bad[:30]))
+
+	def submit(self):
+		if len(self.items) <= QUEUE_ABOVE_ROWS:
+			return self._submit()
+		# Checked here so errors show at once, not in the job.
+		self._check_size(len(self.items))
+		self.plan_rows()
+		self._check_error_rows()
+		frappe.msgprint(
+			_("Submitting {0} rows in the background. You can leave this page; the form updates when it is done.").format(len(self.items)),
+			indicator="blue", alert=True,
+		)
+		self.queue_action("submit", queue="long", timeout=JOB_TIMEOUT)
+
+	def cancel(self):
+		if len(self.items) <= QUEUE_ABOVE_ROWS:
+			return self._cancel()
+		frappe.msgprint(
+			_("Cancelling in the background. You can leave this page; the form updates when it is done."),
+			indicator="blue", alert=True,
+		)
+		self.queue_action("cancel", queue="long", timeout=JOB_TIMEOUT)
 
 	@frappe.whitelist()
 	def read_file(self):
@@ -139,6 +189,7 @@ class StockUpload(Document):
 		rows = parse_rows(read_sheet(self.upload_file))
 		if not rows:
 			frappe.throw(_("The file has no rows with an Item Code."))
+		self._check_size(len(rows))
 		self.set("items", [])
 		for row in rows:
 			self.append("items", row)

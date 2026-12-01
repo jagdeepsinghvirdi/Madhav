@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import flt
 
 from madhav.madhav.doctype.stock_upload import stock_upload as su
 
@@ -83,3 +84,99 @@ class TestCancelFromTheForm(FrappeTestCase):
 
 		js = open(os.path.join(os.path.dirname(su.__file__), "stock_upload.js")).read()
 		self.assertIn('ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"]', js)
+
+
+COMPANY = "MADHAV UDYOG PRIVATE LIMITED"
+FG = "Finished Goods RD - MUPL"
+FM = "For Mill (EXTRA) - MUPL"
+
+
+def new_upload(rows):
+	d = frappe.new_doc("Stock Upload")
+	d.company, d.posting_date, d.branch = COMPANY, frappe.utils.today(), "Rolling Division"
+	d.cost_center, d.for_mill_warehouse = "Rolling Division - MUPL", FM
+	for r in rows:
+		d.append("items", dict({"warehouse": FG, "rate": 50000, "pieces": 10, "section_weight": 30}, **r))
+	return d
+
+
+class TestLengthKeepsThreeDecimals(FrappeTestCase):
+	"""Full-size test (2 Dec 2026): 19 % of order lines have a 3-decimal length.
+	The row kept 2, so a row the preview reserved went to For Mill on Submit."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_parse_keeps_three_decimals(self):
+		rows = su.parse_rows([["Item Code", "Length", "Quantity (MT)", "Pcs"], ["FG1", 11.725, 1, 4]])
+		self.assertEqual(rows[0]["length"], 11.725)
+		self.assertEqual(frappe.get_meta("Stock Upload Item").get_field("length").precision, "3")
+
+	def test_saved_row_still_reserves_on_a_three_decimal_line(self):
+		from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import get_so_line_allowance
+
+		lines = frappe.db.sql(
+			"""select soi.name, soi.parent so, soi.item_code, soi.length_size, so.customer
+			from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
+			join tabItem i on i.name = soi.item_code
+			where so.docstatus = 1 and so.status = 'To Deliver and Bill' and i.has_batch_no = 1
+				and i.create_new_batch = 1 and round(soi.length_size, 2) != soi.length_size
+				and abs(round(soi.length_size, 2) - soi.length_size) >= 0.004
+				and (select count(*) from `tabSales Order Item` x where x.parent = soi.parent
+					and x.item_code = soi.item_code and abs(x.length_size - soi.length_size) < 0.01) = 1
+			order by so.transaction_date desc""",
+			as_dict=True,
+		)
+		line = next((l for l in lines if get_so_line_allowance(l.so, l.name) >= 1), None)
+		if not line:
+			self.skipTest("no open line with a 3-decimal length and room on this site")
+		d = new_upload([dict(sales_order=line.so, customer=line.customer, item_code=line.item_code,
+			length=line.length_size, qty=0.5)])
+		d.insert()
+		d.reload()
+		self.assertAlmostEqual(d.items[0].length, flt(line.length_size), places=3)
+		self.assertEqual(d.items[0].sales_order_item, line.name, d.items[0].result)
+
+
+class TestBackgroundSubmit(FrappeTestCase):
+	"""Above QUEUE_ABOVE_ROWS rows, Submit and Cancel run as a background job."""
+
+	def doc(self, n, errors=False):
+		d = new_upload([dict(item_code="FG1", qty=1) for _ in range(n)])
+		d.name, d.creation = "STU-TEST", frappe.utils.now()
+		d.plan_rows = lambda: setattr(d, "error_rows", 1 if errors else 0)
+		return d
+
+	def test_large_upload_is_queued(self):
+		d = self.doc(su.QUEUE_ABOVE_ROWS + 1)
+		with patch.object(su.StockUpload, "queue_action") as queue, patch.object(su.StockUpload, "_submit") as now:
+			d.submit()
+		queue.assert_called_once_with("submit", queue="long", timeout=su.JOB_TIMEOUT)
+		now.assert_not_called()
+
+	def test_small_upload_submits_at_once(self):
+		d = self.doc(su.QUEUE_ABOVE_ROWS)
+		with patch.object(su.StockUpload, "queue_action") as queue, patch.object(su.StockUpload, "_submit") as now:
+			d.submit()
+		now.assert_called_once()
+		queue.assert_not_called()
+
+	def test_errors_show_before_queueing(self):
+		d = self.doc(su.QUEUE_ABOVE_ROWS + 1, errors=True)
+		d.items[0].result = "Error: unknown item"
+		with patch.object(su.StockUpload, "queue_action") as queue:
+			with self.assertRaises(frappe.ValidationError):
+				d.submit()
+		queue.assert_not_called()
+
+	def test_large_cancel_is_queued(self):
+		d = self.doc(su.QUEUE_ABOVE_ROWS + 1)
+		with patch.object(su.StockUpload, "queue_action") as queue, patch.object(su.StockUpload, "_cancel") as now:
+			d.cancel()
+		queue.assert_called_once_with("cancel", queue="long", timeout=su.JOB_TIMEOUT)
+		now.assert_not_called()
+
+	def test_file_above_the_limit_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			self.doc(su.MAX_ROWS + 1).validate()
+		self.assertLess(su.JOB_TIMEOUT, 3 * 60 * 60)  # Frappe's document lock expires after 3 h
