@@ -1051,7 +1051,19 @@ def get_data(filters):
                     "warehouse": warehouse_display,
                 })
 
+    for row in data:
+        clear_pending_production_of_finished_order(row)
     return filter_by_order_status(data, filters.get("order_status"))
+
+
+def clear_pending_production_of_finished_order(row):
+    """A Completed / Closed order needs no more production (team, Observation
+    7): Pending To Ready is 0. Ready, Dispatch and Balance are left as they are."""
+    if row.get("so_status") in ("Completed", "Closed"):
+        row["pending_ready_pc"] = 0
+        row["pending_ready_weight"] = 0
+        row["after_mfg"] = 0
+    return row
 
 
 def get_grade_and_section(item_code, item_name):

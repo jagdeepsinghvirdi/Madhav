@@ -9,6 +9,7 @@ from frappe.utils import now, nowdate, nowtime
 from frappe.utils import flt, cint
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_available_qty_to_reserve
 from madhav.madhav.utils.stock_piece_utils import absorb_rounding_dust
+from madhav.api import FINISHED_ORDER_STATUSES
 
 # Finished output is treated as 97.5% of input. Required RM is therefore
 # (Total Work Order Qty + Scrap Qty) / 0.975; entered RM must be >= that.
@@ -1296,6 +1297,19 @@ class FinishWorkOrder(Document):
                             "Row {0}: Work Order {1} is Stopped. Re-open it, or remove this row."
                         ).format(pwo.idx, frappe.bold(pwo.work_order)),
                         title=frappe._("Stopped Work Order"),
+                    )
+                    continue
+                # Nor at a finished order (team, Observation 7): its Work
+                # Orders are not production any more.
+                order = pwo.sales_order or frappe.db.get_value("Work Order", pwo.work_order, "sales_order")
+                order_status = frappe.db.get_value("Sales Order", order, "status") if order else None
+                if not cint(pwo.make_it_unplanned) and order_status in FINISHED_ORDER_STATUSES:
+                    self._collect_save_error(
+                        frappe._(
+                            "Row {0}: Sales Order {1} of Work Order {2} is {3}. Remove this row, "
+                            "or re-open the order first."
+                        ).format(pwo.idx, frappe.bold(order), frappe.bold(pwo.work_order), order_status),
+                        title=frappe._("Finished Sales Order"),
                     )
                     continue
 

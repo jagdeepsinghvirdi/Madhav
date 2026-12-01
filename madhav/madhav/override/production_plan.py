@@ -27,6 +27,8 @@ from madhav.madhav.utils.production_demand import (
 
 
 INCHES_PER_METER = 39.37
+# Orders Get Sales Orders, the order picker and Get Items leave out.
+ORDER_STATUSES_NOT_TO_PLAN = ("Stopped", "Closed", "Completed")
 
 
 @contextmanager
@@ -498,6 +500,12 @@ class CustomProductionPlan(ERPNextProductionPlan):
 			)
 
 		so_list = self.get_so_mr_list("sales_order", "sales_orders")
+		# A finished order is never planned (team, Observation 7), even when a
+		# plan saved earlier still lists it.
+		so_list = [
+			so for so in so_list
+			if frappe.db.get_value("Sales Order", so, "status") not in ORDER_STATUSES_NOT_TO_PLAN
+		] or [""]
 
 		bom = frappe.qb.DocType("BOM")
 		so_item = frappe.qb.DocType("Sales Order Item")
@@ -771,7 +779,7 @@ def custom_get_sales_orders(self):
 		.distinct()
 		.where(
 			(so.docstatus == 1)
-			& (so.status.notin(["Stopped", "Closed", "Completed"]))
+			& (so.status.notin(list(ORDER_STATUSES_NOT_TO_PLAN)))
 			& (so.company == self.company)
 			& open_to_plan
 			# Fully delivered lines have nothing left to produce.
@@ -863,6 +871,9 @@ def sales_order_query(doctype=None, txt=None, searchfield=None, start=None, page
 		.select(table.parent)
 		.distinct()
 		.where(open_to_plan & (table.docstatus == 1))
+		# Same orders as Get Sales Orders: a finished order is not planned
+		# (team, Observation 7). validate_sales_orders uses this query too.
+		.where(so_table.status.notin(list(ORDER_STATUSES_NOT_TO_PLAN)))
 	)
 	if filters.get("company"):
 		query = query.where(so_table.company == filters.get("company"))

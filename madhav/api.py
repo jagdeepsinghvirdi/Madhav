@@ -15,6 +15,10 @@ from erpnext.stock.get_item_details import get_conversion_factor
 from erpnext.buying.utils import update_last_purchase_rate
 from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 
+# Sales Order statuses whose Work Orders are no longer production
+# (team, Observation 7). As SQL: "('Closed', 'Completed')".
+FINISHED_ORDER_STATUSES = ("Closed", "Completed")
+
 
 @frappe.whitelist()
 def get_so_item_pieces_and_length(so_detail: str):
@@ -1012,6 +1016,9 @@ def populate_pending_work_orders(filters=None):
     # unmade quantity back to planning, so it is made on a new plan's Work
     # Order and must not be fetched twice.
     conditions.append("wo.status NOT IN ('Draft', 'Completed', 'Cancelled', 'Closed', 'Stopped')")
+    # Work Orders of a finished order are not production (team, Observation 7,
+    # 30 Nov 2026). Work Orders without an order are still fetched.
+    conditions.append(f"ifnull(so.status, '') NOT IN {FINISHED_ORDER_STATUSES}")
 
     # Company Filter
     if filters.get("company"):
