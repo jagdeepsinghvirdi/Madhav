@@ -1,0 +1,84 @@
+# Copyright (c) 2026, Finbyz pvt. ltd. and Contributors
+# See license.txt
+
+"""Leftover Weight Audit (team answer 4.8, 1 Dec 2026). Real data, rolled back.
+Findings behind it: docs/batch-deep-dive/answer-4-8-leftover-weight.md."""
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import flt, nowdate
+
+
+def run(**filters):
+	from madhav.madhav.report.leftover_weight_audit.leftover_weight_audit import execute
+
+	return execute(filters)[1]
+
+
+class TestLeftoverWeightAudit(FrappeTestCase):
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_weight_added_by_delivery_notes(self):
+		expected = frappe.db.sql(
+			"""select count(*), sum(sri.qty - sri.current_qty) from `tabStock Reconciliation Item` sri
+			join `tabStock Reconciliation` sr on sr.name = sri.parent
+			where sr.docstatus = 1 and ifnull(sri.delivery_note_ref, '') != ''""")[0]
+		if not expected[0]:
+			self.skipTest("no Delivery Note top-ups on this site")
+		rows = run(event="Weight added by Delivery Note")
+		self.assertEqual(len(rows), expected[0])
+		self.assertAlmostEqual(sum(flt(r["weight_change"]) for r in rows), flt(expected[1]), places=3)
+		self.assertTrue(all(r["batch_no"] and r["delivery_note"] for r in rows))
+
+	def test_reservation_released_is_weight_before_minus_now(self):
+		rows = run(event="Reservation released")
+		if not rows:
+			self.skipTest("no reservation releases on this site")
+		r = rows[0]
+		sre = frappe.db.get_value("Stock Reservation Entry", r["voucher_no"], ["voucher_no", "warehouse"], as_dict=True)
+		self.assertEqual((r["sales_order"], r["warehouse"]), (sre.voucher_no, sre.warehouse))
+		now = flt(frappe.db.sql(
+			"""select sum(qty) from `tabSerial and Batch Entry` where parent = %s and batch_no = %s""",
+			(r["voucher_no"], r["batch_no"]))[0][0])
+		self.assertGreater(r["released_qty"], 0)
+		self.assertLessEqual(now, r["weight_before"])
+		only_this_note = run(event="Reservation released", delivery_note=r["delivery_note"])
+		self.assertTrue(only_this_note and all(x["delivery_note"] == r["delivery_note"] for x in only_this_note))
+
+	def test_batch_whose_last_bars_left_is_pending_with_its_weight(self):
+		# A batch with bars and weight; take its bars to 0 in the piece ledger only.
+		b = frappe.db.sql(
+			"""select psle.item_code, psle.warehouse, psle.batch_no, sum(psle.actual_qty) bars
+			from `tabPiece Stock Ledger Entry` psle where psle.is_cancelled = 0 and ifnull(psle.batch_no, '') != ''
+			group by 1, 2, 3 having sum(psle.actual_qty) >= 1 limit 50""",
+			as_dict=True,
+		)
+		case = None
+		for x in b:
+			weight = flt(frappe.db.sql(
+				"""select sum(sign(sle.actual_qty) * abs(sbe.qty)) from `tabStock Ledger Entry` sle
+				join `tabSerial and Batch Entry` sbe on sbe.parent = sle.serial_and_batch_bundle
+				where sle.is_cancelled = 0 and sle.item_code = %s and sle.warehouse = %s and sbe.batch_no = %s""",
+				(x.item_code, x.warehouse, x.batch_no))[0][0])
+			if weight > 0.001:
+				case = (x, weight)
+				break
+		if not case:
+			self.skipTest("no batch with bars and weight")
+		x, weight = case
+		self.assertEqual(run(event="Leftover pending", batch_no=x.batch_no), [])
+		frappe.db.sql(
+			"""insert into `tabPiece Stock Ledger Entry` (name, item_code, warehouse, batch_no, actual_qty,
+				is_cancelled, posting_date, posting_time, docstatus, creation, modified)
+			values ('test-leftover-psle', %s, %s, %s, %s, 0, %s, '23:59:59', 1, now(), now())""",
+			(x.item_code, x.warehouse, x.batch_no, -flt(x.bars), nowdate()))
+		rows = run(event="Leftover pending", batch_no=x.batch_no)
+		self.assertEqual(len(rows), 1)
+		self.assertAlmostEqual(rows[0]["leftover_qty"], weight, places=3)
+		self.assertEqual(rows[0]["bars"], 0)
+
+	def test_event_and_date_filters(self):
+		self.assertEqual(run(event="Reservation released", from_date="2000-01-01", to_date="2000-01-02"), [])
+		events = {r["event"] for r in run(event="Weight added by Delivery Note")}
+		self.assertLessEqual(events, {"Weight added by Delivery Note"})
