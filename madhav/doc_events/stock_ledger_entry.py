@@ -18,6 +18,16 @@ def create_piece_stock_ledger_entry(sle_doc, method):
 	if sle_doc.is_cancelled:
 		# Cancelling the SLE must cancel existing Piece SLE rows for this
 		# voucher — do NOT insert another signed row (that doubles the hit).
+		# The first cancelled SLE of a voucher cancels ALL its Piece SLE rows
+		# and recounts all its batches; the voucher's other SLEs find nothing
+		# left and stop. Repeating it for every SLE made a cancel grow with
+		# the square of the lines: a 430-line Stock Upload could not be
+		# cancelled at all (Frappe's write limit), 200 lines took 12 minutes.
+		if not frappe.db.exists(
+			"Piece Stock Ledger Entry",
+			{"voucher_type": sle_doc.voucher_type, "voucher_no": sle_doc.voucher_no, "is_cancelled": 0},
+		):
+			return
 		frappe.db.sql(
 			"""
 			UPDATE `tabPiece Stock Ledger Entry`
