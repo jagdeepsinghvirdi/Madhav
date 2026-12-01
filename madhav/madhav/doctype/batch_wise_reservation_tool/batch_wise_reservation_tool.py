@@ -808,6 +808,26 @@ class BatchWiseReservationTool(Document):
 		)
 
 
+# Orders a Delivery Note can no longer be made from (the DN's Sales Order
+# selector skips them), so extra stock reserved on them could not be delivered.
+ORDER_STATUSES_CLOSED_FOR_EXTRA = ("Closed", "Completed", "On Hold")
+
+
+def line_open_for_reservation(pending_stock_qty, so_status, so_per_delivered, allowance):
+	"""Does the reservation tool list this Sales Order line?
+
+	A line with qty still to deliver: always, as before. A fully delivered
+	line (team answer 4.2, 1 Dec 2026: delivery may exceed the order by up to
+	20 % of the whole order, not per line): only while the order is still
+	open for delivery and its shared 20 % is not used up (allowance > 0).
+	"""
+	if flt(pending_stock_qty) > 0:
+		return True
+	if so_status in ORDER_STATUSES_CLOSED_FOR_EXTRA or flt(so_per_delivered) >= 99.99:
+		return False
+	return flt(allowance) > 0
+
+
 def get_reserved_pieces_map(so_details):
 	if not so_details:
 		return {}
@@ -854,13 +874,14 @@ def fetch_sales_order_items(filters):
 
 	sales_orders = frappe.get_all(
 		"Sales Order", filters=so_filters,
-		fields=["name", "customer", "transaction_date", "po_no", "company"],
+		fields=["name", "customer", "transaction_date", "po_no", "company", "status", "per_delivered"],
 		order_by="transaction_date desc",
 	)
 	if not sales_orders:
 		return []
 
 	so_names = [d.name for d in sales_orders]
+	so_map = {d.name: d for d in sales_orders}
 
 	item_filters = {"parent": ["in", so_names]}
 	if filters.get("item_name"):
@@ -892,14 +913,16 @@ def fetch_sales_order_items(filters):
 		delivered_stock_qty = flt(row.delivered_qty) * conversion_factor
 		pending_stock_qty = flt(row.stock_qty) - delivered_stock_qty
 
-		if pending_stock_qty <= 0:
-			continue
-
 		# Uses the SAME shared SO-level allowance as staging/submit, so the
 		# suggested reserve_qty here won't disagree with what BWRT will
 		# actually allow later (Phase 1).  After an FWO the line's own base
-		# qty is gone but the shared tolerance may still be reservable.
+		# qty is gone but the shared tolerance may still be reservable; on a
+		# fully delivered line only that shared tolerance is left.
 		remaining = get_so_line_allowance(row.parent, row.name, so_cache=so_allowance_cache)
+
+		so = so_map.get(row.parent) or frappe._dict()
+		if not line_open_for_reservation(pending_stock_qty, so.status, so.per_delivered, remaining):
+			continue
 
 		rows.append({
 			"sales_order": row.parent,
@@ -908,7 +931,8 @@ def fetch_sales_order_items(filters):
 			"item_name": row.item_name,
 			"qty": flt(row.qty),
 			"conversion_factor": conversion_factor,
-			"pending_qty": pending_stock_qty,
+			# A fully (or over-) delivered line shows 0 pending, not a negative.
+			"pending_qty": max(0, pending_stock_qty),
 			"reserve_qty": remaining,
 			# Pieces as entered on the Sales Order; what is already reserved is
 			# shown separately in "Reserved Pcs". Display only - reservation

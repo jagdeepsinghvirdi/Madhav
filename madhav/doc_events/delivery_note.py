@@ -1273,6 +1273,13 @@ def validate(self, method):
                 and args.get("overflow_type") == "delivery"
             ):
                 args["validate_qty"] = False
+    elif not is_return and _over_delivery_within_order_allowance(self):
+        # Team (Observation 6, answer 4.2): delivery may exceed the order by
+        # up to 20 % of the WHOLE order, not per line. Only relaxes: an order
+        # past its 20 % keeps ERPNext's per-line check (and its role bypass).
+        for args in self.status_updater:
+            if args.get("target_dt") == "Sales Order Item" and args.get("overflow_type") == "delivery":
+                args["validate_qty"] = False
 
     set_invoice_qty_totals(self)
     stamp_batch_section_weights(self)
@@ -1412,6 +1419,47 @@ def set_invoice_qty_totals(doc):
         doc.total_invoice_qty = flt(total_qty, 3)
     if has_amount:
         doc.total_as_per_invoice_qty = flt(total_amount, 2)
+
+
+def _over_delivery_within_order_allowance(doc):
+    """True when every Sales Order this note delivers stays within its
+    order-wide over-delivery allowance after this note.
+
+    The allowance is Stock Settings "Over Reservation Allowance" (20 %) of the
+    order's total qty, the same pool the reservation tool lets a fully
+    delivered line reserve from. What counts against it is the qty each line
+    is delivered beyond its own qty, so an under-delivered line never makes
+    room for another. Qty is in the order's UOM, as ERPNext's check uses.
+    """
+    pct = flt(frappe.db.get_single_value("Stock Settings", "over_reservation_allowance"))
+    if pct <= 0:
+        return False
+
+    this_note = {}
+    for row in doc.get("items") or []:
+        if row.get("against_sales_order") and row.get("so_detail") and flt(row.qty) > 0:
+            lines = this_note.setdefault(row.against_sales_order, {})
+            lines[row.so_detail] = lines.get(row.so_detail, 0) + flt(row.qty) * (flt(row.conversion_factor) or 1)
+    if not this_note:
+        return False
+
+    for sales_order, note_lines in this_note.items():
+        order_lines = frappe.db.sql(
+            """select name, qty, delivered_qty, conversion_factor from `tabSales Order Item`
+            where parent=%s and docstatus=1""",
+            sales_order,
+            as_dict=True,
+        )
+        total = sum(flt(line.qty) for line in order_lines)
+        if total <= 0:
+            return False
+        excess = 0
+        for line in order_lines:
+            delivered = flt(line.delivered_qty) + note_lines.get(line.name, 0) / (flt(line.conversion_factor) or 1)
+            excess += max(0, delivered - flt(line.qty))
+        if excess > total * pct / 100 + 0.0005:
+            return False
+    return True
 
 
 def _has_deliver_as_qty_over_delivery(doc):
