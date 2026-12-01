@@ -65,6 +65,7 @@ class TestFinishWorkOrderRecountsLine(FrappeTestCase):
 
 		db.get_value.side_effect = get_value
 		with patch.object(fwo_module.frappe, "db", db), \
+			patch.object(fwo_module, "get_overproduction_pct", return_value=0), \
 			patch(f"{WO}.recount_line_work_order_qty") as recount:
 			fwo_module.ensure_work_order_covers_fg("MFG-WO-2026-04829", 2.67)
 		db.set_value.assert_called_once_with("Work Order", "MFG-WO-2026-04829", "qty", 2.67, update_modified=False)
@@ -74,6 +75,7 @@ class TestFinishWorkOrderRecountsLine(FrappeTestCase):
 		db = MagicMock()
 		db.get_value.side_effect = lambda d, n, f, *a, **k: "x" if f == "sales_order_item" else SimpleNamespace(qty=3.0, produced_qty=0)
 		with patch.object(fwo_module.frappe, "db", db), \
+			patch.object(fwo_module, "get_overproduction_pct", return_value=0), \
 			patch(f"{WO}.recount_line_work_order_qty") as recount:
 			fwo_module.ensure_work_order_covers_fg("MFG-WO-1", 1.0)
 		recount.assert_not_called()

@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Finbyz pvt. ltd. and contributors
 # For license information, please see license.txt
 
+import math
+
 import frappe
 from frappe.model.document import Document
 from frappe.utils import now, nowdate, nowtime
@@ -29,19 +31,37 @@ def _pwo_basis_qty(row):
 	return flt(getattr(row, "calculated_qty", 0))
 
 
-def qty_needed_to_cover_fg(wo_qty, produced_qty, fg_qty, precision=3):
-	"""Work Order qty must cover already-produced plus this manufacture.
+def qty_needed_to_cover_fg(wo_qty, produced_qty, fg_qty, precision=3, overproduction_pct=0):
+	"""Smallest Work Order qty that lets ERPNext accept this manufacture.
 
 	Deliver-as-qty-off posts mill Calculated Qty (pieces × length ×
-	section weight). That is often a few kilos above the planned WO qty
-	(e.g. 0.218 vs 0.2). ERPNext Manufacture SE and
-	WorkOrder.update_work_order_qty both reject FG above
-	WO.qty × (1 + overproduction %), so the WO qty has to move up to the
-	mill weight before the Stock Entry is inserted.
+	section weight), often above the planned WO qty (0.218 vs 0.2). ERPNext's
+	Manufacture Stock Entry and WorkOrder.update_work_order_qty refuse FG
+	once produced + this entry is above WO.qty × (1 + Manufacturing Settings
+	overproduction %).
+
+	Inside that allowance the Work Order keeps its planned qty (team answer
+	2.3, 1 Dec 2026: Qty To Manufacture stays at the plan and Manufactured
+	shows what the mill made, as on every Work Order before 7 Nov). Only past
+	it is the qty raised, and only to (produced + this entry) ÷
+	(1 + overproduction %), rounded up. At 0 % that is produced + this
+	entry, the earlier behaviour.
 	"""
-	return max(
-		_round_qty(wo_qty, precision),
-		_round_qty(produced_qty, precision) + _round_qty(fg_qty, precision),
+	current = _round_qty(wo_qty, precision)
+	total = _round_qty(produced_qty, precision) + _round_qty(fg_qty, precision)
+	multiplier = 1 + max(flt(overproduction_pct), 0) / 100.0
+	if total <= current * multiplier + 1e-9:
+		return current
+	factor = 10 ** precision
+	needed = math.ceil(total / multiplier * factor - 1e-6) / factor
+	if needed * multiplier < total - 1e-9:
+		needed += 1.0 / factor
+	return max(current, _round_qty(needed, precision))
+
+
+def get_overproduction_pct():
+	return flt(
+		frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_work_order")
 	)
 
 
@@ -63,7 +83,8 @@ def restored_wo_qty_after_fwo_cancel(wo_qty, produced_qty, planned_remaining, pr
 
 
 def ensure_work_order_covers_fg(work_order, fg_qty, precision=3):
-	"""Raise Work Order.qty when mill FG would exceed the planned qty."""
+	"""Raise Work Order.qty only when mill FG would pass ERPNext's
+	over-production allowance (see qty_needed_to_cover_fg)."""
 	if not work_order or flt(fg_qty) <= 0:
 		return
 	row = frappe.db.get_value(
@@ -71,7 +92,9 @@ def ensure_work_order_covers_fg(work_order, fg_qty, precision=3):
 	)
 	if not row:
 		return
-	needed = qty_needed_to_cover_fg(row.qty, row.produced_qty, fg_qty, precision)
+	needed = qty_needed_to_cover_fg(
+		row.qty, row.produced_qty, fg_qty, precision, overproduction_pct=get_overproduction_pct()
+	)
 	if needed > _round_qty(row.qty, precision):
 		frappe.db.set_value(
 			"Work Order", work_order, "qty", needed, update_modified=False
@@ -1658,9 +1681,9 @@ class FinishWorkOrder(Document):
 
                 se.fg_completed_qty = fg_final_qty
 
-                # Mill Calculated Qty can sit a few kilos above planned WO
-                # qty (0.218 vs 0.2). Raise WO.qty first so ERPNext
-                # validate_finished_goods / update_work_order_qty accept it.
+                # Mill output above the planned WO qty stays inside ERPNext's
+                # over-production allowance as a rule; WO.qty is raised only
+                # when this entry would pass it (team answer 2.3).
                 ensure_work_order_covers_fg(pwo.work_order, fg_final_qty)
 
                 # P4: single clear point before ERPNext Stock Entry validation.
