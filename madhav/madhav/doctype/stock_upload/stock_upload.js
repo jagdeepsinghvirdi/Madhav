@@ -31,6 +31,10 @@ frappe.ui.form.on("Stock Upload", {
             frm.add_custom_button(__("Reservations"), () => frappe.set_route("List", "Stock Reservation Entry",
                 { from_voucher_type: "Stock Upload", from_voucher_no: frm.doc.name }), __("View"));
         }
+        if (frm.doc.docstatus === 1 && flt(frm.doc.for_mill_qty) > 0) {
+            frm.add_custom_button(__("Rows sent to For Mill"), () => frappe.set_route("query-report", "Stock Upload For Mill",
+                { stock_upload: frm.doc.name }), __("View"));
+        }
         if (frm.doc.docstatus === 0 && frm.doc.error_rows) {
             frm.dashboard.set_headline_alert(
                 __("{0} rows have errors. Correct them (or the file and Read File again) before Submit.", [frm.doc.error_rows]),
