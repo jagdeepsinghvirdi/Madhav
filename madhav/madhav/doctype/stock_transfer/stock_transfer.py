@@ -478,7 +478,6 @@ class StockTransfer(Document):
                         sales_order=wor.sales_order,
                         sales_order_item=wor.sales_order_item,
                     )
-                    self._validate_payload_length_for_reservation(payload)
                     self._fg_reservation_data.append(payload)
                 elif wor.sales_order:
                     skipped_warehouse.append(
@@ -520,7 +519,6 @@ class StockTransfer(Document):
                         sales_order=pr_item.sales_order,
                         sales_order_item=pr_item.sales_order_item,
                     )
-                    self._validate_payload_length_for_reservation(payload)
                     self._fg_reservation_data.append(payload)
                 else:
                     skipped_warehouse.append(
@@ -579,20 +577,6 @@ class StockTransfer(Document):
                 )
                 errors.append(f"reservation {r.get('sre')}")
         return errors
-
-    def _validate_payload_length_for_reservation(self, payload):
-        """Fail early when length is outside SO ±2 (before Stock Entry submit)."""
-        from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
-            validate_length_for_so_reservation,
-        )
-
-        validate_length_for_so_reservation(
-            payload.get("sales_order_item"),
-            payload.get("length"),
-            sales_order=payload.get("sales_order"),
-            item_code=payload.get("item_code"),
-            batch_no=payload.get("batch_no"),
-        )
 
     def _build_fg_reservation_payload(
         self, row, so_qty, work_order, sales_order, sales_order_item
@@ -801,17 +785,12 @@ class StockTransfer(Document):
         from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
             get_auto_reserve_available_qty,
             floor_qty,
-            validate_length_for_so_reservation,
         )
 
-        # Point 1: length must be within SO length_size ± 2.
-        validate_length_for_so_reservation(
-            so_detail,
-            length,
-            sales_order=sales_order,
-            item_code=item_code,
-            batch_no=batch_no,
-        )
+        # No length check here (team, 1 Dec 2026, answers 4.6 and Observation 9:
+        # "Batch to batch and party to party transfer: we can reserve any length
+        # size"; "No length restriction on reservations"). Finish Work Order keeps
+        # its ±2 m check.
 
         # Client-confirmed: Max Reserved = Total SO Qty + Over Reservation
         # Allowance % from Stock Settings (e.g. 20% → up to 120% of SO total).
