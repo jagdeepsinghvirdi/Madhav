@@ -4,20 +4,67 @@
 // Team feedback 6 (2 Dec 2026): Pending Sales Order Sheet showed the same
 // orders as SO Consolidated Status, so the two were merged. Opening this report
 // opens SO Consolidated Status with Order Status "Incomplete" and the same filters.
+// The filters stay declared so Frappe fills them from the URL or route options.
 frappe.query_reports["Pending Sales Order Sheet"] = {
-    filters: [],
-    onload: function () {
-        const keep = ["type", "sales_order", "from_date", "to_date", "party_name", "item_code", "po_no"];
-        // Filters come in the URL (bookmark) or as route options (opened from code).
-        const options = Object.assign({}, frappe.utils.get_query_params(), frappe.route_options || {});
-        const filters = { order_status: "Incomplete" };
-        keep.forEach(function (key) {
-            if (options[key]) filters[key] = options[key];
-        });
+    "filters": [
+        {
+            fieldname: "type",
+            label: __("Type"),
+            fieldtype: "Select",
+            options: ["", "Trading", "Manufacturing"],
+        },
+        {
+            fieldname: "sales_order",
+            label: __("Sales Order"),
+            fieldtype: "Link",
+            options: "Sales Order"
+        },
+        {
+            fieldname: "from_date",
+            label: __("From Delivery Date"),
+            fieldtype: "Date"
+        },
+        {
+            fieldname: "to_date",
+            label: __("To Delivery Date"),
+            fieldtype: "Date"
+        },
+        {
+            fieldname: "party_name",
+            label: __("Party Name"),
+            fieldtype: "MultiSelectList",
+            get_data: function(txt) {
+                return frappe.db.get_link_options("Customer", txt);
+            }
+        },
+        {
+            fieldname: "item_code",
+            label: __("Item"),
+            fieldtype: "MultiSelectList",
+            get_data: function(txt) {
+                return frappe.db.get_link_options("Item", txt);
+            }
+        },
+        {
+            fieldname: "po_no",
+            label: __("PO No"),
+            fieldtype: "Data"
+        }
+    ],
+    onload: function (report) {
         frappe.show_alert({
             message: __("Pending Sales Order Sheet is now part of SO Consolidated Status (Order Status: Incomplete)."),
             indicator: "blue",
         });
-        frappe.set_route("query-report", "SO Consolidated Status", filters);
+        // After Frappe has applied the URL / route filters.
+        setTimeout(function () {
+            const values = report.get_filter_values();
+            const filters = { order_status: "Incomplete" };
+            Object.keys(values).forEach(function (key) {
+                const v = values[key];
+                if (v && !(Array.isArray(v) && !v.length)) filters[key] = v;
+            });
+            frappe.set_route("query-report", "SO Consolidated Status", filters);
+        }, 300);
     },
 };
