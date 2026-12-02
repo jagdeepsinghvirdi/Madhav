@@ -3,6 +3,14 @@
 
 frappe.query_reports["PO Sheet"] = {
     "filters": [
+        {
+            // Team feedback 6 (2 Dec 2026): FG Pending To Roll as a view of the PO Sheet.
+            fieldname: "view",
+            label: __("View"),
+            fieldtype: "Select",
+            options: ["Lines", "FG Pending To Roll"],
+            default: "Lines",
+        },
         {   fieldname: "type",
             "label": __("Type"),
             "fieldtype": "Select",
@@ -74,13 +82,30 @@ frappe.query_reports["PO Sheet"] = {
     ],
 
     onload: function (report) {
-        // Team (30 Nov 2026): open these two from the PO Sheet, with its filters.
-        ["FG Pending To Roll", "Pending Sales Order Sheet"].forEach(function (name) {
-            report.page.add_inner_button(__(name), function () {
-                madhav_open_from_po_sheet(name, report.get_filter_values());
-            }, __("Open"));
-        });
-    }
+        // Team (30 Nov 2026): open the order view from the PO Sheet, with its filters.
+        // Pending Sales Order Sheet was merged into SO Consolidated Status (feedback 6).
+        report.page.add_inner_button(__("SO Consolidated Status"), function () {
+            madhav_open_from_po_sheet("SO Consolidated Status", report.get_filter_values());
+        }, __("Open"));
+        report.page.add_inner_button(__("FG Pending To Roll"), function () {
+            report.set_filter_value("view", "FG Pending To Roll");
+        }, __("Open"));
+    },
+
+    formatter: function (value, row, column, data, default_formatter) {
+        value = default_formatter(value, row, column, data);
+        if (data && data.is_group) {
+            value = "<b>" + value + "</b>";
+        }
+        return value;
+    },
+
+    after_datatable_render: function (datatable) {
+        // FG Pending To Roll view: size + grade rows open, their order lines one level down.
+        if (frappe.query_report && frappe.query_report.tree_report) {
+            datatable.rowmanager.setTreeDepth(1);
+        }
+    },
 };
 
 function madhav_open_from_po_sheet(report_name, values) {

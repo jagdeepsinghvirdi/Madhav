@@ -262,3 +262,46 @@ class TestReportsRunDirectly(FrappeTestCase):
 		for name in reports_run_directly.REPORTS:
 			self.assertEqual(frappe.db.get_value("Report", name, "prepared_report"), 0, name)
 		frappe.db.rollback()
+
+
+class TestTeamFeedback6Layout(FrappeTestCase):
+	"""Team feedback 6 (2 Dec 2026, Reports-Sales_NEW.xlsx): the PO Sheet in the
+	approved column order, and FG Pending To Roll as a view of it."""
+
+	def test_columns_follow_the_approved_format(self):
+		labels = [c["label"] for c in po_sheet.get_columns({})]
+		self.assertEqual(labels[:16], [
+			"Customer Name", "Item Code", "Item Name", "Customer PO Date", "Customer PO No.",
+			"SO Length (Mtr)", "SO Pcs", "SO Qty", "Expected Delivery Date", "Rate", "Location",
+			"Ready PC", "Ready Qty", "Clearance", "Pending CLR", "After CLR (Rejected)"])
+		self.assertEqual(labels[16:23], [
+			"Pending To Ready PC", "Pending To Ready Qty", "Dispatch PCS", "Dispatch Qty",
+			"SO Balance PCS", "SO Balance Qty", "RFD Qty"])
+		# Nothing dropped: every field of the old sheet is still there.
+		fields = {c["fieldname"] for c in po_sheet.get_columns({"show_batch_wise": 1})}
+		for f in ("customer", "sales_order", "grade", "section", "so_warehouse", "assorted_length",
+				"after_mfg", "new_length", "batch_no", "warehouse"):
+			self.assertIn(f, fields)
+
+	def test_item_name_is_on_every_row(self):
+		order = frappe.db.get_value("Sales Order", {"docstatus": 1, "status": ["not in", ["Closed", "Completed"]]})
+		rows = po_sheet.get_data(frappe._dict(sales_order=order, type=""))
+		self.assertTrue(rows)
+		self.assertTrue(all("item_name" in r for r in rows))
+
+	def test_fg_pending_to_roll_view(self):
+		from madhav.madhav.report.fg_pending_to_roll import fg_pending_to_roll
+
+		filters = {"view": "FG Pending To Roll", "item_code": [frappe.db.get_value(
+			"Sales Order Item", {"docstatus": 1, "is_manufacture": 1}, "item_code")]}
+		self.assertEqual(po_sheet.execute(dict(filters)), fg_pending_to_roll.execute(dict(filters)))
+		cols, rows = po_sheet.execute({"view": "Lines"})[:2]
+		self.assertEqual(cols[0]["label"], "Customer Name")
+
+	def test_pending_sales_order_sheet_opens_so_consolidated(self):
+		import os
+
+		js = open(os.path.join(frappe.get_app_path("madhav", "madhav", "report", "pending_sales_order_sheet"),
+			"pending_sales_order_sheet.js")).read()
+		self.assertIn('frappe.set_route("query-report", "SO Consolidated Status"', js)
+		self.assertIn('order_status: "Incomplete"', js)

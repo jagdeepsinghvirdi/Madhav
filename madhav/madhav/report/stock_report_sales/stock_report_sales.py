@@ -11,7 +11,7 @@ reservations from submitted Stock Reservation Entries not yet delivered.
 from collections import OrderedDict
 
 import frappe
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, getdate
 
 from madhav.madhav.utils.stock_piece_utils import resolve_entry_pieces
 
@@ -131,6 +131,14 @@ def get_data(filters):
 	items = _as_list(filters.get("item_code"))
 	customers = set(_as_list(filters.get("customer")))
 	show_batch = cint(filters.get("show_batch_no"))
+	# Order filters (team feedback 6, 2 Dec 2026: the same standard filters on
+	# every report). With any of them, as with a customer, free stock is left out.
+	order_filter = frappe._dict(
+		sales_order=filters.get("sales_order"), po_no=(filters.get("po_no") or "").strip().lower(),
+		from_date=getdate(filters.get("from_date")) if filters.get("from_date") else None,
+		to_date=getdate(filters.get("to_date")) if filters.get("to_date") else None,
+	)
+	order_filtered = any(order_filter.values())
 
 	stock = batch_stock(warehouses, items)
 	batches = sorted({b for _, b, _ in stock})
@@ -184,12 +192,14 @@ def get_data(filters):
 			line = lines.get(r.so_detail) or frappe._dict()
 			if customers and line.customer not in customers:
 				continue
+			if order_filtered and not line_matches(r.sales_order, line, order_filter):
+				continue
 			row = dict(base, customer=line.customer, customer_name=line.customer_name, po_no=line.po_no,
 				sales_order=r.sales_order, length=flt(line.length_size), assorted_length=line.assorted_length,
 				delivery_date=line.delivery_date)
 			add(tuple(row.get(k) for k in ("customer", "sales_order", "item_code", "length", "assorted_length",
 				"warehouse", "batch_no", "delivery_date")), row, s_qty, s_pcs)
-		if free_qty > EPS and not customers:
+		if free_qty > EPS and not customers and not order_filtered:
 			row = dict(base, length=flt(info.average_length, 2))
 			add(("", "", item_code, row["length"], "", wh, row["batch_no"], None), row, free_qty, free_pcs)
 
@@ -199,6 +209,20 @@ def get_data(filters):
 	data.sort(key=lambda d: (d.item_name or "", d.customer_name is None, d.customer_name or "",
 		d.sales_order or "", flt(d.length), d.warehouse or ""))
 	return data
+
+
+def line_matches(sales_order, line, f):
+	"""Order line passes the Sales Order / PO No / delivery date filters."""
+	if f.sales_order and sales_order != f.sales_order:
+		return False
+	if f.po_no and f.po_no not in (line.po_no or "").lower():
+		return False
+	delivery = getdate(line.delivery_date) if line.get("delivery_date") else None
+	if f.from_date and (not delivery or delivery < f.from_date):
+		return False
+	if f.to_date and (not delivery or delivery > f.to_date):
+		return False
+	return True
 
 
 def get_columns(filters):

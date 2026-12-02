@@ -4,10 +4,78 @@ from frappe.utils import flt
 from madhav.madhav.report.po_sheet.bulk import PoSheetBulk
 
 
+VIEW_LINES = "Lines"
+VIEW_FG_PENDING_TO_ROLL = "FG Pending To Roll"
+
+
 def execute(filters=None):
+    # Team feedback 6 (2 Dec 2026): FG Pending To Roll as a view of the PO
+    # Sheet, not only a separate report.
+    if (filters or {}).get("view") == VIEW_FG_PENDING_TO_ROLL:
+        from madhav.madhav.report.fg_pending_to_roll import fg_pending_to_roll
+
+        return fg_pending_to_roll.execute(filters)
     columns = get_columns(filters)
     data = get_data(filters)
     return columns, data
+
+
+# Team's approved PO Sheet format (Reports-Sales_NEW.xlsx, sheet PO SHEET;
+# feedback 6, 2 Dec 2026): its column order and headings. Columns the format
+# names differently in meaning (QC Accepted / Rejected, Under Inspection)
+# wait for the team's definitions and keep their own names; columns the
+# format does not have come last.
+APPROVED_ORDER = [
+    ("party_name", "Customer Name"),
+    ("item_code", "Item Code"),
+    ("item_name", "Item Name"),
+    ("po_date", "Customer PO Date"),
+    ("po_no", "Customer PO No."),
+    ("length", "SO Length (Mtr)"),
+    ("new_length", None),
+    ("batch_no", None),
+    ("warehouse", None),
+    ("pcs", "SO Pcs"),
+    ("total_weight", "SO Qty"),
+    ("delivery_date", "Expected Delivery Date"),
+    ("rate", "Rate"),
+    ("location", "Location"),
+    ("ready_pc", "Ready PC"),
+    ("ready_weight", "Ready Qty"),
+    ("clearence", "Clearance"),
+    ("pending_clr", "Pending CLR"),
+    ("after_clr_rejected", "After CLR (Rejected)"),
+    ("pending_ready_pc", "Pending To Ready PC"),
+    ("pending_ready_weight", "Pending To Ready Qty"),
+    ("dispatch_pcs", "Dispatch PCS"),
+    ("dispatch_weight", "Dispatch Qty"),
+    ("balance_pcs", "SO Balance PCS"),
+    ("balance_weight", "SO Balance Qty"),
+    ("rfd", "RFD Qty"),
+    ("sales_order", None),
+    ("customer", None),
+    ("grade", None),
+    ("section", None),
+    ("so_warehouse", None),
+    ("assorted_length", None),
+    ("after_mfg", None),
+]
+
+
+def in_approved_order(columns):
+    """The columns in the team's order and headings; any column not listed keeps its place at the end."""
+    by_field = {c["fieldname"]: c for c in columns}
+    if "item_name" not in by_field:
+        by_field["item_name"] = {"label": "Item Name", "fieldname": "item_name", "fieldtype": "Data", "width": 200}
+    out = []
+    for fieldname, label in APPROVED_ORDER:
+        col = by_field.pop(fieldname, None)
+        if col:
+            col = dict(col)
+            if label:
+                col["label"] = label
+            out.append(col)
+    return out + list(by_field.values())
 
 
 SORT_BY_ORDER_NO = "Sales Order No"
@@ -251,7 +319,7 @@ def get_columns(filters=None):
         },
     ]
 
-    return columns
+    return in_approved_order(columns)
 
 
 def get_line_reservations(sales_order, sales_order_item, fields):
