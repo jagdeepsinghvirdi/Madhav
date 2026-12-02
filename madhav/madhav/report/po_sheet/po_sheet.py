@@ -1,6 +1,8 @@
 import frappe
 from frappe.utils import flt
 
+from madhav.madhav.report.po_sheet.bulk import PoSheetBulk
+
 
 def execute(filters=None):
     columns = get_columns(filters)
@@ -427,6 +429,10 @@ def is_rejected_warehouse(warehouse):
     """Check if warehouse is a rejected warehouse"""
     if not warehouse:
         return False
+    # During get_data: the run's set, read once (was one query per call).
+    rejected = getattr(frappe.local, "po_sheet_rejected_warehouses", None)
+    if rejected is not None:
+        return warehouse in rejected
     return frappe.db.get_value("Warehouse", warehouse, "is_rejected_warehouse") or False
 
 
@@ -485,24 +491,29 @@ def get_data(filters):
         if isinstance(item_filter, str):
             item_filter = frappe.parse_json(item_filter)
 
+    # One query per lookup for the whole run instead of per line (team feedback
+    # 6, 2 Dec 2026: 318,201 queries and up to 224 s per run).
+    bulk = PoSheetBulk(sales_orders, item_filter)
+    frappe.local.po_sheet_rejected_warehouses = bulk.rejected_warehouses
+    try:
+        data = _build_rows(sales_orders, filters, bulk)
+    finally:
+        frappe.local.po_sheet_rejected_warehouses = None
+
+    for row in data:
+        clear_pending_production_of_finished_order(row)
+    return filter_by_order_status(data, filters.get("order_status"))
+
+
+def _build_rows(sales_orders, filters, bulk):
+    data = []
+
     type_filter = filters.get("type")
     show_batch_wise_flag = filters.get("show_batch_wise")
 
     for so in sales_orders:
 
-        so_item_filters = {"parent": so.name}
-        if item_filter:
-            so_item_filters["item_code"] = ["in", item_filter]
-
-        so_items = frappe.get_all(
-            "Sales Order Item",
-            filters=so_item_filters,
-            fields=[
-                "name", "item_code", "item_name", "length_size",
-                "qty", "pieces", "rate", "assorted_length",
-                "is_manufacture", "warehouse", "stock_reserved_qty"
-            ]
-        )
+        so_items = bulk.so_items(so.name)
 
         for soi in so_items:
 
@@ -526,38 +537,11 @@ def get_data(filters):
             # ===================================
             if soi.is_manufacture:
 
-                work_orders = frappe.get_all(
-                    "Work Order",
-                    filters={
-                        "sales_order": so.name,
-                        "production_item": soi.item_code,
-                        "docstatus": 1
-                    },
-                    fields=["name", "qty", "pieces", "pending_pcs", "produced_qty"]
-                )
+                work_orders = bulk.work_orders(so.name, soi.item_code)
 
                 wo_names = [wo.name for wo in work_orders]
 
-                pwo_base_filters = [
-                    ["item", "=", soi.item_code],
-                    ["docstatus", "=", 1]
-                ]
-                pwo_or_filters = [
-                    ["sales_order", "=", so.name],
-                    ["old_sales_order", "=", so.name]
-                ]
-
-                all_pwo_rows = frappe.get_all(
-                    "Pending Work Orders",
-                    filters=pwo_base_filters,
-                    or_filters=pwo_or_filters,
-                    fields=[
-                        "name", "ready_pieces", "ready_qty", "sales_order",
-                        "item", "item_name", "length_size", "pieces", "qty",
-                        "target_warehouse", "stock_entry_reference", "work_order",
-                        "variation", "old_sales_order"
-                    ]
-                )
+                all_pwo_rows = bulk.pwo_rows(so.name, soi.item_code)
 
                 matching_pwo_rows = []
                 for pwo in all_pwo_rows:
@@ -586,9 +570,7 @@ def get_data(filters):
 
                 clearence = flt(soi.stock_reserved_qty)
 
-                sre_rows = get_line_reservations(
-                    so.name, soi.name, ["name", "reserved_qty", "delivered_qty", "warehouse"]
-                )
+                sre_rows = bulk.reservations(so.name, soi.name)
 
                 if not clearence:
                     clearence = sum(flt(sre.reserved_qty) for sre in sre_rows)
@@ -597,37 +579,11 @@ def get_data(filters):
 
 
                 if all_wo_names:
-                    stock_entries = frappe.get_all(
-                        "Stock Entry",
-                        filters={"work_order": ["in", all_wo_names], "docstatus": 1},
-                        fields=["name"]
-                    )
-                    se_names = [se.name for se in stock_entries]
-
+                    # Stock moved to a rejected warehouse from this line's
+                    # manufacture entries, by Stock Transfer.
+                    se_names = bulk.stock_entries(all_wo_names)
                     if se_names:
-                        stock_transfers = frappe.get_all(
-                            "Stock Transfer",
-                            filters={"docstatus": 1, "target_warehouse": ["!=", ""]},
-                            fields=["name", "target_warehouse"]
-                        )
-
-                        for st in stock_transfers:
-                            is_rejected = frappe.db.get_value(
-                                "Warehouse", st.target_warehouse, "is_rejected_warehouse"
-                            )
-                            if is_rejected:
-                                st_items = frappe.get_all(
-                                    "Stock Transfer Item",
-                                    filters={
-                                        "parent": st.name,
-                                        "item_code": soi.item_code,
-                                        "source_document_type": "Stock Entry",
-                                        "source_document_name": ["in", se_names]
-                                    },
-                                    fields=["qty"]
-                                )
-                                for sti in st_items:
-                                    after_clr_rejected += flt(sti.qty)
+                        after_clr_rejected += bulk.rejected_transfer_qty(soi.item_code, se_names)
 
                 ready_pc = total_ready_pc
                 ready_weight = total_ready_weight
@@ -639,22 +595,14 @@ def get_data(filters):
 
                 for pwo in matching_pwo_rows:
                     if pwo.stock_entry_reference:
-                        se_items = frappe.get_all(
-                            "Stock Entry Detail",
-                            filters={
-                                "parent": pwo.stock_entry_reference,
-                                "item_code": soi.item_code,
-                            },
-                            fields=["batch_no", "length"],
-                            limit=1
-                        )
+                        se_items = bulk.stock_entry_detail(pwo.stock_entry_reference, soi.item_code)
                         if se_items:
                             batch_no = se_items[0].batch_no or ""
                             length_val = ""
                             if se_items[0].length:
                                 length_val = str(se_items[0].length)
                             elif batch_no:
-                                batch_length = frappe.db.get_value("Batch", batch_no, "average_length")
+                                batch_length = bulk.batch_length(batch_no)
                                 length_val = str(batch_length) if batch_length else ""
 
                             if batch_no:
@@ -687,7 +635,7 @@ def get_data(filters):
                             current_warehouses.add(pwo.target_warehouse)
                         continue
 
-                    sle_entries = get_sle_by_batch(soi.item_code, batch_no)
+                    sle_entries = bulk.sle_by_batch(soi.item_code, batch_no)
                     wh_qty_map = get_warehouse_qty_map_from_sle(sle_entries)
                     current_whs = sorted(wh_qty_map.keys())
 
@@ -705,18 +653,7 @@ def get_data(filters):
             # TRADING ITEMS
             # ===================================
             else:
-                pr_items = frappe.get_all(
-                    "Purchase Receipt Item",
-                    filters={
-                        "sales_order": so.name,
-                        "sales_order_item": soi.name,
-                        "docstatus": 1
-                    },
-                    fields=[
-                        "name", "qty", "pieces", "received_qty",
-                        "batch_no", "warehouse", "length_size_inch", "average_length"
-                    ]
-                )
+                pr_items = bulk.pr_items(so.name, soi.name)
 
                 ready_pc = sum(flt(pr.pieces) for pr in pr_items)
                 ready_weight = sum(flt(pr.qty) for pr in pr_items)
@@ -740,7 +677,7 @@ def get_data(filters):
                         continue
 
                     # Get qty currently sitting in EACH warehouse for this batch
-                    sle_entries = get_sle_by_batch(soi.item_code, batch_no)
+                    sle_entries = bulk.sle_by_batch(soi.item_code, batch_no)
                     wh_qty_map = get_warehouse_qty_map_from_sle(sle_entries)
                     current_whs = sorted(wh_qty_map.keys())
 
@@ -767,7 +704,7 @@ def get_data(filters):
                 # Clearence should only be for non-rejected stock
                 clearence = ready_weight - after_clr_rejected
 
-                sre_rows = get_line_reservations(so.name, soi.name, ["name", "reserved_qty", "warehouse"])
+                sre_rows = bulk.reservations(so.name, soi.name)
                 sre_qty_by_warehouse = reserved_qty_by_warehouse(sre_rows)
 
                 all_batches = []
@@ -783,7 +720,7 @@ def get_data(filters):
                     if pr.average_length:
                         length_val = str(pr.average_length)
                     elif batch_no:
-                        batch_length = frappe.db.get_value("Batch", batch_no, "average_length")
+                        batch_length = bulk.batch_length(batch_no)
                         length_val = str(batch_length) if batch_length else ""
 
                     if batch_no:
@@ -808,7 +745,7 @@ def get_data(filters):
                     if not batch:
                         continue
 
-                    sle_entries = get_sle_by_batch(soi.item_code, batch)
+                    sle_entries = bulk.sle_by_batch(soi.item_code, batch)
                     current_whs = get_current_warehouses_from_sle(sle_entries)
 
                     if current_whs:
@@ -832,16 +769,14 @@ def get_data(filters):
                     ready_weight - clearence - after_clr_rejected
                 )
 
-            grade, section = get_grade_and_section(soi.item_code, soi.item_name)
+            grade, section = get_grade_and_section(soi.item_code, soi.item_name, bulk.grade(soi.item_code))
 
-            dispatch_pcs, dispatch_weight = get_line_dispatch(soi.name)
+            dispatch_pcs, dispatch_weight = bulk.dispatch(soi.name)
 
             balance_pcs = total_pcs - dispatch_pcs
             balance_weight = total_weight - dispatch_weight
 
-            location = ""
-            if so.customer_address:
-                location = frappe.db.get_value("Address", so.customer_address, "city") or ""
+            location = bulk.city(so.customer_address)
 
             # -----------------------------------
             # APPEND DATA
@@ -1053,9 +988,7 @@ def get_data(filters):
                     "warehouse": warehouse_display,
                 })
 
-    for row in data:
-        clear_pending_production_of_finished_order(row)
-    return filter_by_order_status(data, filters.get("order_status"))
+    return data
 
 
 def clear_pending_production_of_finished_order(row):
@@ -1068,19 +1001,21 @@ def clear_pending_production_of_finished_order(row):
     return row
 
 
-def get_grade_and_section(item_code, item_name):
+def get_grade_and_section(item_code, item_name, grade=None):
+    """grade: given by the bulk loader; read here when not given."""
     if not item_code:
         return "", ""
 
-    grade = ""
-    attributes = frappe.get_all(
-        "Item Variant Attribute",
-        filters={"parent": item_code, "attribute": "Grade"},
-        fields=["attribute_value"],
-        limit=1
-    )
-    if attributes:
-        grade = attributes[0].attribute_value or ""
+    if grade is None:
+        grade = ""
+        attributes = frappe.get_all(
+            "Item Variant Attribute",
+            filters={"parent": item_code, "attribute": "Grade"},
+            fields=["attribute_value"],
+            limit=1
+        )
+        if attributes:
+            grade = attributes[0].attribute_value or ""
 
     section = item_name or ""
     if grade and grade in section:

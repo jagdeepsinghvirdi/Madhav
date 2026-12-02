@@ -93,7 +93,7 @@ class TestReservedQtyCountedOnce(FrappeTestCase):
 	def test_trading_branch_uses_the_single_count(self):
 		import inspect
 
-		src = inspect.getsource(po_sheet.get_data)
+		src = inspect.getsource(po_sheet._build_rows)  # the row loop moved out of get_data (2 Dec 2026)
 		self.assertNotIn("sb_entries", src)
 		self.assertEqual(src.count("reserved_qty_by_warehouse(sre_rows)"), 2)
 
@@ -151,3 +151,114 @@ class TestCancelledOrdersLeftOut(FrappeTestCase):
 			po_sheet.get_data(frappe._dict(submitted_only=1))
 		self.assertEqual(seen[0]["docstatus"], ["!=", 2])
 		self.assertEqual(seen[1]["docstatus"], 1)
+
+
+class TestBulkLookups(FrappeTestCase):
+	"""Team feedback 6 (2 Dec 2026): the PO Sheet and the three reports built on
+	it made about 14 queries per order line (318,201 for FG Pending To Roll on
+	the production copy; 72-224 s). The lookups are now one query each per run."""
+
+	def _big_order(self):
+		row = frappe.db.sql(
+			"""select parent, count(*) n from `tabSales Order Item` soi
+			join `tabSales Order` so on so.name = soi.parent
+			where so.docstatus = 1 and soi.is_manufacture = 1
+			group by parent order by n desc limit 1""", as_dict=True)
+		if not row:
+			self.skipTest("no submitted manufacturing order")
+		return row[0]
+
+	def test_query_count_does_not_grow_with_lines(self):
+		order = self._big_order()
+		calls = []
+		real = frappe.db.sql
+
+		def counting(*a, **k):
+			calls.append(1)
+			return real(*a, **k)
+
+		with patch.object(frappe.db, "sql", side_effect=counting):
+			rows = po_sheet.get_data(frappe._dict(sales_order=order.parent, type="Manufacturing"))
+		self.assertTrue(rows)
+		# 15 bulk lookups plus Frappe's own meta queries; the old code made
+		# about 14 per line (thousands for this order).
+		self.assertLess(len(calls), 80, f"{len(calls)} queries for {order.n} lines")
+
+	def _sample_lines(self, n=60):
+		return frappe.db.sql(
+			"""select soi.parent so, soi.name line, soi.item_code from `tabSales Order Item` soi
+			join `tabSales Order` so on so.name = soi.parent
+			where so.docstatus = 1 and exists (select 1 from `tabDelivery Note Item` dni
+				where dni.so_detail = soi.name and dni.docstatus = 1)
+			order by soi.modified desc limit %s""", n, as_dict=True)
+
+	def test_bulk_matches_the_per_line_helpers(self):
+		lines = self._sample_lines()
+		if not lines:
+			self.skipTest("no delivered order lines")
+		orders = frappe.get_all("Sales Order", filters={"name": ["in", list({l.so for l in lines})]},
+			fields=["name", "customer_address"])
+		bulk = po_sheet.PoSheetBulk(orders)
+		for l in lines:
+			self.assertEqual(bulk.dispatch(l.line), po_sheet.get_line_dispatch(l.line), l.line)
+			key = lambda r: r.name
+			self.assertEqual(
+				sorted(((r.name, r.reserved_qty, r.warehouse) for r in bulk.reservations(l.so, l.line))),
+				sorted(((r.name, r.reserved_qty, r.warehouse) for r in po_sheet.get_line_reservations(
+					l.so, l.line, ["name", "reserved_qty", "warehouse"]))), l.line)
+
+	def test_bulk_batch_ledger_matches_get_sle_by_batch(self):
+		rows = frappe.db.sql(
+			"""select sed.item_code, sed.batch_no from `tabPending Work Orders` pwo
+			join `tabStock Entry Detail` sed on sed.parent = pwo.stock_entry_reference and sed.item_code = pwo.item
+			where pwo.docstatus = 1 and ifnull(sed.batch_no, '') != ''
+			order by pwo.modified desc limit 40""", as_dict=True)
+		if not rows:
+			self.skipTest("no Finish Work Order batches")
+		bulk = po_sheet.PoSheetBulk([])
+		bulk._load_batch_ledger({r.batch_no for r in rows}, {r.item_code for r in rows})
+		fields = ("warehouse", "qty_after_transaction", "posting_date", "posting_time", "creation")
+		for r in rows:
+			old = [tuple(e[f] for f in fields) for e in po_sheet.get_sle_by_batch(r.item_code, r.batch_no)]
+			new = [tuple(e[f] for f in fields) for e in bulk.sle_by_batch(r.item_code, r.batch_no)]
+			self.assertEqual(new, old, r.batch_no)
+
+	def test_rejected_warehouse_is_read_once_per_run(self):
+		names = frappe.get_all("Warehouse", filters={"is_rejected_warehouse": 1}, pluck="name")
+		frappe.local.po_sheet_rejected_warehouses = set(names)
+		try:
+			with patch.object(frappe.db, "get_value") as get_value:
+				if names:
+					self.assertTrue(po_sheet.is_rejected_warehouse(names[0]))
+				self.assertFalse(po_sheet.is_rejected_warehouse("Not A Warehouse"))
+			get_value.assert_not_called()
+		finally:
+			frappe.local.po_sheet_rejected_warehouses = None
+
+
+class TestReportsRunDirectly(FrappeTestCase):
+	"""Demo, 2 Dec 2026: these four reports ran as Prepared Reports on the one
+	long-queue worker; queued behind each other they took up to an hour. With
+	the bulk lookups a run takes seconds, so they run directly again, and
+	Frappe's 15 s automatic switch to Prepared Report is off for them."""
+
+	def test_report_files_run_directly(self):
+		import json
+		from pathlib import Path
+
+		root = Path(frappe.get_app_path("madhav", "madhav", "report"))
+		for name in ("po_sheet", "fg_pending_to_roll", "pending_sales_order_sheet", "so_consolidated_status"):
+			d = json.loads((root / name / f"{name}.json").read_text())
+			self.assertEqual(d.get("prepared_report"), 0, name)
+			self.assertEqual(d.get("disable_prepared_report_automation"), 1, name)
+
+	def test_patch_switches_the_sites_reports_back(self):
+		# Report sync keeps a site's own prepared_report value, so a patch sets it.
+		from madhav.patches.v1_0 import reports_run_directly
+
+		for name in reports_run_directly.REPORTS:
+			frappe.db.set_value("Report", name, "prepared_report", 1, update_modified=False)
+		reports_run_directly.execute()
+		for name in reports_run_directly.REPORTS:
+			self.assertEqual(frappe.db.get_value("Report", name, "prepared_report"), 0, name)
+		frappe.db.rollback()
