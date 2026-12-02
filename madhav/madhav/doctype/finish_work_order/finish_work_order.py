@@ -662,9 +662,9 @@ class FinishWorkOrder(Document):
         if skip_reservation_for_closed_order(sales_order, item_code):
             return
         if quality_required:
-            frappe.log_error(
-                title="Quality Inspection Required - Skipping Stock Reservation",
-                message=f"Skipping stock reservation for {item_code} in WO {work_order} linked to SO {sales_order} because quality inspection is required."
+            # Normal flow (goods wait for QC), not an error: log file only.
+            frappe.logger("madhav.reservation").info(
+                f"Skipping stock reservation for {item_code} in WO {work_order} linked to SO {sales_order} because quality inspection is required."
             )
             return
 
@@ -850,9 +850,8 @@ class FinishWorkOrder(Document):
         sre.insert()
         sre.submit()
         if sre:
-            frappe.log_error(
-                title="Stock Reserved",
-                message=f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} (Batch: {batch_no}, source: FWO)"
+            frappe.logger("madhav.reservation").info(
+                f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} (Batch: {batch_no}, source: FWO)"
             )
 
     def update_remarks_from_so(self):

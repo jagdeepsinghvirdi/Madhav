@@ -800,10 +800,10 @@ class BatchWiseReservationTool(Document):
 		if is_tolerance:
 			self._tolerance_pool_used = flt(getattr(self, "_tolerance_pool_used", 0)) + flt(reserve_qty)
 
-		frappe.log_error(
-			title="Stock Reserved",
-			message=f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} "
-					f"(Batch: {batch_no}, tolerance: {is_tolerance})",
+		# Every reservation is already a Stock Reservation Entry; log file only.
+		frappe.logger("madhav.reservation").info(
+			f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} "
+			f"(Batch: {batch_no}, tolerance: {is_tolerance})"
 		)
 
 

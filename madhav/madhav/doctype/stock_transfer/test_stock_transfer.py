@@ -724,6 +724,9 @@ class TestStockTransferCancelRollbackE2E(FrappeTestCase):
 					"Customer Group", {"is_group": 0}, "name"
 				),
 				"territory": frappe.db.get_value("Territory", {"is_group": 0}, "name"),
+				# Production makes Payment Terms and a credit limit mandatory on Customer.
+				"payment_terms": frappe.db.get_value("Payment Terms Template", {}, "name"),
+				"credit_limits": [{"company": self.COMPANY, "credit_limit": 10_000_000}],
 			}
 		).insert(ignore_permissions=True)
 		return doc.name

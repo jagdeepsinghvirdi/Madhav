@@ -763,12 +763,10 @@ class StockTransfer(Document):
         if skip_reservation_for_closed_order(sales_order, item_code):
             return
         if quality_required:
-            frappe.log_error(
-                title="Quality Inspection Required - Skipping Stock Reservation",
-                message=(
-                    f"Skipping stock reservation for {item_code} in WO {work_order} "
-                    f"linked to SO {sales_order} because quality inspection is required."
-                ),
+            # Normal flow (goods wait for QC), not an error: log file only.
+            frappe.logger("madhav.reservation").info(
+                f"Skipping stock reservation for {item_code} in WO {work_order} "
+                f"linked to SO {sales_order} because quality inspection is required."
             )
             return
 

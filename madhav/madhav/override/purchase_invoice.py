@@ -7,7 +7,6 @@ from frappe.utils import cint, flt
 
 @frappe.whitelist()
 def custom_make_purchase_invoice(source_name, target_doc=None, args=None):
-	frappe.log_error("custom purchase is workig ------------")
 	if args is None:
 		args = {}
 	if isinstance(args, str):

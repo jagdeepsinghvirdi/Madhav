@@ -551,8 +551,6 @@ def get_work_orders_by_rm(rm_item, filters=None):
 
     query += " ORDER BY wo.creation DESC LIMIT 20"
 
-    # 🔍 Debugging log
-    frappe.log_error(f"Query: {query}\nParams: {params}", "get_work_orders_by_rm Debug")
 
     return frappe.db.sql(query, params, as_dict=True)
 

@@ -151,6 +151,19 @@ class TestNoDebugRowsInErrorLog(TestReserveOnDeliveredLine):
 		t.submit()
 		self.assertEqual(self._debug_rows(), before)
 
+	def test_reserve_writes_no_stock_reserved_row(self):
+		# "Stock Reserved" was one Error Log row per reservation (56 on demo).
+		line, wh, b, _ = self._case()
+		before = frappe.db.count("Error Log", {"method": "Stock Reserved"})
+		t = self._tool(line, wh)
+		bwrt.add_to_reservation_batches(
+			t.name, line.so, line.line, line.item_code, line.item_code, b["batch"],
+			flt(b["available_qty"], 3), sales_order_item_qty=line.qty, pieces=b["pieces"], warehouse=wh,
+		)
+		t.reload()
+		t.submit()
+		self.assertEqual(frappe.db.count("Error Log", {"method": "Stock Reserved"}), before)
+
 	def test_auto_pick_code_writes_no_debug_rows(self):
 		import inspect
 
