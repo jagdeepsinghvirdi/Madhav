@@ -8,7 +8,8 @@ frappe.query_reports["Pending Sales Order Sheet"] = {
     filters: [],
     onload: function () {
         const keep = ["type", "sales_order", "from_date", "to_date", "party_name", "item_code", "po_no"];
-        const options = frappe.utils.get_query_params();
+        // Filters come in the URL (bookmark) or as route options (opened from code).
+        const options = Object.assign({}, frappe.utils.get_query_params(), frappe.route_options || {});
         const filters = { order_status: "Incomplete" };
         keep.forEach(function (key) {
             if (options[key]) filters[key] = options[key];
