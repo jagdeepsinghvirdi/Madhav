@@ -65,7 +65,8 @@ class TestGetDataOrderQuery(FrappeTestCase):
 
 	def test_new_reports_read_submitted_orders_only(self):
 		self.assertEqual(self._query({"submitted_only": 1})["filters"]["docstatus"], 1)
-		self.assertNotIn("docstatus", self._query({})["filters"])  # PO Sheet itself unchanged
+		# PO Sheet itself: drafts still show, cancelled orders never (2 Dec 2026).
+		self.assertEqual(self._query({})["filters"]["docstatus"], ["!=", 2])
 
 
 class TestPoSheetLines(FrappeTestCase):

@@ -598,30 +598,17 @@ function apply_work_order_filters(frm) {
         return;
     }
 
+    // Server side, so it leaves out Work Orders of Closed / Completed orders,
+    // exactly like Fetch Pending Work Orders (Observation 7).
     frappe.call({
-        method: 'frappe.client.get_list',
-        args: {
-            doctype: 'Work Order',
-            filters: {
-                creation: ['between', [
-                    frm.doc.date + ' 00:00:00',
-                    frm.doc.date + ' 23:59:59'
-                ]],
-                // Same Work Orders that Fetch Pending Work Orders brings in.
-                status: ['not in', ['Draft', 'Completed', 'Cancelled', 'Closed', 'Stopped']]
-            },
-            fields: ['sales_order', 'name', 'customer'],
-            limit_page_length: 0
-        },
+        method: 'madhav.api.pending_work_order_pick_lists',
+        args: { date: frm.doc.date },
         callback(r) {
             if (!r.message) {
                 set_empty_filters(frm);
                 return;
             }
-
-            let sales_orders = [...new Set(r.message.map(d => d.sales_order).filter(Boolean))];
-            let wo_numbers   = [...new Set(r.message.map(d => d.name).filter(Boolean))];
-            let wo_customers = [...new Set(r.message.map(d => d.customer).filter(Boolean))];
+            const { sales_orders, wo_numbers, customers } = r.message;
 
             frm.set_query('sales_order', () => ({
                 filters: { name: ['in', sales_orders.length ? sales_orders : ['']] }
@@ -632,7 +619,7 @@ function apply_work_order_filters(frm) {
             }));
 
             frm.set_query('customer', () => ({
-                filters: { name: ['in', wo_customers.length ? wo_customers : ['']] }
+                filters: { name: ['in', customers.length ? customers : ['']] }
             }));
         }
     });

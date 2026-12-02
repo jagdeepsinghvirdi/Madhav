@@ -8,6 +8,8 @@ Three kinds of row:
   note posts when the bars weigh more than the batch holds.
 - Reservation released: weight a Delivery Note freed from a reservation once
   every reserved bar of the batch was delivered (the note's release comment).
+- Reservation restored (note cancelled): the same weight put back when that
+  note was cancelled (negative), from 2 Dec 2026 on.
 - Leftover pending: batches with 0 bars that still hold weight, today. The
   ERP does not issue this weight out; it is listed here for stores to check.
 
@@ -22,6 +24,7 @@ from frappe.utils import flt
 
 ADDED = "Weight added by Delivery Note"
 RELEASED = "Reservation released"
+RESTORED = "Reservation restored (note cancelled)"
 PENDING = "Leftover pending"
 EPS = 0.0005
 
@@ -31,8 +34,9 @@ def execute(filters=None):
 	data = []
 	if filters.get("event") in (None, "", ADDED):
 		data += weight_added(filters)
-	if filters.get("event") in (None, "", RELEASED):
-		data += reservations_released(filters)
+	if filters.get("event") in (None, "", RELEASED, RESTORED):
+		events = (RELEASED, RESTORED) if not filters.get("event") else (filters.event,)
+		data += reservations_released(filters, events)
 	if filters.get("event") in (None, "", PENDING):
 		data += leftover_pending(filters)
 	data.sort(key=lambda r: (str(r.get("posting_date") or ""), r.get("event") or ""), reverse=True)
@@ -128,46 +132,71 @@ def weight_added(filters):
 	return out
 
 
-def reservations_released(filters):
-	from madhav.doc_events.delivery_note import RELEASED_SRE_COMMENT_PREFIX
+def _in_dates(date, filters):
+	date = str(date or "")
+	if filters.get("from_date") and date < str(filters.from_date):
+		return False
+	if filters.get("to_date") and date > str(filters.to_date):
+		return False
+	return True
 
-	conditions, values = _date_conditions(filters, "date(c.creation)")
-	conditions += ["c.reference_doctype = 'Delivery Note'", "c.content like %(prefix)s"]
-	values["prefix"] = RELEASED_SRE_COMMENT_PREFIX + "%"
+
+def reservations_released(filters, events=(RELEASED, RESTORED)):
+	"""Release records of Delivery Notes. A cancelled note's record is kept
+	(since 2 Dec 2026) and gives both the release and its restore."""
+	from madhav.doc_events.delivery_note import RELEASED_SRE_COMMENT_PREFIX, RESTORED_SRE_COMMENT_PREFIX
+
 	comments = frappe.db.sql(
-		f"""select c.reference_name, c.content, date(c.creation) as posting_date, c.owner
-		from `tabComment` c where {" and ".join(conditions)}""",
-		values,
+		"""select c.reference_name, c.content, date(c.creation) as posting_date,
+			date(c.modified) as restored_date, c.owner, c.modified_by
+		from `tabComment` c
+		where c.reference_doctype = 'Delivery Note'
+			and (c.content like %(released)s or c.content like %(restored)s)""",
+		{"released": RELEASED_SRE_COMMENT_PREFIX + "%", "restored": RESTORED_SRE_COMMENT_PREFIX + "%"},
 		as_dict=True,
 	)
 	out = []
 	for c in comments:
+		restored = c.content.startswith(RESTORED_SRE_COMMENT_PREFIX)
+		prefix = RESTORED_SRE_COMMENT_PREFIX if restored else RELEASED_SRE_COMMENT_PREFIX
 		try:
-			records = json.loads(c.content[len(RELEASED_SRE_COMMENT_PREFIX):])
+			records = json.loads(c.content[len(prefix):])
 		except ValueError:
 			continue
 		for rec in records:
 			sre = frappe.db.get_value(
 				"Stock Reservation Entry", rec.get("sre"),
-				["item_code", "warehouse", "voucher_no", "reserved_qty"], as_dict=True)
+				["item_code", "warehouse", "voucher_no"], as_dict=True)
 			if not sre:
 				continue
 			for entry in rec.get("entries") or []:
-				now = frappe.db.get_value("Serial and Batch Entry", entry.get("name"), ["batch_no", "qty"], as_dict=True)
-				if not now:
+				batch_no = entry.get("batch_no")
+				released = entry.get("released")
+				if batch_no is None or released is None:
+					# Records written before 2 Dec 2026: read the reservation now.
+					now = frappe.db.get_value("Serial and Batch Entry", entry.get("name"), ["batch_no", "qty"], as_dict=True)
+					if not now:
+						continue
+					batch_no = batch_no or now.batch_no
+					if released is None:
+						released = flt(entry.get("qty")) - flt(now.qty)
+				if flt(released) <= EPS:
 					continue
-				released = flt(entry.get("qty")) - flt(now.qty)
-				if released <= EPS:
-					continue
-				row = frappe._dict(
-					event=RELEASED, posting_date=c.posting_date, voucher_type="Stock Reservation Entry",
-					voucher_no=rec.get("sre"), delivery_note=c.reference_name, sales_order=sre.voucher_no,
+				base = dict(
+					voucher_type="Stock Reservation Entry", voucher_no=rec.get("sre"),
+					delivery_note=c.reference_name, sales_order=sre.voucher_no,
 					customer=frappe.db.get_value("Sales Order", sre.voucher_no, "customer"),
-					item_code=sre.item_code, batch_no=now.batch_no, warehouse=sre.warehouse,
-					weight_before=flt(entry.get("qty")), released_qty=flt(released, 3), user=c.owner,
+					item_code=sre.item_code, batch_no=batch_no, warehouse=sre.warehouse,
+					weight_before=flt(entry.get("qty")),
 				)
-				if _keep(row, filters):
-					out.append(row)
+				rows = []
+				if RELEASED in events:
+					rows.append(frappe._dict(base, event=RELEASED, posting_date=c.posting_date,
+						released_qty=flt(released, 3), user=c.owner))
+				if restored and RESTORED in events:
+					rows.append(frappe._dict(base, event=RESTORED, posting_date=c.restored_date,
+						released_qty=-flt(released, 3), user=c.modified_by))
+				out += [r for r in rows if _in_dates(r.posting_date, filters) and _keep(r, filters)]
 	return out
 
 

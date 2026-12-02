@@ -457,8 +457,10 @@ def get_data(filters):
     if filters.get("po_no"):
         so_filters["po_no"] = ["like", f"%{filters.get('po_no')}%"]
 
-    if filters.get("submitted_only"):
-        so_filters["docstatus"] = 1
+    # Cancelled orders never count (team feedback, 2 Dec 2026: 79 cancelled
+    # orders showed their lines, reservations and pending production). Drafts
+    # still show unless "submitted only" is asked for.
+    so_filters["docstatus"] = 1 if filters.get("submitted_only") else ["!=", 2]
 
     if filters.get("order_status") == "Incomplete" or filters.get("skip_closed_orders"):
         # Completed / Closed orders are always complete; skip them early.

@@ -147,3 +147,51 @@ class TestPoSheet(FrappeTestCase):
 		if not rows:
 			self.skipTest("no PO Sheet rows for a Closed order")
 		self.assertTrue(all(flt(r.get("pending_ready_weight")) == 0 and flt(r.get("pending_ready_pc")) == 0 for r in rows))
+
+
+class TestFinishWorkOrderPickLists(FrappeTestCase):
+	"""The date pick-lists offer only what Fetch Pending Work Orders brings in
+	(2 Dec 2026: they offered Closed orders' Work Orders, and the fetch then
+	returned nothing)."""
+
+	def _busy_day(self):
+		day = frappe.db.sql(
+			"""select date(wo.creation) from `tabWork Order` wo
+			left join `tabSales Order` so on so.name = wo.sales_order
+			where wo.status not in ('Draft','Completed','Cancelled','Closed','Stopped')
+			group by date(wo.creation)
+			having sum(so.status in ('Closed','Completed')) > 0 and sum(ifnull(so.status,'') not in ('Closed','Completed')) > 0
+			order by date(wo.creation) desc limit 1""")
+		if not day:
+			self.skipTest("no day with Work Orders of both open and closed orders")
+		return str(day[0][0])
+
+	def test_pick_lists_leave_out_finished_orders(self):
+		from madhav import api
+
+		day = self._busy_day()
+		opts = api.pending_work_order_pick_lists(day)
+		self.assertTrue(opts["wo_numbers"], day)
+		statuses = {frappe.db.get_value("Sales Order", so, "status") for so in opts["sales_orders"]}
+		self.assertFalse(statuses & {"Closed", "Completed"}, (day, statuses))
+		for wo in opts["wo_numbers"]:
+			so = frappe.db.get_value("Work Order", wo, "sales_order")
+			if so:
+				self.assertNotIn(frappe.db.get_value("Sales Order", so, "status"), ("Closed", "Completed"), wo)
+
+	def test_pick_lists_match_the_fetch(self):
+		from madhav import api
+
+		day = self._busy_day()
+		opts = api.pending_work_order_pick_lists(day)
+		fetched = {r.name for r in api.populate_pending_work_orders({"date": day})}
+		self.assertEqual(set(opts["wo_numbers"]), fetched, day)
+
+	def test_form_uses_the_server_lists(self):
+		import os
+
+		path = os.path.join(os.path.dirname(frappe.get_module("madhav.madhav.doctype.finish_work_order").__file__),
+			"finish_work_order.js")
+		src = open(path).read()
+		self.assertIn("madhav.api.pending_work_order_pick_lists", src)
+		self.assertNotIn("doctype: 'Work Order',\n            filters: {\n                creation", src)

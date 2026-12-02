@@ -465,9 +465,8 @@ def auto_reserve_serial_and_batch(self, based_on=None):
             ordered_batches.append(batch_info)
 
     # Debug: Log how many eligible batches we found
-    frappe.log_error(
-        f"Found {len(ordered_batches)} eligible batches for item {self.item_code}",
-        "Stock Reservation Debug",
+    frappe.logger("madhav.reservation").debug(
+        f"Found {len(ordered_batches)} eligible batches for item {self.item_code}"
     )
 
     # Step 4: Patch get_auto_batch_nos to return ALL eligible batches
@@ -674,9 +673,8 @@ def create_stock_reservation_entries_for_so_items(
                         continue
 
                     # Log eligible batches count
-                    frappe.log_error(
-                        f"Item {so_item.item_code}: Found {len(debug.eligible_batches)} eligible batches with total qty {eligible_stock_qty}",
-                        "Stock Reservation Debug",
+                    frappe.logger("madhav.reservation").debug(
+                        f"Item {so_item.item_code}: Found {len(debug.eligible_batches)} eligible batches with total qty {eligible_stock_qty}"
                     )
 
                     # Cap qty to what's actually available in eligible batches

@@ -124,6 +124,9 @@ def _has_legacy_null_batch_psle(batch_no):
 	"""
 	if not batch_no:
 		return False
+	# Starts from the batch's own bundle rows and joins the piece ledger on its
+	# indexed bundle column (2 Dec 2026): the old form scanned every blank-batch
+	# piece row for each new batch (21 % of a full Stock Upload Submit).
 	cache = frappe.flags.setdefault("_madhav_legacy_null_batch_psle", {})
 	if batch_no in cache:
 		return cache[batch_no]
@@ -131,16 +134,13 @@ def _has_legacy_null_batch_psle(batch_no):
 		frappe.db.sql(
 			"""
 			SELECT 1
-			FROM `tabPiece Stock Ledger Entry` psle
-			WHERE psle.docstatus = 1
+			FROM `tabSerial and Batch Entry` sbe
+			INNER JOIN `tabPiece Stock Ledger Entry` psle
+				ON psle.serial_and_batch_bundle = sbe.parent
+			WHERE sbe.batch_no = %s
+			  AND psle.docstatus = 1
 			  AND psle.is_cancelled = 0
 			  AND IFNULL(psle.batch_no, '') = ''
-			  AND psle.serial_and_batch_bundle IS NOT NULL
-			  AND EXISTS (
-				SELECT 1 FROM `tabSerial and Batch Entry` sbe
-				WHERE sbe.parent = psle.serial_and_batch_bundle
-				  AND sbe.batch_no = %s
-			  )
 			  AND (
 				SELECT COUNT(DISTINCT sbe2.batch_no)
 				FROM `tabSerial and Batch Entry` sbe2

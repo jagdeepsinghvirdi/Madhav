@@ -82,3 +82,68 @@ class TestLeftoverWeightAudit(FrappeTestCase):
 		self.assertEqual(run(event="Reservation released", from_date="2000-01-01", to_date="2000-01-02"), [])
 		events = {r["event"] for r in run(event="Weight added by Delivery Note")}
 		self.assertLessEqual(events, {"Weight added by Delivery Note"})
+
+
+class TestCancelledNoteKeepsItsRelease(FrappeTestCase):
+	"""2 Dec 2026: cancelling a Delivery Note deleted its release record, so the
+	audit lost the release. It is now kept and shows the release and its restore."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def _note(self):
+		from madhav.doc_events.delivery_note import RELEASED_SRE_COMMENT_PREFIX
+
+		return frappe.db.sql(
+			"""select c.reference_name from `tabComment` c
+			join `tabDelivery Note` dn on dn.name = c.reference_name
+			where c.reference_doctype = 'Delivery Note' and c.content like %s
+				and dn.docstatus = 1 and ifnull(dn.per_billed, 0) = 0
+				and not exists (select 1 from `tabDelivery Note` r where r.docstatus = 1 and r.return_against = dn.name)
+			order by c.creation desc""",
+			RELEASED_SRE_COMMENT_PREFIX + "%", pluck=True)
+
+	def test_release_and_restore_both_listed_after_cancel(self):
+		for name in self._note():
+			before = run(event="", from_date="2000-01-01", to_date="2100-01-01", delivery_note=name)
+			released = [r for r in before if r["event"] == "Reservation released"]
+			if not released:
+				continue
+			try:
+				frappe.get_doc("Delivery Note", name).cancel()
+			except Exception:
+				frappe.db.rollback()
+				continue
+			after = run(event="", from_date="2000-01-01", to_date="2100-01-01", delivery_note=name)
+			rel = sorted((r["voucher_no"], r["batch_no"], r["released_qty"]) for r in after if r["event"] == "Reservation released")
+			res = sorted((r["voucher_no"], r["batch_no"], -r["released_qty"]) for r in after
+				if r["event"] == "Reservation restored (note cancelled)")
+			self.assertEqual(rel, sorted((r["voucher_no"], r["batch_no"], r["released_qty"]) for r in released), name)
+			self.assertEqual(res, rel, name)
+			# The reservation itself is put back exactly as before.
+			for r in released:
+				now = flt(frappe.db.sql(
+					"""select sum(qty) from `tabSerial and Batch Entry` where parent = %s and batch_no = %s""",
+					(r["voucher_no"], r["batch_no"]))[0][0])
+				self.assertAlmostEqual(now, r["weight_before"], places=3)
+			# Restore filter alone, and the record is not restored twice.
+			only = run(event="Reservation restored (note cancelled)", from_date="2000-01-01", to_date="2100-01-01", delivery_note=name)
+			self.assertEqual(len(only), len(res))
+			return
+		self.skipTest("no cancellable Delivery Note with a release on this site")
+
+	def test_new_release_records_its_batch_and_weight(self):
+		from madhav.doc_events import delivery_note as dn_events
+
+		sre = frappe.db.sql(
+			"""select sre.name from `tabStock Reservation Entry` sre
+			join `tabSerial and Batch Entry` sbe on sbe.parent = sre.name
+			where sre.docstatus = 1 and sre.status = 'Partially Delivered' and sbe.qty > ifnull(sbe.delivered_qty, 0)
+			limit 1""", pluck=True)
+		if not sre:
+			self.skipTest("no partially delivered reservation")
+		rec = dn_events._release_leftover_on_sre(sre[0])
+		self.assertTrue(rec and rec["entries"])
+		for e in rec["entries"]:
+			self.assertTrue(e["batch_no"])
+			self.assertGreater(e["released"], 0)

@@ -1004,6 +1004,31 @@ def update_latest_wo_from_pp(production_plan):
 
 
 @frappe.whitelist()
+def pending_work_order_pick_lists(date):
+    """Options for the Finish Work Order's Sales Order / WO Number / Customer
+    pick-lists for one creation date: the same Work Orders that Fetch Pending
+    Work Orders brings in, so a Closed or Completed order is not offered
+    (Observation 7; before, the list offered it and the fetch then returned nothing)."""
+    rows = frappe.db.sql(
+        f"""
+        SELECT wo.name, wo.sales_order, wo.customer
+        FROM `tabWork Order` wo
+        LEFT JOIN `tabSales Order` so ON so.name = wo.sales_order
+        WHERE wo.creation BETWEEN %(start)s AND %(end)s
+            AND wo.status NOT IN ('Draft', 'Completed', 'Cancelled', 'Closed', 'Stopped')
+            AND ifnull(so.status, '') NOT IN {FINISHED_ORDER_STATUSES}
+        """,
+        {"start": f"{date} 00:00:00", "end": f"{date} 23:59:59"},
+        as_dict=True,
+    )
+
+    def unique(field):
+        return sorted({r[field] for r in rows if r[field]})
+
+    return {"sales_orders": unique("sales_order"), "wo_numbers": unique("name"), "customers": unique("customer")}
+
+
+@frappe.whitelist()
 def populate_pending_work_orders(filters=None):
 
     filters = frappe.parse_json(filters) if filters else {}

@@ -715,17 +715,16 @@ class BatchWiseReservationTool(Document):
 		)
 		so_detail = limits.so_item.name
 
-		frappe.log_error(
-			title="Stock Reservation Debug",
-			message=frappe.as_json({
+		# Diagnostics go to the log file, not the Error Log (one Error Log row per
+		# reservation hid real errors: 669 for one full Stock Upload).
+		frappe.logger("madhav.reservation").debug(frappe.as_json({
 				"sales_order": sales_order, "sales_order_item": so_detail, "item_code": item_code,
 				"warehouse": warehouse, "batch_no": batch_no, "is_tolerance": is_tolerance,
 				"requested_qty": qty, "so_available_qty": limits.so_available_qty,
 				"batch_available_qty": limits.batch_available_qty,
 				"item_level_available_qty": limits.item_level_available_qty,
 				"allowed_qty": limits.allowed_qty,
-			}, indent=2),
-		)
+			}))
 
 		if not hasattr(self, "_reservation_warnings"):
 			self._reservation_warnings = []

@@ -129,3 +129,32 @@ class TestReserveOnDeliveredLine(FrappeTestCase):
 					t.name, line.so, line.line, line.item_code, line.item_code, b["batch"],
 					flt(b["available_qty"], 3), sales_order_item_qty=line.qty, warehouse=wh,
 				)
+
+
+class TestNoDebugRowsInErrorLog(TestReserveOnDeliveredLine):
+	"""2 Dec 2026: every reservation wrote a "Stock Reservation Debug" row to the
+	Error Log (1,387 on the production copy, 669 for one full Stock Upload),
+	which hid real errors. The diagnostics now go to the log file."""
+
+	def _debug_rows(self):
+		return frappe.db.count("Error Log", {"method": "Stock Reservation Debug"})
+
+	def test_reserve_and_submit_write_no_debug_rows(self):
+		line, wh, b, _ = self._case()
+		before = self._debug_rows()
+		t = self._tool(line, wh)
+		bwrt.add_to_reservation_batches(
+			t.name, line.so, line.line, line.item_code, line.item_code, b["batch"],
+			flt(b["available_qty"], 3), sales_order_item_qty=line.qty, pieces=b["pieces"], warehouse=wh,
+		)
+		t.reload()
+		t.submit()
+		self.assertEqual(self._debug_rows(), before)
+
+	def test_auto_pick_code_writes_no_debug_rows(self):
+		import inspect
+
+		from madhav.madhav.monkey_patch import stock_reservation_entry as sre_patch
+
+		self.assertNotIn('"Stock Reservation Debug"', inspect.getsource(sre_patch))
+		self.assertNotIn('"Stock Reservation Debug"', inspect.getsource(bwrt))

@@ -5124,6 +5124,10 @@ def get_sales_order_items_for_selector(filters=None):
 
 
 RELEASED_SRE_COMMENT_PREFIX = "MADHAV_DN_RELEASED_SRE::"
+# A cancelled note's release record is kept under this prefix (2 Dec 2026), so
+# the Leftover Weight Audit still shows the release and its restore. It was
+# deleted before, which erased the release from the audit.
+RESTORED_SRE_COMMENT_PREFIX = "MADHAV_DN_RESTORED_SRE::"
 
 
 def _release_leftover_on_sre(sre_name):
@@ -5141,10 +5145,15 @@ def _release_leftover_on_sre(sre_name):
     for e in frappe.get_all(
         "Serial and Batch Entry",
         filters={"parent": sre_name, "parenttype": "Stock Reservation Entry"},
-        fields=["name", "qty", "delivered_qty"],
+        fields=["name", "qty", "delivered_qty", "batch_no"],
     ):
         if flt(e.qty) > flt(e.delivered_qty):
-            entries.append({"name": e.name, "qty": flt(e.qty)})
+            # batch and released weight are kept so the Leftover Weight Audit
+            # does not depend on the reservation's state later.
+            entries.append({
+                "name": e.name, "qty": flt(e.qty), "batch_no": e.batch_no,
+                "released": flt(e.qty) - flt(e.delivered_qty),
+            })
             frappe.db.set_value(
                 "Serial and Batch Entry", e.name, "qty", flt(e.delivered_qty),
                 update_modified=False,
@@ -5323,9 +5332,13 @@ def restore_released_so_reservations(doc):
                 continue
             entries = []
             for e in rec.get("entries") or []:
-                current = frappe.db.get_value("Serial and Batch Entry", e["name"], "qty")
+                current = frappe.db.get_value("Serial and Batch Entry", e["name"], ["qty", "batch_no"], as_dict=True)
                 if current is None:
                     continue
+                # Records written before 2 Dec 2026 lack these two.
+                e.setdefault("batch_no", current.batch_no)
+                e.setdefault("released", flt(e["qty"]) - flt(current.qty))
+                current = current.qty
                 frappe.db.set_value(
                     "Serial and Batch Entry", e["name"], "qty", flt(e["qty"]),
                     update_modified=False,
@@ -5342,7 +5355,9 @@ def restore_released_so_reservations(doc):
                     "sre": rec["sre"], "so_detail": rec["so_detail"],
                     "planned": flt(rec["planned"]), "entries": entries,
                 })
-        frappe.delete_doc("Comment", c.name, ignore_permissions=True, force=True)
+        frappe.db.set_value(
+            "Comment", c.name, "content", RESTORED_SRE_COMMENT_PREFIX + json.dumps(records),
+        )
     return restored
 
 

@@ -116,3 +116,38 @@ class TestNoDiagnosticPopUp(FrappeTestCase):
 		import inspect
 
 		self.assertNotIn("msgprint", inspect.getsource(po_sheet))
+
+
+class TestCancelledOrdersLeftOut(FrappeTestCase):
+	"""2 Dec 2026: the PO Sheet listed cancelled Sales Orders (79 on the
+	production copy); the newer reports already leave them out."""
+
+	def test_cancelled_order_has_no_rows(self):
+		name = frappe.db.get_value("Sales Order", {"docstatus": 2}, "name")
+		if not name:
+			self.skipTest("no cancelled Sales Order on this site")
+		rows = po_sheet.get_data(frappe._dict(sales_order=name)) or []
+		self.assertEqual([r for r in rows if (r.get("sales_order") or r.get("so_no")) == name], [])
+		self.assertEqual(rows, [], name)
+
+	def test_submitted_order_still_listed(self):
+		name = frappe.db.get_value(
+			"Sales Order", {"docstatus": 1, "status": ["not in", ["Closed", "Completed"]]}, "name")
+		rows = po_sheet.get_data(frappe._dict(sales_order=name)) or []
+		self.assertTrue(rows, name)
+
+	def test_drafts_kept_unless_submitted_only(self):
+		seen = []
+		real = frappe.get_all
+
+		def spy(doctype, *args, **kwargs):
+			if doctype == "Sales Order":
+				seen.append(kwargs.get("filters"))
+				return []
+			return real(doctype, *args, **kwargs)
+
+		with patch.object(po_sheet.frappe, "get_all", side_effect=spy):
+			po_sheet.get_data(frappe._dict())
+			po_sheet.get_data(frappe._dict(submitted_only=1))
+		self.assertEqual(seen[0]["docstatus"], ["!=", 2])
+		self.assertEqual(seen[1]["docstatus"], 1)
