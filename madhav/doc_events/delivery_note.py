@@ -5087,10 +5087,11 @@ def get_sales_order_items_for_selector(filters=None):
 
     for row in items:
 
-        pending_qty = flt(row.qty) - flt(row.delivered_qty)
-
-        if pending_qty <= 0:
-            continue
+        # A line is offered when it has reserved stock left to deliver, also
+        # when it is already fully delivered: team answer 4.2 lets the
+        # Batch-wise Reservation Tool reserve the order's 20 % on such lines,
+        # and this picker is how the team delivers a reservation.
+        pending_qty = max(flt(row.qty) - flt(row.delivered_qty), 0)
 
         so = so_map.get(row.parent) or {}
 

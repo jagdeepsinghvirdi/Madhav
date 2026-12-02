@@ -8,6 +8,17 @@ frappe.ui.form.on("Stock Upload", {
         frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"];
     },
 
+    onload: function (frm) {
+        // Amend copies every field: drop what the cancelled upload's Submit
+        // filled in, or Save refuses the cancelled Material Receipt.
+        if (frm.is_new() && frm.doc.amended_from) {
+            frm.doc.stock_entry = null;
+            (frm.doc.items || []).forEach((row) => {
+                row.batch_no = row.for_mill_batch_no = row.stock_reservation_entry = null;
+            });
+        }
+    },
+
     read_file: function (frm) {
         if (!frm.doc.upload_file) {
             frappe.msgprint(__("Please attach the file first."));
@@ -36,11 +47,29 @@ frappe.ui.form.on("Stock Upload", {
                 { stock_upload: frm.doc.name }), __("View"));
         }
         if (frm.doc.__onload && frm.doc.__onload.queued) {
+            // No Submit / Cancel while the job is waiting or running.
+            frm.disable_save();
+            frm.page.clear_secondary_action();
+            // Reload until the job is done: the live update after the job
+            // does not always reach the form.
+            clearTimeout(frm.__stock_upload_poll);
+            frm.__stock_upload_poll = setTimeout(() => {
+                if (cur_frm === frm && !frm.is_dirty()) frm.reload_doc();
+            }, 10000);
             frm.dashboard.set_headline_alert(
                 frm.doc.docstatus === 0
                     ? __("Submitting in the background. The form updates when it is done.")
                     : __("Cancelling in the background. The form updates when it is done."),
                 "blue"
+            );
+        } else if (frm.doc.__onload && frm.doc.__onload.failed) {
+            // The background Submit / Cancel failed; Frappe only leaves a comment.
+            frm.dashboard.set_headline_alert(
+                __("The background {0} failed: {1}", [
+                    frm.doc.docstatus === 0 ? __("Submit") : __("Cancel"),
+                    frm.doc.__onload.failed,
+                ]),
+                "red"
             );
         } else if (frm.doc.docstatus === 0 && frm.doc.error_rows) {
             frm.dashboard.set_headline_alert(

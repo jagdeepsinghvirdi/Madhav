@@ -176,7 +176,133 @@ class TestBackgroundSubmit(FrappeTestCase):
 		queue.assert_called_once_with("cancel", queue="long", timeout=su.JOB_TIMEOUT)
 		now.assert_not_called()
 
+	def test_queued_submit_sends_back_a_draft(self):
+		# Demo, 2 Dec 2026 (STU-26-00002): Frappe's Submit sets docstatus 1 on the
+		# copy the form gets back, so the form showed "Submitted", a Cancel
+		# button and "Cancelling in the background" while the job had not run.
+		d = self.doc(su.QUEUE_ABOVE_ROWS + 1)
+		d.docstatus = 1  # as frappe.desk.form.save.savedocs sets it before submit()
+		with patch.object(su.StockUpload, "queue_action"):
+			d.submit()
+		self.assertEqual(d.docstatus, 0)
+		self.assertTrue(d.get_onload().get("queued"))
+
+	def test_queued_cancel_shows_as_queued(self):
+		d = self.doc(su.QUEUE_ABOVE_ROWS + 1)
+		d.docstatus = 1
+		with patch.object(su.StockUpload, "queue_action"):
+			d.cancel()
+		self.assertEqual(d.docstatus, 1)
+		self.assertTrue(d.get_onload().get("queued"))
+
+	def test_missing_cost_center_shows_before_queueing(self):
+		# Demo, 2 Dec 2026: the job failed with "Cost Center is mandatory for
+		# Item FG001375"; neither the company nor the items give one.
+		d = self.doc(su.QUEUE_ABOVE_ROWS + 1)
+		d.cost_center = None
+		with patch.object(su.frappe, "get_cached_value", return_value=None), \
+			patch.object(su.StockUpload, "queue_action") as queue:
+			with self.assertRaises(frappe.ValidationError):
+				d.submit()
+		queue.assert_not_called()
+
+	def test_missing_cost_center_small_upload(self):
+		d = self.doc(su.QUEUE_ABOVE_ROWS)
+		d.cost_center, d._action = None, "submit"
+		with patch.object(su.frappe, "get_cached_value", return_value=None):
+			with self.assertRaises(frappe.ValidationError):
+				d.validate()
+		d.cost_center = "Rolling Division - MUPL"
+		d.validate()  # with it, Submit goes on
+
+	def test_company_cost_center_is_enough(self):
+		d = self.doc(su.QUEUE_ABOVE_ROWS)
+		d.cost_center, d._action = None, "submit"
+		with patch.object(su.frappe, "get_cached_value", return_value="Main - MUPL"):
+			d.validate()
+
+	def test_amended_draft_drops_the_cancelled_submit_links(self):
+		# Local, 2 Dec 2026: Amend on a cancelled upload copied its Material
+		# Receipt and batches, and Save refused the cancelled Stock Entry.
+		d = self.doc(3)
+		d.stock_entry, d.amended_from = "RDST26-00630", "STU-26-00002"
+		for r in d.items:
+			r.batch_no, r.for_mill_batch_no, r.stock_reservation_entry = "MUBT-1", "MUBT-2", "MAT-SRE-1"
+		d.validate()
+		self.assertIsNone(d.stock_entry)
+		self.assertFalse(any(r.batch_no or r.for_mill_batch_no or r.stock_reservation_entry for r in d.items))
+
+	def test_submitted_upload_keeps_its_links(self):
+		d = self.doc(3)
+		d.docstatus, d.stock_entry = 1, "RDST26-00630"
+		d.items[0].batch_no = "MUBT-1"
+		d.validate()
+		self.assertEqual((d.stock_entry, d.items[0].batch_no), ("RDST26-00630", "MUBT-1"))
+
+	def test_running_job_still_shows_as_queued(self):
+		# Local, 2 Dec 2026: Frappe's job unlocks the upload when it starts; a
+		# reload while it ran showed Draft with a Submit button and no banner.
+		d = self.doc(su.QUEUE_ABOVE_ROWS + 1)
+		self.addCleanup(frappe.cache.delete_value, d._job_key())
+		with patch.object(su.StockUpload, "queue_action"):
+			d.submit()
+		with patch.object(su.StockUpload, "is_locked", new=False), \
+			patch.object(su.StockUpload, "_last_failed_job", return_value=None):
+			d.run_method("onload")
+		self.assertTrue(d.get_onload().get("queued"))
+
+	def test_job_marker_ends_with_the_job(self):
+		d = self.doc(1)
+		key = d._job_key()
+		self.addCleanup(frappe.cache.delete_value, key)
+		frappe.cache.set_value(key, "submit")
+		with self.assertRaises(ZeroDivisionError):
+			d._run_job(lambda: 1 / 0)
+		self.assertIsNone(frappe.cache.get_value(key))  # failed: gone at once
+
+		frappe.cache.set_value(key, "submit")
+		d._run_job(lambda: None)
+		self.assertEqual(frappe.cache.get_value(key), "submit")  # until the commit
+		frappe.db.after_commit.run()
+		self.assertIsNone(frappe.cache.get_value(key))
+
 	def test_file_above_the_limit_is_refused(self):
 		with self.assertRaises(frappe.ValidationError):
 			self.doc(su.MAX_ROWS + 1).validate()
 		self.assertLess(su.JOB_TIMEOUT, 3 * 60 * 60)  # Frappe's document lock expires after 3 h
+
+
+class TestFailedJobShowsOnTheForm(FrappeTestCase):
+	"""A failed background Submit / Cancel left only an "Action Failed" comment;
+	the form gave no sign of it (demo, 2 Dec 2026, STU-26-00002)."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_failure_shows_until_the_upload_is_changed(self):
+		d = new_upload([dict(item_code="FG000001", qty=1, length=10)])
+		d.insert()
+		d.run_method("onload")
+		self.assertIsNone(d.get_onload().get("failed"))
+
+		# What frappe.model.document.execute_action leaves when the job fails.
+		d.add_comment("Comment", "Action Failed<br><br>Stock Entry RDST26-00641: Cost Center is mandatory for Item FG001375")
+		d = frappe.get_doc("Stock Upload", d.name)
+		d.run_method("onload")
+		self.assertEqual(d.get_onload().get("failed"), "Stock Entry RDST26-00641: Cost Center is mandatory for Item FG001375")
+
+		# The team corrects the upload and saves: the old failure no longer shows.
+		d.cost_center = "Rolling Division - MUPL"
+		d.save()
+		d = frappe.get_doc("Stock Upload", d.name)
+		d.run_method("onload")
+		self.assertIsNone(d.get_onload().get("failed"))
+
+	def test_no_failure_shown_while_queued(self):
+		d = new_upload([dict(item_code="FG000001", qty=1, length=10)])
+		d.insert()
+		d.add_comment("Comment", "Action Failed<br><br>something")
+		with patch.object(su.StockUpload, "is_locked", new=True):
+			d.run_method("onload")
+		self.assertTrue(d.get_onload().get("queued"))
+		self.assertIsNone(d.get_onload().get("failed"))

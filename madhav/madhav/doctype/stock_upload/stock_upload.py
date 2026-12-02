@@ -21,6 +21,7 @@ import re
 
 import frappe
 from frappe import _
+from frappe.model.docstatus import DocStatus
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
@@ -140,13 +141,84 @@ def whole_bars(qty, pieces, fit_qty):
 
 class StockUpload(Document):
 	def onload(self):
-		self.set_onload("queued", bool(self.creation and self.is_locked))
+		# Frappe's job removes the document lock when it starts, so the lock
+		# alone says nothing while the job runs: the marker lasts until it ends.
+		queued = bool(self.creation and (self.is_locked or frappe.cache.get_value(self._job_key())))
+		self.set_onload("queued", queued)
+		if not queued and self.creation:
+			self.set_onload("failed", self._last_failed_job())
+
+	def _job_key(self):
+		return f"madhav:stock_upload_job:{self.name}"
+
+	def _queue(self, action):
+		frappe.cache.set_value(self._job_key(), action, expires_in_sec=JOB_TIMEOUT)
+		self.queue_action(action, queue="long", timeout=JOB_TIMEOUT)
+		self.set_onload("queued", True)
+
+	def _run_job(self, action):
+		"""Run Submit / Cancel; the job marker goes once the result is committed
+		(at once on failure, as the job rolls back)."""
+		key = self._job_key()
+		try:
+			result = action()
+		except Exception:
+			frappe.cache.delete_value(key)
+			raise
+		frappe.db.after_commit.add(lambda: frappe.cache.delete_value(key))
+		return result
+
+	def _submit(self):
+		return self._run_job(super()._submit)
+
+	def _cancel(self):
+		return self._run_job(super()._cancel)
+
+	def _last_failed_job(self):
+		"""Message of a background Submit / Cancel that failed after the last change.
+
+		Frappe's job only leaves an "Action Failed" comment on the upload; the
+		form shows it at the top so the team sees why it is still Draft (or
+		still Submitted)."""
+		failed = frappe.get_all(
+			"Comment",
+			filters={
+				"reference_doctype": self.doctype,
+				"reference_name": self.name,
+				"comment_type": "Comment",
+				"content": ["like", "Action Failed%"],
+				"creation": [">=", self.modified],
+			},
+			fields=["content"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if not failed:
+			return None
+		return re.sub(r"^Action Failed(<br>)*", "", failed[0].content).strip()
 
 	def validate(self):
+		if self.docstatus == 0:
+			self._clear_submit_links()
 		self._check_size(len(self.items))
 		self.plan_rows()
 		if getattr(self, "_action", None) == "submit":
 			self._check_error_rows()
+			self._check_cost_center()
+
+	def _clear_submit_links(self):
+		# Submit fills these. Amend copies every field, so an amended upload
+		# arrived with the cancelled Material Receipt, batches and reservations.
+		self.stock_entry = None
+		for row in self.items:
+			row.batch_no = row.for_mill_batch_no = row.stock_reservation_entry = None
+
+	def _check_cost_center(self):
+		# The Material Receipt needs a cost center on every row, and neither the
+		# company nor the items give a default one; without it Submit fails.
+		if self.cost_center or frappe.get_cached_value("Company", self.company, "cost_center"):
+			return
+		frappe.throw(_("Please set the Cost Center before Submit."), title=_("Cost Center missing"))
 
 	def _check_size(self, rows):
 		if rows > MAX_ROWS:
@@ -167,11 +239,15 @@ class StockUpload(Document):
 		self._check_size(len(self.items))
 		self.plan_rows()
 		self._check_error_rows()
+		self._check_cost_center()
 		frappe.msgprint(
 			_("Submitting {0} rows in the background. You can leave this page; the form updates when it is done.").format(len(self.items)),
 			indicator="blue", alert=True,
 		)
-		self.queue_action("submit", queue="long", timeout=JOB_TIMEOUT)
+		self._queue("submit")
+		# Frappe's Submit sets docstatus 1 on the copy it sends back to the
+		# form; the upload is still a draft until the job has run.
+		self.docstatus = DocStatus.draft()
 
 	def cancel(self):
 		if len(self.items) <= QUEUE_ABOVE_ROWS:
@@ -180,7 +256,8 @@ class StockUpload(Document):
 			_("Cancelling in the background. You can leave this page; the form updates when it is done."),
 			indicator="blue", alert=True,
 		)
-		self.queue_action("cancel", queue="long", timeout=JOB_TIMEOUT)
+		self._queue("cancel")
+		self.docstatus = DocStatus.submitted()
 
 	@frappe.whitelist()
 	def read_file(self):
