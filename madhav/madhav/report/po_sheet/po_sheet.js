@@ -107,6 +107,12 @@ frappe.query_reports["PO Sheet"] = {
         if (column && column.fieldname === "rate" && (value === "" || value == null)) {
             return "";
         }
+        // Total row (the datatable passes no row data): a total left empty on purpose
+        // stays blank; the number formatter would show "" as 0.000.
+        if (column && !data && MADHAV_PO_SHEET_MIXED_FIELDS.includes(column.fieldname)
+            && (value === "" || value == null)) {
+            return "";
+        }
         value = default_formatter(value, row, column, data);
         if (data && data.is_group) {
             value = "<b>" + value + "</b>";
