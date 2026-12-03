@@ -266,6 +266,10 @@ doc_events = {
         "on_cancel": "madhav.doc_events.stock_reservation_entry.on_cancel",
     },
 
+    "Sales Invoice": {
+        # A partial return with Update Stock takes back its share of the pieces (team feedback 7, Q6)
+        "before_validate": "madhav.madhav.override.sales_return.scale_invoice_return_pieces",
+    },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
         "before_validate":"madhav.doc_events.delivery_note.before_validate",
@@ -434,6 +438,9 @@ override_whitelisted_methods = {
     "erpnext.manufacturing.doctype.production_plan.production_plan.get_open_sales_orders":"madhav.madhav.override.production_plan.get_open_sales_orders",
     "erpnext.manufacturing.doctype.production_plan.production_plan.sales_order_query":"madhav.madhav.override.production_plan.sales_order_query",
     "erpnext.manufacturing.doctype.blanket_order.blanket_order.make_order":"madhav.madhav.override.blanket_order.make_order",
+    # Customer returns of order lines go to the Rejected warehouse (team feedback 7, Q6)
+    "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return": "madhav.madhav.override.sales_return.make_delivery_note_return",
+    "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return": "madhav.madhav.override.sales_return.make_sales_invoice_return",
 }
 
 # after_migrate = [

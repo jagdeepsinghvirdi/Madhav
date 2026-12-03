@@ -250,7 +250,19 @@ class LineDispatch:
 
 	def dispatch(self, line):
 		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
-		return sum(float(d.pieces or 0) for d in rows), sum(float(d.qty or 0) for d in rows)
+		return sum(dispatched_pieces(d) for d in rows), sum(float(d.qty or 0) for d in rows)
+
+
+def dispatched_pieces(row):
+	"""Pieces a dispatch row adds to its order line; a return's pieces come off.
+
+	A return row carries its weight negative but its pieces as a positive count
+	(copied from the note it returns), so adding them up raised the line's
+	Dispatch PCS on every return: 147 delivered, 37 returned showed 184
+	(team feedback 7, Q6, 3 Dec 2026).
+	"""
+	pieces = float(row.pieces or 0)
+	return -abs(pieces) if float(row.qty or 0) < 0 else pieces
 
 
 def order_lines(so_names):
