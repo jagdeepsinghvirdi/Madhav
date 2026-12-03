@@ -30,6 +30,8 @@ from frappe.utils import cint, flt, nowdate, nowtime
 FOR_MILL = "For Mill (EXTRA)"
 QTY_EPSILON = 0.0005
 OPEN_WORK_ORDER_STATUSES = ("Not Started", "In Process", "Stopped")
+# Sales Order statuses with nothing left to deliver (besides Closed).
+DELIVERED_ORDER_STATUSES = ("Completed", "To Bill")
 
 
 def for_mill_warehouse(company):
@@ -148,7 +150,28 @@ def get_close_summary(sales_order):
 		"work_orders": len(work_orders),
 		"work_orders_in_process": sum(1 for w in work_orders if w.status == "In Process"),
 		"work_order_not_made_qty": flt(sum(w.not_made_qty for w in work_orders), 3),
+		"work_order_note": work_order_close_note(work_orders),
 	}
+
+
+def work_order_close_note(work_orders):
+	"""One line for the Close confirmation, e.g. "3 Work Orders will be closed
+	(1 in production; 2.4 t not made yet)." Empty when there are none."""
+	if not work_orders:
+		return ""
+	in_process = sum(1 for w in work_orders if w.status == "In Process")
+	not_made = flt(sum(w.not_made_qty for w in work_orders), 3)
+	count = (
+		_("1 Work Order will be closed")
+		if len(work_orders) == 1
+		else _("{0} Work Orders will be closed").format(len(work_orders))
+	)
+	details = []
+	if in_process:
+		details.append(_("{0} in production").format(in_process))
+	if not_made > 0:
+		details.append(_("{0} t not made yet").format(("%.3f" % not_made).rstrip("0").rstrip(".")))
+	return count + (" ({0})".format("; ".join(details)) if details else "") + "."
 
 
 def _close_work_order(name):
@@ -321,13 +344,32 @@ def validate_no_reserved_stock(self):
 def close_work_orders_of_closed_orders(dry_run=True):
 	"""One-time (team answer Q3): close the open Work Orders of orders that
 	were Closed before closing did it. Returns a summary; ``dry_run`` changes nothing."""
+	return _close_open_work_orders_of(
+		("Closed",),
+		_("Order already Closed: {0} open Work Orders closed at go-live (team answer Q3)."),
+		dry_run,
+	)
+
+
+def close_work_orders_of_delivered_orders(dry_run=True):
+	"""One-time (team feedback 7, decision of 3 Dec 2026): close the open Work
+	Orders of orders that are Completed or To Bill. Nothing is left to deliver
+	on them, so nothing is left to make. Returns a summary; ``dry_run`` changes nothing."""
+	return _close_open_work_orders_of(
+		DELIVERED_ORDER_STATUSES,
+		_("Order fully delivered: {0} open Work Orders closed at go-live (nothing left to deliver)."),
+		dry_run,
+	)
+
+
+def _close_open_work_orders_of(order_statuses, heading, dry_run=True):
 	orders = frappe.db.sql_list(
 		"""select distinct wo.sales_order from `tabWork Order` wo
 		join `tabSales Order` so on so.name = wo.sales_order
-		where so.status = 'Closed' and so.docstatus = 1 and wo.docstatus = 1
+		where so.status in %(order_statuses)s and so.docstatus = 1 and wo.docstatus = 1
 			and wo.status in %(open)s
 		order by wo.sales_order""",
-		{"open": OPEN_WORK_ORDER_STATUSES},
+		{"order_statuses": tuple(order_statuses), "open": OPEN_WORK_ORDER_STATUSES},
 	)
 	out = frappe._dict(orders=len(orders), work_orders=0, not_made_qty=0.0, by_status={})
 	for name in orders:
@@ -337,11 +379,7 @@ def close_work_orders_of_closed_orders(dry_run=True):
 		for r in rows:
 			out.by_status[r.status] = out.by_status.get(r.status, 0) + 1
 		if not dry_run:
-			close_work_orders_on_close(
-				frappe._dict(name=name),
-				message=False,
-				heading=_("Order already Closed: {0} open Work Orders closed at go-live (team answer Q3)."),
-			)
+			close_work_orders_on_close(frappe._dict(name=name), message=False, heading=heading)
 	out.not_made_qty = flt(out.not_made_qty, 3)
 	return out
 

@@ -1096,21 +1096,26 @@ function madhav_confirm_close_with_reserved_stock(frm) {
             args: { sales_order: frm.doc.name },
         }).then((r) => {
             const s = r.message || {};
-            if (!s.reservations) {
+            if (!s.reservations && !s.work_orders) {
                 close();
                 return;
             }
-            let msg = __("{0} t is still reserved for this order. Closing it will unreserve that stock.", [
-                format_number(s.reserved_qty, null, 3),
-            ]);
-            if (s.move_qty > 0) {
-                msg += "<br>" + __("{0} t ({1} batches) will move to {2}.", [
-                    format_number(s.move_qty, null, 3),
-                    (s.moves || []).length,
-                    s.target || __("For Mill (EXTRA)"),
-                ]);
+            const lines = [];
+            if (s.reservations) {
+                lines.push(__("{0} t is still reserved for this order. Closing it will unreserve that stock.", [
+                    format_number(s.reserved_qty, null, 3),
+                ]));
+                if (s.move_qty > 0) {
+                    lines.push(__("{0} t ({1} batches) will move to {2}.", [
+                        format_number(s.move_qty, null, 3),
+                        (s.moves || []).length,
+                        s.target || __("For Mill (EXTRA)"),
+                    ]));
+                }
             }
-            msg += "<br><br>" + __("Close the order?");
+            // Team feedback 7: closing the order also closes its open Work Orders.
+            if (s.work_order_note) lines.push(frappe.utils.escape_html(s.work_order_note));
+            let msg = lines.join("<br>") + "<br><br>" + __("Close the order?");
             frappe.confirm(msg, close);
         });
     };
