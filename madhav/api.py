@@ -117,7 +117,23 @@ def create_stock_reservation_entries(source_name, items_details):
         "message": "Stock Reservation Created Successfully",
     }
 
-    
+
+@frappe.whitelist()
+def preview_stock_reservation(source_name, items_details):
+    """Reserve Stock dialog, before reserving (team feedback 7 Q2): per row,
+    the stock inside the length window and the other lengths that would cover
+    the rest. Writes nothing."""
+    import json
+    from madhav.madhav.monkey_patch.stock_reservation_entry import (
+        preview_reservation_rows,
+    )
+    if isinstance(items_details, str):
+        items_details = json.loads(items_details)
+    sales_order = frappe.get_doc("Sales Order", source_name)
+    sales_order.check_permission("read")
+    return preview_reservation_rows(sales_order, items_details)
+
+
 @frappe.whitelist()
 def get_offday_status(employee, attendance_date,attendance):
     
