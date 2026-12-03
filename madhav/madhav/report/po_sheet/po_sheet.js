@@ -70,7 +70,7 @@ frappe.query_reports["PO Sheet"] = {
             label: __("Order Status"),
             fieldtype: "Select",
             options: ["", "Incomplete", "Complete"],
-            description: __("Complete: nothing left to dispatch, or the order is Completed / Closed"),
+            description: __("Complete: nothing left to dispatch on every line of the order, or the order is Completed / Closed"),
         },
         {
             fieldname: "sort_by",
@@ -90,6 +90,17 @@ frappe.query_reports["PO Sheet"] = {
         report.page.add_inner_button(__("FG Pending To Roll"), function () {
             report.set_filter_value("view", "FG Pending To Roll");
         }, __("Open"));
+    },
+
+    get_datatable_options: function (options) {
+        // Team feedback 7 (3 Dec 2026): Total row. With Show Batch Wise a line
+        // has a row per batch; its order figures are counted once.
+        options.hooks = Object.assign({}, options.hooks, {
+            columnTotal: function (values, cell) {
+                return madhav_po_sheet_column_total(this, values, cell, frappe.query_report && frappe.query_report.data);
+            },
+        });
+        return options;
     },
 
     formatter: function (value, row, column, data, default_formatter) {
@@ -118,4 +129,37 @@ function madhav_open_from_po_sheet(report_name, values) {
         }
     });
     frappe.set_route("query-report", report_name, filters);
+}
+
+// Figures of the order line, the same on every batch row of the line.
+const MADHAV_PO_SHEET_LINE_FIELDS = [
+    "pcs", "total_weight", "dispatch_pcs", "dispatch_weight", "balance_pcs", "balance_weight",
+];
+// Worked out per batch row against the line's figures: no total when a line has several rows.
+const MADHAV_PO_SHEET_MIXED_FIELDS = ["pending_ready_pc", "pending_ready_weight", "rfd"];
+
+function madhav_po_sheet_column_total(datatable, values, cell, data) {
+    const fieldname = cell.column.fieldname || cell.column.id;
+    const line_field = MADHAV_PO_SHEET_LINE_FIELDS.includes(fieldname);
+    const mixed_field = MADHAV_PO_SHEET_MIXED_FIELDS.includes(fieldname);
+    if (data && (line_field || mixed_field)) {
+        const rows = (datatable.bodyRenderer.visibleRows || [])
+            .map((r) => data[r.meta.rowIndex])
+            .filter((d) => d);
+        const lines = {};
+        let total = 0;
+        let repeated = false;
+        rows.forEach((d, i) => {
+            const key = d.sales_order_item || "row-" + i;
+            if (lines[key]) {
+                repeated = true;
+                return;
+            }
+            lines[key] = true;
+            total += flt(d[fieldname]);
+        });
+        if (line_field) return total;
+        if (repeated) return "";
+    }
+    return frappe.utils.report_column_total(values, cell);
 }

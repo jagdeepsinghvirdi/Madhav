@@ -64,9 +64,13 @@ class PoSheetBulk:
 		# Work Orders per order + item.
 		self._work_orders = defaultdict(list)
 		for r in _get_all("Work Order", "sales_order", so_names, {"docstatus": 1},
-				["name", "qty", "pieces", "pending_pcs", "produced_qty", "sales_order", "production_item"],
+				["name", "qty", "pieces", "pending_pcs", "produced_qty", "sales_order", "production_item",
+					"sales_order_item"],
 				order_by="`tabWork Order`.`modified` ASC"):
 			self._work_orders[(r.sales_order, r.production_item)].append(r)
+		self._work_order_line = {
+			r.name: (r.sales_order, r.sales_order_item) for rows in self._work_orders.values() for r in rows
+		}
 
 		# Finish Work Order rows (Pending Work Orders) of the order, directly or as the old order.
 		self._pwo = defaultdict(list)
@@ -136,7 +140,7 @@ class PoSheetBulk:
 				["name", "reserved_qty", "delivered_qty", "warehouse", "voucher_no", "voucher_detail_no"]):
 			self._sre[(r.voucher_no, r.voucher_detail_no)].append(r)
 
-		self._load_dispatch(line_names)
+		self._dispatch = LineDispatch(line_names)
 
 		self._grade = {}
 		for r in _get_all("Item Variant Attribute", "parent", items, {"attribute": "Grade"},
@@ -165,26 +169,6 @@ class PoSheetBulk:
 		for r in _get_all("Stock Ledger Entry", "batch_no", batches,
 				{"is_cancelled": 0, "item_code": ["in", list(items) or [""]]}, fields + ["batch_no"]):
 			self._sle_by_batch_no[(r.item_code, r.batch_no)].append(r)
-
-	def _load_dispatch(self, line_names):
-		self._dispatch_rows = defaultdict(list)
-		for r in _get_all("Delivery Note Item", "so_detail", line_names, {"docstatus": 1},
-				["qty", "pieces", "so_detail"]):
-			self._dispatch_rows[r.so_detail].append(r)
-		invoice_rows = [
-			r for r in _get_all("Sales Invoice Item", "so_detail", line_names, {"docstatus": 1},
-				["qty", "pieces", "parent", "dn_detail", "delivery_note", "so_detail"])
-			if not r.dn_detail and not r.delivery_note
-		]
-		# Only invoices that moved stock themselves (Update Stock) count.
-		stock_invoices = {
-			r.name for r in _get_all("Sales Invoice", "name", {r.parent for r in invoice_rows},
-				{"update_stock": 1}, ["name"])
-		}
-		self._invoice_rows = defaultdict(list)
-		for r in invoice_rows:
-			if r.parent in stock_invoices:
-				self._invoice_rows[r.so_detail].append(r)
 
 	# ------------------------------------------------------------------
 	def so_items(self, sales_order):
@@ -226,13 +210,49 @@ class PoSheetBulk:
 	def reservations(self, sales_order, line):
 		return self._sre.get((sales_order, line), [])
 
+	def work_order_line(self, work_order):
+		"""(sales_order, sales_order_item) of a Work Order of the run's orders; None for others."""
+		return self._work_order_line.get(work_order)
+
 	def dispatch(self, line):
 		"""(pieces, qty) as po_sheet.get_line_dispatch."""
-		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
-		return sum(float(d.pieces or 0) for d in rows), sum(float(d.qty or 0) for d in rows)
+		return self._dispatch.dispatch(line)
 
 	def grade(self, item_code):
 		return self._grade.get(item_code, "")
 
 	def city(self, address):
 		return self._city.get(address, "") if address else ""
+
+
+class LineDispatch:
+	"""Dispatch of order lines, for many lines at once: (pieces, qty) as po_sheet.get_line_dispatch."""
+
+	def __init__(self, line_names):
+		self._dispatch_rows = defaultdict(list)
+		for r in _get_all("Delivery Note Item", "so_detail", line_names, {"docstatus": 1},
+				["qty", "pieces", "so_detail"]):
+			self._dispatch_rows[r.so_detail].append(r)
+		invoice_rows = [
+			r for r in _get_all("Sales Invoice Item", "so_detail", line_names, {"docstatus": 1},
+				["qty", "pieces", "parent", "dn_detail", "delivery_note", "so_detail"])
+			if not r.dn_detail and not r.delivery_note
+		]
+		# Only invoices that moved stock themselves (Update Stock) count.
+		stock_invoices = {
+			r.name for r in _get_all("Sales Invoice", "name", {r.parent for r in invoice_rows},
+				{"update_stock": 1}, ["name"])
+		}
+		self._invoice_rows = defaultdict(list)
+		for r in invoice_rows:
+			if r.parent in stock_invoices:
+				self._invoice_rows[r.so_detail].append(r)
+
+	def dispatch(self, line):
+		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
+		return sum(float(d.pieces or 0) for d in rows), sum(float(d.qty or 0) for d in rows)
+
+
+def order_lines(so_names):
+	"""Every line of the orders, with the fields an order's Complete / Incomplete status needs."""
+	return _get_all("Sales Order Item", "parent", so_names, None, ["name", "parent", "qty", "pieces"])

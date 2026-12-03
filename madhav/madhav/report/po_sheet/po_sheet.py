@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import flt
 
-from madhav.madhav.report.po_sheet.bulk import PoSheetBulk
+from madhav.madhav.report.po_sheet.bulk import LineDispatch, PoSheetBulk, order_lines
 
 
 VIEW_LINES = "Lines"
@@ -14,7 +14,10 @@ def execute(filters=None):
     if (filters or {}).get("view") == VIEW_FG_PENDING_TO_ROLL:
         from madhav.madhav.report.fg_pending_to_roll import fg_pending_to_roll
 
-        return fg_pending_to_roll.execute(filters)
+        # The view has its own Total rows per size and grade: no report total.
+        result = list(fg_pending_to_roll.execute(filters))
+        result += [None] * (5 - len(result))
+        return (*result[:5], True)
     columns = get_columns(filters)
     data = get_data(filters)
     return columns, data
@@ -25,13 +28,20 @@ def execute(filters=None):
 # names differently in meaning (QC Accepted / Rejected, Under Inspection)
 # wait for the team's definitions and keep their own names; columns the
 # format does not have come last.
+# Team feedback 7 (3 Dec 2026): Customer Code before Customer Name, Assorted
+# Length after SO Length, Sales Order No. before Customer PO No.; After MFG,
+# Grade and Section removed (the rows keep grade and section for FG Pending
+# To Roll).
 APPROVED_ORDER = [
+    ("customer", "Customer Code"),
     ("party_name", "Customer Name"),
     ("item_code", "Item Code"),
     ("item_name", "Item Name"),
     ("po_date", "Customer PO Date"),
+    ("sales_order", "Sales Order No."),
     ("po_no", "Customer PO No."),
     ("length", "SO Length (Mtr)"),
+    ("assorted_length", "Assorted Length"),
     ("new_length", None),
     ("batch_no", None),
     ("warehouse", None),
@@ -52,13 +62,7 @@ APPROVED_ORDER = [
     ("balance_pcs", "SO Balance PCS"),
     ("balance_weight", "SO Balance Qty"),
     ("rfd", "RFD Qty"),
-    ("sales_order", None),
-    ("customer", None),
-    ("grade", None),
-    ("section", None),
     ("so_warehouse", None),
-    ("assorted_length", None),
-    ("after_mfg", None),
 ]
 
 
@@ -93,13 +97,131 @@ def line_is_complete(row):
     return flt(row.get("balance_pcs")) <= 0 and flt(row.get("balance_weight")) <= 0.0005
 
 
-def filter_by_order_status(data, order_status):
-    """order_status: "Complete", "Incomplete", or blank for all lines."""
-    if order_status == "Complete":
-        return [r for r in data if line_is_complete(r)]
-    if order_status == "Incomplete":
-        return [r for r in data if not line_is_complete(r)]
-    return data
+def filter_by_order_status(data, order_status, complete_orders=None):
+    """order_status: "Complete", "Incomplete", or blank for all lines.
+
+    Judged per whole order: an order is Complete when every line of it is
+    (team feedback 7, 3 Dec 2026: MU-SO26-00526 showed under both). The
+    Complete orders come in complete_orders, worked out on all lines of the
+    order, including lines a Type or Item filter leaves out; without it, the
+    lines given are judged.
+    """
+    if order_status not in ("Complete", "Incomplete"):
+        return data
+    if complete_orders is None:
+        incomplete = {r.get("sales_order") for r in data if not line_is_complete(r)}
+        complete_orders = {r.get("sales_order") for r in data} - incomplete
+    want = order_status == "Complete"
+    return [r for r in data if (r.get("sales_order") in complete_orders) == want]
+
+
+def balance_weight_after_pieces(pcs, balance_pcs, balance_weight):
+    """SO Balance Qty is 0 once a line with pieces has no pieces left to send.
+
+    Bars weigh a little off the order weight, so the qty balance was left at
+    a few kg when every piece had gone (team feedback 7, PO 9b: MU-SO26-00307
+    FG000911, 0 pcs and 0.009 t). More pieces sent than ordered also gives 0;
+    a qty balance with pieces still to send is left as it is.
+    """
+    if flt(pcs) > 0 and flt(balance_pcs) <= 0:
+        return 0
+    return balance_weight
+
+
+def settle_by_pieces(row):
+    """Pending To Ready Qty and SO Balance Qty follow the pieces (team feedback 7, PO 9a / 9b).
+
+    A line with pieces whose pieces are all ready needs no more weight made,
+    except what was rejected (After CLR), and never more than the weight
+    still short: the few kg the bars weigh off the order weight are dropped.
+    A line whose pieces are all sent has no qty balance.
+    """
+    pcs = flt(row.get("pcs"))
+    if pcs > 0 and flt(row.get("pending_ready_pc")) <= 0:
+        row["pending_ready_weight"] = max(0, min(
+            flt(row.get("after_clr_rejected")), flt(row.get("pending_ready_weight"))
+        ))
+    row["balance_weight"] = balance_weight_after_pieces(pcs, row.get("balance_pcs"), row.get("balance_weight"))
+    return row
+
+
+def complete_orders_of(sales_orders, bulk, item_filter=None):
+    """Names of the orders whose every line is complete, judged on all lines of the order.
+
+    Without an Item filter the run's lines are every line of the order; with
+    one, the order's other lines and their dispatch are read here.
+    """
+    status = {so.name: so.status for so in sales_orders}
+    if item_filter:
+        lines = order_lines(list(status))
+        dispatch = LineDispatch([l.name for l in lines]).dispatch
+    else:
+        lines = [l for name in status for l in bulk.so_items(name)]
+        dispatch = bulk.dispatch
+    incomplete = set()
+    for l in lines:
+        dispatch_pcs, dispatch_qty = dispatch(l.name)
+        balance_pcs = flt(l.pieces) - dispatch_pcs
+        row = {
+            "so_status": status.get(l.parent),
+            "balance_pcs": balance_pcs,
+            "balance_weight": balance_weight_after_pieces(l.pieces, balance_pcs, flt(l.qty) - dispatch_qty),
+        }
+        if not line_is_complete(row):
+            incomplete.add(l.parent)
+    return set(status) - incomplete
+
+
+def reserved_excluding_rejected(sre_qty_by_warehouse):
+    """Reserved qty of a line in every warehouse but a rejected one.
+
+    Clearance counted only the line's own warehouse; reservations made by
+    the Batch Wise Reservation Tool or a Party Transfer usually sit in
+    another (team feedback 7, PO 5: MU-SO26-00322 line 1u8sf3645r showed
+    80.091 of 119.211 reserved).
+    """
+    return sum(qty for wh, qty in sre_qty_by_warehouse.items() if not is_rejected_warehouse(wh))
+
+
+def take_reserved(remaining_by_wh, preferred, cap):
+    """Take up to cap from the line's remaining reservations: the preferred
+    warehouses first, then any other warehouse that is not a rejected one.
+    remaining_by_wh is reduced by what is taken."""
+    taken = 0
+    order = [wh for wh in preferred if wh] + sorted(wh for wh in remaining_by_wh if wh not in preferred)
+    seen = set()
+    for wh in order:
+        if wh in seen or taken >= cap:
+            continue
+        seen.add(wh)
+        if is_rejected_warehouse(wh):
+            continue
+        qty = min(flt(remaining_by_wh.get(wh)), cap - taken)
+        if qty > 0:
+            remaining_by_wh[wh] = flt(remaining_by_wh.get(wh)) - qty
+            taken += qty
+    return taken
+
+
+def line_work_orders(so_name, soi, work_orders, pwo_rows, bulk):
+    """Work Orders whose rejections belong to this order line.
+
+    Rejections were matched by order + item, so an order with the same item
+    on several lines showed every line's rejections on each (team feedback 7,
+    PO 12: MU-SO26-00664 has three FG001451 lines). A Work Order made for
+    another line of the same order is left out now; one without an order
+    line, or made for another order (a variation), still counts.
+    """
+    def of_this_line(name, wo_line=None):
+        wo_line = wo_line or bulk.work_order_line(name)
+        if not wo_line:
+            return True
+        wo_so, wo_item = wo_line
+        return not (wo_so == so_name and wo_item and wo_item != soi.name)
+
+    names = [wo.name for wo in work_orders if of_this_line(wo.name, (wo.sales_order, wo.sales_order_item))]
+    names += [pwo.work_order for pwo in pwo_rows if pwo.work_order and of_this_line(pwo.work_order)]
+    return sorted(set(names))
 
 
 def order_by_for(sort_by):
@@ -135,22 +257,10 @@ def get_columns(filters=None):
             "width": 180
         },
         {
-            "label": "Grade",
-            "fieldname": "grade",
-            "fieldtype": "Data",
-            "width": 150
-        },
-        {
             "label": "PO No",
             "fieldname": "po_no",
             "fieldtype": "Data",
             "width": 120
-        },
-        {
-            "label": "Section",
-            "fieldname": "section",
-            "fieldtype": "Data",
-            "width": 180
         },
         {
             "label": "SO Warehouse",
@@ -239,12 +349,6 @@ def get_columns(filters=None):
             "width": 120
         },
         {
-            "label": "After MFG",
-            "fieldname": "after_mfg",
-            "fieldtype": "Float",
-            "width": 120
-        },
-        {
             "label": "Pending CLR",
             "fieldname": "pending_clr",
             "fieldtype": "Float",
@@ -293,10 +397,11 @@ def get_columns(filters=None):
             "width": 100
         },
         {
+            # Data, not a Link: ERPNext shows an Item link as "code: name"
+            # when the row has item_name (team feedback 7, 3 Dec 2026).
             "label": "Item Code",
             "fieldname": "item_code",
-            "fieldtype": "Link",
-            "options": "Item",
+            "fieldtype": "Data",
             "width": 150
         },
         {
@@ -309,6 +414,7 @@ def get_columns(filters=None):
             "label": "Rate",
             "fieldname": "rate",
             "fieldtype": "Currency",
+            "disable_total": 1,
             "width": 100
         },
         {
@@ -569,8 +675,12 @@ def get_data(filters):
         frappe.local.po_sheet_rejected_warehouses = None
 
     for row in data:
+        settle_by_pieces(row)
         clear_pending_production_of_finished_order(row)
-    return filter_by_order_status(data, filters.get("order_status"))
+    order_status = filters.get("order_status")
+    if order_status in ("Complete", "Incomplete"):
+        return filter_by_order_status(data, order_status, complete_orders_of(sales_orders, bulk, item_filter))
+    return data
 
 
 def _build_rows(sales_orders, filters, bulk):
@@ -607,8 +717,6 @@ def _build_rows(sales_orders, filters, bulk):
 
                 work_orders = bulk.work_orders(so.name, soi.item_code)
 
-                wo_names = [wo.name for wo in work_orders]
-
                 all_pwo_rows = bulk.pwo_rows(so.name, soi.item_code)
 
                 matching_pwo_rows = []
@@ -629,9 +737,7 @@ def _build_rows(sales_orders, filters, bulk):
                     if is_direct_match or is_variation:
                         matching_pwo_rows.append(pwo)
 
-                all_wo_names = list(set(
-                    wo_names + [pwo.work_order for pwo in matching_pwo_rows if pwo.work_order]
-                ))
+                all_wo_names = line_work_orders(so.name, soi, work_orders, matching_pwo_rows, bulk)
 
                 total_ready_pc = sum(flt(pwo.ready_pieces) for pwo in matching_pwo_rows)
                 total_ready_weight = sum(flt(pwo.ready_qty) for pwo in matching_pwo_rows)
@@ -831,7 +937,11 @@ def _build_rows(sales_orders, filters, bulk):
             # -----------------------------------
             pending_ready_pc = total_pcs - ready_pc
             after_mfg = max(0, total_weight - ready_weight)
-            pending_ready_weight = after_mfg + after_clr_rejected
+            # Rejected weight is part of Ready and must be made again. It was
+            # added after clamping at 0, so an over-made line counted its
+            # whole rejection as still to make (10 ordered, 12 made, 3
+            # rejected: 3 instead of 1).
+            pending_ready_weight = max(0, total_weight - ready_weight + after_clr_rejected)
             pending_clr = max(
                     0,
                     ready_weight - clearence - after_clr_rejected
@@ -905,25 +1015,12 @@ def _build_rows(sales_orders, filters, bulk):
                             wh_current
                         )
 
-                        # ============================================
-                        # FIX: Look up reservation using the batch's
-                        # actual (non-rejected) warehouse, NOT soi.warehouse
-                        # (which may be a different warehouse like Stores).
-                        # Also fall back to soi.warehouse if no match found.
-                        # ============================================
-                        reserved_for_this_wh = remaining_reserved_by_wh.get(non_rejected_wh, 0)
-
-                        # Fallback: if no reservation found for actual warehouse,
-                        # try the SO warehouse
-                        if not reserved_for_this_wh and non_rejected_wh != soi.warehouse:
-                            reserved_for_this_wh = remaining_reserved_by_wh.get(soi.warehouse, 0)
-
-                        pwo_clearence = min(reserved_for_this_wh, remaining_ready_qty)
-
-                        # Deduct from the warehouse we actually used for lookup
-                        used_wh = non_rejected_wh if remaining_reserved_by_wh.get(non_rejected_wh, 0) > 0 else soi.warehouse
-                        remaining_reserved_by_wh[used_wh] = max(
-                            0, remaining_reserved_by_wh.get(used_wh, 0) - pwo_clearence
+                        # Reservations in the batch's own (non-rejected)
+                        # warehouse first, then the line's warehouse, then
+                        # any other warehouse of the line (PO 5: tool
+                        # reservations sit in For Mill (EXTRA)).
+                        pwo_clearence = take_reserved(
+                            remaining_reserved_by_wh, [non_rejected_wh, soi.warehouse], remaining_ready_qty
                         )
 
                         pwo_pending_clr = max(0, remaining_ready_qty - pwo_clearence)
@@ -932,6 +1029,7 @@ def _build_rows(sales_orders, filters, bulk):
                         "customer": so.customer,
                         "party_name": so.customer_name,
                         "sales_order": so.name,
+                        "sales_order_item": soi.name,
                         "so_status": so.status,
                         "so_date": so.transaction_date,
                         "item_name": soi.item_name,
@@ -948,7 +1046,7 @@ def _build_rows(sales_orders, filters, bulk):
                         "ready_pc": flt(pwo.ready_pieces),
                         "ready_weight": flt(pwo.ready_qty),
                         "pending_ready_pc": total_pcs - flt(pwo.ready_pieces),
-                        "pending_ready_weight": max(0, total_weight - flt(pwo.ready_qty)) + pwo_after_clr_rejected,
+                        "pending_ready_weight": max(0, total_weight - flt(pwo.ready_qty) + pwo_after_clr_rejected),
                         "clearence": pwo_clearence,
                         "after_mfg": max(0, total_weight - flt(pwo.ready_qty)),
                         "pending_clr": pwo_pending_clr,
@@ -970,50 +1068,20 @@ def _build_rows(sales_orders, filters, bulk):
                 display_batch_no = batch_no_val if show_batch_wise_flag else ""
 
                 if soi.is_manufacture:
-                    filtered_clearence = 0
-                    # ============================================
-                    # FIX: Try SO warehouse first, then try actual
-                    # current warehouses (where batches actually sit)
-                    # ============================================
-                    if sre_qty_by_warehouse:
-                        filtered_clearence = sre_qty_by_warehouse.get(soi.warehouse, 0)
-
-                    # If no match on SO warehouse, sum reservations
-                    # from all actual current warehouses
-                    if not filtered_clearence and current_warehouses:
-                        for wh in current_warehouses:
-                            filtered_clearence += sre_qty_by_warehouse.get(wh, 0)
-
-                    # Last fallback: sum all reservations if still zero
-                    if not filtered_clearence and sre_qty_by_warehouse:
-                        filtered_clearence = sum(sre_qty_by_warehouse.values())
-
-                    clearence = filtered_clearence
+                    # Reservations of the line in every warehouse (PO 5).
+                    clearence = reserved_excluding_rejected(sre_qty_by_warehouse)
                 else:
                     # ============================================
                     # TRADING: Calculate clearence for non-rejected stock only
                     # ============================================
-                    filtered_clearence = 0
-
                     # Get non-rejected ready weight
                     non_rejected_ready_weight = ready_weight - after_clr_rejected
 
-                    # Try SO warehouse first
-                    if soi.warehouse and sre_qty_by_warehouse:
-                        if not is_rejected_warehouse(soi.warehouse):
-                            filtered_clearence = min(
-                                sre_qty_by_warehouse.get(soi.warehouse, 0),
-                                non_rejected_ready_weight
-                            )
-
-                    # Fallback: try actual current warehouses
-                    if not filtered_clearence and current_warehouses and sre_qty_by_warehouse:
-                        for wh in current_warehouses:
-                            if not is_rejected_warehouse(wh):
-                                wh_reserved = sre_qty_by_warehouse.get(wh, 0)
-                                filtered_clearence += min(wh_reserved, non_rejected_ready_weight - filtered_clearence)
-
-                    clearence = filtered_clearence
+                    # Reservations of the line in every warehouse (PO 5),
+                    # up to the stock received that is not rejected.
+                    clearence = max(0, min(
+                        reserved_excluding_rejected(sre_qty_by_warehouse), non_rejected_ready_weight
+                    ))
 
                     # Recalculate pending_clr with updated clearence
                     pending_clr = max(0, non_rejected_ready_weight - clearence)
@@ -1022,6 +1090,7 @@ def _build_rows(sales_orders, filters, bulk):
                     "customer": so.customer,
                     "party_name": so.customer_name,
                     "sales_order": so.name,
+                    "sales_order_item": soi.name,
                     "so_status": so.status,
                     "so_date": so.transaction_date,
                     "item_name": soi.item_name,
