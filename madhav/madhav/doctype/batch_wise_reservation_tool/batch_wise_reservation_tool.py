@@ -337,6 +337,24 @@ def calc_proportional_pieces(reserve_qty, batch_no):
 	return pieces
 
 
+def pieces_for_capped_qty(qty, batch_no, available_qty):
+	"""Whole pieces of ``qty`` from a batch, at the weight per piece of what is
+	free on it (free qty / free pieces): the nearest piece, all free pieces
+	for all the free qty. The reverse of ``qty_for_pieces``. Without a free
+	piece count, the batch's own count (``calc_proportional_pieces``).
+	"""
+	qty = flt(qty)
+	available_qty = flt(available_qty)
+	available_pieces = batch_piece_limit(batch_no, available_qty) if available_qty > 0 else 0
+	if qty <= 0:
+		return 0
+	if available_pieces <= 0 or available_qty <= 0:
+		return calc_proportional_pieces(qty, batch_no)
+	if qty + 0.0005 >= available_qty:
+		return available_pieces
+	return max(0, min(int(round(available_pieces * qty / available_qty)), available_pieces))
+
+
 def qty_for_pieces(pieces, available_qty, available_pieces):
 	"""Tonnes for ``pieces`` of a batch, at the batch's own weight per piece.
 
@@ -935,6 +953,12 @@ class BatchWiseReservationTool(Document):
 		final_pieces = cint(pieces) if cint(pieces) > 0 else (
 			calc_proportional_pieces(reserve_qty, batch_no) if batch_no else 0
 		)
+		if batch_no and cint(pieces) > 0 and reserve_qty < qty:
+			# The qty was capped (stock or the line changed between Save and
+			# Submit): the staged pieces were for the larger qty. Pieces for the
+			# capped qty at the batch's own weight per piece (team feedback 7,
+			# BWRT 3 rule).
+			final_pieces = pieces_for_capped_qty(reserve_qty, batch_no, limits.batch_available_qty)
 		if batch_no:
 			piece_cap = batch_piece_limit(batch_no, limits.batch_available_qty)
 			if piece_cap and final_pieces > piece_cap:
