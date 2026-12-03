@@ -593,3 +593,11 @@ frappe.ui.form.on("Staged Batch Reservations Verification", {
 		sync_reservation_row(frm, cdt, cdn, "reserved_qty", "reserved_pieces", "batch_no", "reserved_pieces");
 	},
 });
+
+// Team feedback 7, Q5: Cancel undoes the reservations and any move to Quality
+// Inspection itself, in order; the form's "Cancel All" must not cancel them first.
+frappe.ui.form.on("Batch Wise Reservation Tool", {
+	setup(frm) {
+		frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"];
+	},
+});

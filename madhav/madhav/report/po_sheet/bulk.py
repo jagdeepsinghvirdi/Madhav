@@ -50,12 +50,20 @@ class PoSheetBulk:
 		# Order lines, in the order the per-order query gave them.
 		item_filters = {"item_code": ["in", item_filter]} if item_filter else {}
 		self._so_items = defaultdict(list)
+		line_fields = ["name", "parent", "item_code", "item_name", "length_size", "qty", "pieces", "rate",
+			"assorted_length", "is_manufacture", "warehouse", "stock_reserved_qty"]
+		# QC per line (team feedback 7, Q5); the order header before the line
+		# field exists on the site.
+		line_qc = frappe.db.has_column("Sales Order Item", "quality_required")
+		if line_qc:
+			line_fields.append("quality_required")
+		header_qc = {} if line_qc else {so.name: so.get("quality_required") for so in sales_orders}
 		for r in _get_all(
-			"Sales Order Item", "parent", so_names, item_filters,
-			["name", "parent", "item_code", "item_name", "length_size", "qty", "pieces", "rate",
-				"assorted_length", "is_manufacture", "warehouse", "stock_reserved_qty"],
+			"Sales Order Item", "parent", so_names, item_filters, line_fields,
 			order_by="`tabSales Order Item`.`modified` DESC",
 		):
+			if not line_qc:
+				r.quality_required = header_qc.get(r.parent) or 0
 			self._so_items[r.parent].append(r)
 		lines = [r for rows in self._so_items.values() for r in rows]
 		line_names = [r.name for r in lines]
@@ -137,8 +145,10 @@ class PoSheetBulk:
 		self._sre = defaultdict(list)
 		for r in _get_all("Stock Reservation Entry", "voucher_no", so_names,
 				{"voucher_type": "Sales Order", "docstatus": 1},
-				["name", "reserved_qty", "delivered_qty", "warehouse", "voucher_no", "voucher_detail_no"]):
+				["name", "reserved_qty", "delivered_qty", "warehouse", "voucher_no", "voucher_detail_no",
+					"from_voucher_type"]):
 			self._sre[(r.voucher_no, r.voucher_detail_no)].append(r)
+		self._load_qc(so_names, line_names, wo_names, self._pr_items)
 
 		self._dispatch = LineDispatch(line_names)
 
@@ -151,6 +161,75 @@ class PoSheetBulk:
 			r.name: r.city or ""
 			for r in _get_all("Address", "name", {so.customer_address for so in sales_orders}, None, ["name", "city"])
 		}
+
+	def _load_qc(self, so_names, line_names, wo_names, pr_items):
+		"""What the QC columns need (team feedback 7: PO 3/4/5, Q5)."""
+		from madhav.madhav.utils.qc_line import qc_warehouses
+
+		self.qc_warehouses = qc_warehouses()
+
+		# Pieces of each reservation (its batch rows).
+		sre_names = [r.name for rows in self._sre.values() for r in rows]
+		pieces = defaultdict(float)
+		for r in _get_all("Serial and Batch Entry", "parent", sre_names,
+				{"parenttype": "Stock Reservation Entry"}, ["parent", "pieces"]):
+			pieces[r.parent] += float(r.pieces or 0)
+		for rows in self._sre.values():
+			for r in rows:
+				r.pieces = pieces.get(r.name, 0.0)
+
+		# Stock Transfer rows by source: (item, Stock Entry / Purchase Receipt)
+		# for the line's own stock, QC hold for reserved stock.
+		self._transfers = defaultdict(list)
+		self._hold_transfers = defaultdict(list)
+		hold_names = set()
+		for r in frappe.db.sql(
+			"""select sti.item_code, sti.batch, sti.qty, sti.pieces, sti.source_document_type,
+				sti.source_document_name,
+				ifnull(nullif(sti.source_warehouse, ''), st.source_warehouse) as source_warehouse,
+				ifnull(nullif(sti.target_warehouse, ''), st.target_warehouse) as target_warehouse
+			from `tabStock Transfer Item` sti
+			join `tabStock Transfer` st on st.name = sti.parent
+			where st.docstatus = 1
+				and sti.source_document_type in ('Stock Entry', 'Purchase Receipt', 'Stock Reservation Entry')
+			order by st.name, sti.idx""",
+			as_dict=True,
+		):
+			r.pieces = _float(r.pieces)
+			if r.source_document_type == "Stock Reservation Entry":
+				hold_names.add(r.source_document_name)
+				self._hold_transfers[r.source_document_name].append(r)
+			else:
+				self._transfers[(r.item_code, r.source_document_name)].append(r)
+		# Holds (cancelled ones too, once fully decided) by order line.
+		self._holds_of_line = defaultdict(list)
+		for r in _get_all("Stock Reservation Entry", "name", hold_names, None, ["name", "voucher_detail_no"]):
+			self._holds_of_line[r.voucher_detail_no].append(r.name)
+
+		# Own production a Party Transfer gave to another order.
+		self._given = defaultdict(list)
+		if frappe.db.table_exists("Party Transfer Item"):
+			for r in frappe.db.sql(
+				"""select pti.from_sales_order_item, pti.batch_no, pti.transfer_qty, pti.transfer_pieces
+				from `tabParty Transfer Item` pti
+				join `tabParty Transfer` pt on pt.name = pti.parent
+				where pt.docstatus = 1 and pti.source_type = 'Production'
+					and pti.from_sales_order_item in %(lines)s""",
+				{"lines": tuple(line_names) or ("",)},
+				as_dict=True,
+			):
+				self._given[r.from_sales_order_item].append(r)
+
+	def transfers(self, item_code, sources):
+		"""Submitted Stock Transfer rows of the line's own stock (by its Stock Entries / Purchase Receipts)."""
+		return [r for src in sources for r in self._transfers.get((item_code, src), ())]
+
+	def hold_transfers(self, line):
+		"""Stock Transfer rows that accepted or rejected the line's QC holds."""
+		return [r for h in self._holds_of_line.get(line, ()) for r in self._hold_transfers.get(h, ())]
+
+	def given_away(self, line):
+		return self._given.get(line, [])
 
 	def _load_batch_ledger(self, batches, items):
 		"""Stock ledger rows of each batch: through its bundles (v15), else by batch_no."""
@@ -251,6 +330,13 @@ class LineDispatch:
 	def dispatch(self, line):
 		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
 		return sum(float(d.pieces or 0) for d in rows), sum(float(d.qty or 0) for d in rows)
+
+
+def _float(value):
+	try:
+		return float(value or 0)
+	except (TypeError, ValueError):
+		return 0.0
 
 
 def order_lines(so_names):

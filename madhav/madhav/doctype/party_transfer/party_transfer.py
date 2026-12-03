@@ -73,9 +73,37 @@ class PartyTransfer(Document):
 				),
 			)
 			self.reduce_source_reservation(row)
-			self.create_destination_reservation(row)
+			self.create_destination_reservation(row, self.move_row_to_qc(row))
 		self.report_destination_excess()
 		self.refresh_totals_after_commit()
+
+	def move_row_to_qc(self, row):
+		"""Team feedback 7, Q5 / BWRT 2: stock moved to a line with QC goes to
+		Quality Inspection first and is reserved there (inspected again even
+		when it passed QC for the giving order: customer inspection is per
+		order). Returns the warehouse to reserve in."""
+		from madhav.madhav.utils.qc_line import move_to_qc, needs_qc_route, qc_warehouse_for_line
+
+		if not needs_qc_route(self.to_sales_order_item, row.warehouse, self.to_sales_order):
+			return row.warehouse
+		qc_warehouse = qc_warehouse_for_line(self.company, self.to_sales_order_item)
+		se = move_to_qc(
+			self.company,
+			[{
+				"item_code": self.item_code, "batch_no": row.batch_no, "qty": row.transfer_qty,
+				"pieces": row.transfer_pieces, "length": row.length, "section_weight": row.section_weight,
+				"s_warehouse": row.warehouse, "t_warehouse": qc_warehouse,
+			}],
+			self.doctype, self.name, row.name,
+		)
+		frappe.msgprint(
+			_("Row #{0}: {1} has QC, so the stock was moved to {2} ({3}) and is Under Inspection there.").format(
+				row.idx, self.to_sales_order, qc_warehouse, frappe.utils.get_link_to_form("Stock Entry", se)
+			),
+			title=_("Sent to Quality Inspection"),
+			indicator="blue",
+		)
+		return qc_warehouse
 
 	def lock_orders(self):
 		"""Lock every Sales Order involved, always in the same (sorted) order,
@@ -109,16 +137,26 @@ class PartyTransfer(Document):
 		)
 
 	def before_cancel(self):
-		# The reservations this transfer made are cancelled in on_cancel;
-		# don't let the link check (or the form's Cancel All) do it first.
-		self.ignore_linked_doctypes = ["Stock Reservation Entry"]
+		# The reservations this transfer made (and its move to QC) are
+		# cancelled in on_cancel; don't let the link check (or the form's
+		# Cancel All) do it first.
+		self.ignore_linked_doctypes = ["Stock Reservation Entry", "Stock Entry"]
+		from madhav.madhav.utils.qc_line import throw_if_decided
+
+		throw_if_decided(self.doctype, self.name)
 
 	def on_cancel(self):
+		from madhav.madhav.utils.qc_line import cancel_qc_moves
+
 		self.lock_orders()
 		self.validate_not_replanned()
 		self.validate_not_moved_on()
 		for row in self.items:
 			self.cancel_destination_reservation(row)
+		# Stock sent to QC for the receiving line goes back before the giving
+		# order gets its reservation back.
+		cancel_qc_moves(self.doctype, self.name)
+		for row in self.items:
 			self.restore_source_reservation(row)
 		self.refresh_totals_after_commit()
 
@@ -241,6 +279,14 @@ class PartyTransfer(Document):
 				)
 			if source.company != self.company:
 				frappe.throw(_("Row #{0}: the reservation belongs to another company.").format(row.idx))
+			if self.is_qc_hold(row.stock_reservation_entry):
+				frappe.throw(
+					_(
+						"Row #{0}: reservation {1} is Under Inspection for {2}. Accept or reject it by "
+						"Stock Transfer first."
+					).format(row.idx, frappe.bold(row.stock_reservation_entry), source.sales_order),
+					title=_("Under Inspection"),
+				)
 			if not frappe.has_permission("Sales Order", "read", source.sales_order):
 				frappe.throw(
 					_("Row #{0}: you do not have access to {1}.").format(row.idx, source.sales_order),
@@ -279,6 +325,14 @@ class PartyTransfer(Document):
 			# Same item, any length: the team moves stock of another length
 			# too. Rows outside the receiving line's length ± 2 are marked.
 			row.other_length = 0 if length_fits(self.to_sales_order_item, row.length, row.batch_no) else 1
+
+	@staticmethod
+	def is_qc_hold(sre_name):
+		from madhav.madhav.utils.qc_line import is_hold
+
+		return is_hold(
+			frappe.db.get_value("Stock Reservation Entry", sre_name, ["warehouse", "from_voucher_type"], as_dict=True)
+		)
 
 	def validate_pieces(self, row, source):
 		"""Pieces must follow the tonnes: all of them only with all the qty,
@@ -396,7 +450,8 @@ class PartyTransfer(Document):
 			),
 		)
 
-	def create_destination_reservation(self, row):
+	def create_destination_reservation(self, row, warehouse=None):
+		warehouse = warehouse or row.warehouse
 		so_line = frappe.db.get_value(
 			"Sales Order Item", self.to_sales_order_item, ["stock_qty", "qty", "conversion_factor"], as_dict=True
 		)
@@ -404,7 +459,7 @@ class PartyTransfer(Document):
 
 		sre = frappe.new_doc("Stock Reservation Entry")
 		sre.item_code = self.item_code
-		sre.warehouse = row.warehouse
+		sre.warehouse = warehouse
 		sre.company = self.company
 		sre.stock_uom = source.stock_uom
 		sre.voucher_type = "Sales Order"
@@ -420,7 +475,7 @@ class PartyTransfer(Document):
 		sre.available_qty_to_reserve = flt(row.transfer_qty, 3)
 		# Mandatory on Stock Reservation Entry: free stock of the item in the
 		# warehouse, which now includes what the source reservation let go.
-		sre.available_qty = flt(get_available_qty_to_reserve(self.item_code, row.warehouse), 3)
+		sre.available_qty = flt(get_available_qty_to_reserve(self.item_code, warehouse), 3)
 
 		if row.batch_no:
 			sre.has_batch_no = 1
@@ -432,7 +487,7 @@ class PartyTransfer(Document):
 				{
 					"batch_no": row.batch_no,
 					"qty": flt(row.transfer_qty, 3),
-					"warehouse": row.warehouse,
+					"warehouse": warehouse,
 					"pieces": cint(row.transfer_pieces),
 					"length": flt(row.length),
 					"section_weight": flt(row.section_weight),
@@ -817,6 +872,7 @@ def recreate_reservation(cancelled_sre, row):
 	"""Give a fully moved reservation back to the giving order on cancel."""
 	new = frappe.copy_doc(cancelled_sre)
 	new.amended_from = None
+	new.docstatus = 0  # copy_doc keeps it under tests (frappe.flags.in_test)
 	# A reservation can't link to a cancelled document (e.g. an earlier
 	# transfer or a cancelled Batch Wise Reservation Tool); drop the link then.
 	if new.from_voucher_type and new.from_voucher_no and cint(
@@ -989,6 +1045,7 @@ def get_available_reservations(to_sales_order, to_sales_order_item):
 	from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
 		get_so_length_window,
 	)
+	from madhav.madhav.utils.qc_line import is_hold
 
 	line = frappe.db.get_value(
 		"Sales Order Item", to_sales_order_item, ["parent", "item_code"], as_dict=True
@@ -1041,6 +1098,9 @@ def get_available_reservations(to_sales_order, to_sales_order_item):
 			open_qty = flt(flt(r.reserved_qty) - flt(r.delivered_qty), 3)
 			open_pieces, length, section_weight = 0, 0, 0
 		if open_qty <= QTY_EPSILON:
+			continue
+		if is_hold(r):
+			# Under Inspection for its order: accept or reject it first.
 			continue
 		length_ok = min_len is None or (length and min_len <= length <= max_len)
 		out.append(

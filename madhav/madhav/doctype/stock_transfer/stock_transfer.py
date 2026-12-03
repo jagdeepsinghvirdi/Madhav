@@ -13,6 +13,10 @@ from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry impor
 
 
 RELEASED_SRE_PREFIX = "MADHAV_ST_RELEASED_SRE::"
+# QC holds this transfer accepted or rejected (team feedback 7, Q5), so a
+# cancel can give them back.
+QC_DECISION_PREFIX = "MADHAV_ST_QC::"
+HOLD_SOURCE = "Stock Reservation Entry"
 
 
 def resolve_sre_sb_dimensions(qty=0, pieces=None, length=None, section_weight=None, batch_vals=None):
@@ -210,6 +214,11 @@ class StockTransfer(Document):
         """
         errors = []
 
+        # 0) QC decisions (team feedback 7, Q5): drop the reservations made
+        # for accepted stock before the stock goes back to QC.
+        qc_records = self.get_qc_decisions()
+        self.cancel_accepted_reservations(qc_records)
+
         # 1) Cancel every active SRE created from this Stock Transfer
         sre_names = frappe.get_all(
             "Stock Reservation Entry",
@@ -269,6 +278,8 @@ class StockTransfer(Document):
         # of the batch's own order line that the transfer moved.
         if not errors:
             errors.extend(self.restore_released_reservations())
+        if not errors:
+            self.restore_qc_holds(qc_records)
 
         if errors:
             frappe.throw(
@@ -379,7 +390,17 @@ class StockTransfer(Document):
         
     def add_customer_and_po_no(self):
         for row in self.transfer_item:
-            if row.source_document_type == "Stock Entry":
+            if row.source_document_type == HOLD_SOURCE:
+                so_name = frappe.db.get_value(HOLD_SOURCE, row.source_document_name, "voucher_no")
+                so = frappe.db.get_value(
+                    "Sales Order", so_name, ["customer", "customer_name", "po_no"], as_dict=True
+                ) if so_name else None
+                if so:
+                    row.customer = so.customer
+                    row.customer_name = so.customer_name
+                    row.customer_po_no = so.po_no
+
+            elif row.source_document_type == "Stock Entry":
                 work_order = frappe.db.get_value(
                     "Stock Entry",
                     row.source_document_name,
@@ -431,9 +452,12 @@ class StockTransfer(Document):
         # Entry so a length-tolerance failure cannot leave an orphaned SE.
         self._fg_reservation_data = []
         skipped_warehouse = []
+        # Stock held in QC for an order line: accept or reject it before the
+        # stock moves (team feedback 7, Q5).
+        self.release_qc_holds()
 
         for row in self.transfer_item:
-            if not row.source_document_type:
+            if not row.source_document_type or row.source_document_type == HOLD_SOURCE:
                 continue
 
             # Get work order name from the source document
@@ -634,10 +658,139 @@ class StockTransfer(Document):
                 section_weight=data.get("section_weight"),
             )
 
+        self.accept_qc_holds()
+
+    # ------------------------------------------------------------------
+    # QC holds (team feedback 7, Q5)
+    # ------------------------------------------------------------------
+
+    def qc_hold_rows(self):
+        return [r for r in self.transfer_item or [] if r.source_document_type == HOLD_SOURCE]
+
+    def validate_qc_hold_rows(self):
+        """A row whose source is a QC hold moves at most what the hold still
+        holds, from the hold's warehouse, to Finished Goods (accept) or a
+        rejected warehouse (reject)."""
+        from madhav.madhav.utils.qc_line import get_hold, is_qc_warehouse
+
+        totals = {}
+        for row in self.qc_hold_rows():
+            hold = get_hold(row.source_document_name, row.batch)
+            if not hold:
+                frappe.throw(
+                    _("Row #{0}: {1} is not stock waiting in Quality Inspection for batch {2} any more. Fetch Details again.").format(
+                        row.idx, row.source_document_name, row.batch or "-"
+                    )
+                )
+            source_wh = row.source_warehouse or self.source_warehouse
+            target_wh = row.target_warehouse or self.target_warehouse
+            if source_wh != hold.warehouse or row.item_code != hold.item_code:
+                frappe.throw(
+                    _("Row #{0}: {1} holds {2} in {3}.").format(
+                        row.idx, row.source_document_name, hold.item_code, hold.warehouse
+                    )
+                )
+            if not target_wh or is_qc_warehouse(target_wh):
+                frappe.throw(
+                    _(
+                        "Row #{0}: stock under inspection for {1} goes to Finished Goods to accept it, "
+                        "or to a Rejected warehouse to reject it."
+                    ).format(row.idx, hold.sales_order),
+                    title=_("QC Decision"),
+                )
+            key = (row.source_document_name, row.batch)
+            bucket = totals.setdefault(key, {"qty": 0.0, "pieces": 0, "idx": row.idx, "hold": hold})
+            bucket["qty"] += flt(row.qty)
+            bucket["pieces"] += cint(flt(row.pieces))
+        for (sre, batch), bucket in totals.items():
+            hold = bucket["hold"]
+            if bucket["qty"] > flt(hold.open_qty) + 0.0005:
+                frappe.throw(
+                    _("Row #{0}: only {1} of batch {2} is under inspection for {3}.").format(
+                        bucket["idx"], flt(hold.open_qty, 3), batch, hold.sales_order
+                    )
+                )
+            open_pieces = cint(round(flt(hold.open_pieces)))
+            if open_pieces and bucket["pieces"] > open_pieces:
+                frappe.throw(
+                    _("Row #{0}: only {1} pieces of batch {2} are under inspection for {3}.").format(
+                        bucket["idx"], open_pieces, batch, hold.sales_order
+                    )
+                )
+
+    def release_qc_holds(self):
+        from madhav.madhav.utils.qc_line import is_rejected_warehouse, release_hold
+
+        self._qc_records = []
+        for row in self.qc_hold_rows():
+            target_wh = row.target_warehouse or self.target_warehouse
+            record = release_hold(row.source_document_name, row.batch, flt(row.qty, 3), cint(flt(row.pieces)))
+            record.update(row=row.name, target=target_wh, accepted=0 if is_rejected_warehouse(target_wh) else 1)
+            self._qc_records.append(record)
+
+    def accept_qc_holds(self):
+        """Accepted stock is reserved again for its line in the target
+        warehouse; rejected stock stays free in the rejected warehouse."""
+        from madhav.madhav.utils.qc_line import accept_hold
+
+        records = getattr(self, "_qc_records", None) or []
+        if not records:
+            return
+        for record in records:
+            if record["accepted"]:
+                record["accepted_sre"] = accept_hold(record["sre"], record, record["target"])
+        frappe.get_doc(
+            {
+                "doctype": "Comment",
+                "comment_type": "Info",
+                "reference_doctype": self.doctype,
+                "reference_name": self.name,
+                "content": QC_DECISION_PREFIX + json.dumps(records),
+            }
+        ).insert(ignore_permissions=True)
+
+    def get_qc_decisions(self):
+        content = frappe.db.get_value(
+            "Comment",
+            {
+                "reference_doctype": self.doctype, "reference_name": self.name,
+                "content": ["like", QC_DECISION_PREFIX + "%"],
+            },
+            "content",
+        )
+        return json.loads(content[len(QC_DECISION_PREFIX):]) if content else []
+
+    def cancel_accepted_reservations(self, records):
+        for record in records:
+            name = record.get("accepted_sre")
+            if not name or not frappe.db.exists("Stock Reservation Entry", name):
+                continue
+            sre = frappe.get_doc("Stock Reservation Entry", name)
+            if sre.docstatus != 1:
+                continue
+            if flt(sre.delivered_qty) > 0.0005:
+                frappe.throw(
+                    _(
+                        "Stock this transfer accepted has already been delivered against {0} (reservation {1}). "
+                        "Cancel the Delivery Note first."
+                    ).format(sre.voucher_no, sre.name),
+                    title=_("Cancel Rollback Failed"),
+                )
+            sre.flags.ignore_permissions = True
+            sre.flags.ignore_links = True
+            sre.cancel()
+
+    def restore_qc_holds(self, records):
+        from madhav.madhav.utils.qc_line import restore_hold
+
+        for record in records:
+            restore_hold(record)
+
 
     def validate_transfer_item_limits(self):
+        self.validate_qc_hold_rows()
         for item in self.transfer_item:
-            if not item.batch:
+            if not item.batch or item.source_document_type == HOLD_SOURCE:
                 continue
 
             warehouse = item.source_warehouse or self.source_warehouse
@@ -1057,6 +1210,12 @@ def get_batch_stock(
 	)
 	data = _exclude_reserved_stock(data, source_warehouse)
 	_fill_missing_batch_dimensions(data)
+	# Stock held in Quality Inspection for an order line (team feedback 7,
+	# Q5): one row per hold; its source is the hold, so the transfer knows the
+	# order line to accept it for.
+	from madhav.madhav.utils.qc_line import get_hold_rows
+
+	data += get_hold_rows(source_warehouse, item_name=item_name, from_date=from_date, to_date=to_date)
 	return data
 
 
@@ -1092,8 +1251,16 @@ def get_transfer_batch_limits(item_code, warehouse, batch_no, source_document_ty
 
 	Batch.batch_qty / Batch.pieces are receipt-size totals and stay wrong
 	after a partial Material Transfer — do not use them as transfer caps.
-	Reserved stock is not free, whichever order line holds it.
+	Reserved stock is not free, whichever order line holds it. A row whose
+	source is a QC hold may move what the hold still holds.
 	"""
+	if source_document_type == HOLD_SOURCE and source_document_name:
+		from madhav.madhav.utils.qc_line import get_hold
+
+		hold = get_hold(source_document_name, batch_no)
+		if not hold or hold.warehouse != warehouse:
+			return {"qty": 0, "pieces": 0, "reserved_qty": 0}
+		return {"qty": flt(hold.open_qty, 3), "pieces": cint(round(flt(hold.open_pieces))), "reserved_qty": 0}
 	reserved = get_reserved_batch_map(warehouse, [batch_no]).get(batch_no) or {}
 	qty, pieces = free_batch_limits(
 		get_live_batch_qty(item_code, warehouse, batch_no),

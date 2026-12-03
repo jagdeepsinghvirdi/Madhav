@@ -1,7 +1,14 @@
 import frappe
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from madhav.madhav.report.po_sheet.bulk import LineDispatch, PoSheetBulk, order_lines
+from madhav.madhav.report.po_sheet.qc_columns import (
+    ZERO,
+    PcQty,
+    qc_figures,
+    reservation_split,
+    transfer_split,
+)
 
 
 VIEW_LINES = "Lines"
@@ -24,10 +31,10 @@ def execute(filters=None):
 
 
 # Team's approved PO Sheet format (Reports-Sales_NEW.xlsx, sheet PO SHEET;
-# feedback 6, 2 Dec 2026): its column order and headings. Columns the format
-# names differently in meaning (QC Accepted / Rejected, Under Inspection)
-# wait for the team's definitions and keep their own names; columns the
-# format does not have come last.
+# feedback 6, 2 Dec 2026): its column order and headings; columns the format
+# does not have come last. The QC columns follow the team's plan (feedback 7,
+# answer Q5): Clearance is QC Accepted, Pending CLR is Under Inspection and
+# After CLR (Rejected) is QC Rejected, each with its pieces (see qc_columns).
 # Team feedback 7 (3 Dec 2026): Customer Code before Customer Name, Assorted
 # Length after SO Length, Sales Order No. before Customer PO No.; After MFG,
 # Grade and Section removed (the rows keep grade and section for FG Pending
@@ -52,15 +59,21 @@ APPROVED_ORDER = [
     ("location", "Location"),
     ("ready_pc", "Ready PC"),
     ("ready_weight", "Ready Qty"),
-    ("clearence", "Clearance"),
-    ("pending_clr", "Pending CLR"),
-    ("after_clr_rejected", "After CLR (Rejected)"),
+    ("reserved_pc", "Reserved PC"),
+    ("reserved_weight", "Reserved Qty"),
+    ("qc_accepted_pc", "QC Accepted PC"),
+    ("clearence", "QC Accepted Qty"),
+    ("qc_rejected_pc", "QC Rejected PC"),
+    ("after_clr_rejected", "QC Rejected Qty"),
+    ("under_inspection_pc", "Under Inspection PC"),
+    ("pending_clr", "Under Inspection Qty"),
     ("pending_ready_pc", "Pending To Ready PC"),
     ("pending_ready_weight", "Pending To Ready Qty"),
     ("dispatch_pcs", "Dispatch PCS"),
     ("dispatch_weight", "Dispatch Qty"),
     ("balance_pcs", "SO Balance PCS"),
     ("balance_weight", "SO Balance Qty"),
+    ("rfd_pc", "RFD PC"),
     ("rfd", "RFD Qty"),
     ("so_warehouse", None),
 ]
@@ -360,6 +373,12 @@ def get_columns(filters=None):
             "fieldtype": "Float",
             "width": 160
         },
+        {"label": "Reserved PC", "fieldname": "reserved_pc", "fieldtype": "Float", "width": 110},
+        {"label": "Reserved Qty", "fieldname": "reserved_weight", "fieldtype": "Float", "width": 120},
+        {"label": "QC Accepted PC", "fieldname": "qc_accepted_pc", "fieldtype": "Float", "width": 120},
+        {"label": "QC Rejected PC", "fieldname": "qc_rejected_pc", "fieldtype": "Float", "width": 120},
+        {"label": "Under Inspection PC", "fieldname": "under_inspection_pc", "fieldtype": "Float", "width": 140},
+        {"label": "RFD PC", "fieldname": "rfd_pc", "fieldtype": "Float", "width": 100},
         {
             "label": "Dispatch PCS",
             "fieldname": "dispatch_pcs",
@@ -652,7 +671,7 @@ def get_data(filters):
         fields=[
             "name", "customer", "customer_name", "po_no",
             "po_date", "delivery_date", "customer_address",
-            "transaction_date", "status"
+            "transaction_date", "status", "quality_required"
         ],
         order_by=order_by_for(filters.get("sort_by")),
     )
@@ -752,12 +771,19 @@ def _build_rows(sales_orders, filters, bulk):
                 sre_qty_by_warehouse = reserved_qty_by_warehouse(sre_rows)
 
 
-                if all_wo_names:
-                    # Stock moved to a rejected warehouse from this line's
-                    # manufacture entries, by Stock Transfer.
-                    se_names = bulk.stock_entries(all_wo_names)
-                    if se_names:
-                        after_clr_rejected += bulk.rejected_transfer_qty(soi.item_code, se_names)
+                # QC of the line's own production (team feedback 7, Q5): Stock
+                # Transfers of its manufacture entries out of Quality Inspection
+                # accept it, to a rejected warehouse reject it. Made straight
+                # into a good warehouse counts as accepted.
+                own_sources = bulk.stock_entries(all_wo_names) if all_wo_names else []
+                st_accepted, own_rejected, st_rejected_late = transfer_split(
+                    bulk.transfers(soi.item_code, own_sources), bulk.qc_warehouses, bulk.rejected_warehouses
+                )
+                made_outside_qc = ZERO
+                for pwo in matching_pwo_rows:
+                    if pwo.target_warehouse not in bulk.qc_warehouses:
+                        made_outside_qc = made_outside_qc + PcQty(pwo.ready_pieces, pwo.ready_qty)
+                accepted_production = st_accepted + made_outside_qc - st_rejected_late
 
                 ready_pc = total_ready_pc
                 ready_weight = total_ready_weight
@@ -839,6 +865,8 @@ def _build_rows(sales_orders, filters, bulk):
                 # warehouses per batch for the display column.
                 # ============================================
                 after_clr_rejected = 0
+                own_rejected = ZERO
+                pr_in_qc = ZERO
                 pr_rejected_qty_map = {}  # Track rejected qty per PR item
                 pr_current_warehouses_map = {}  # Full warehouse list per PR item (for display)
 
@@ -874,9 +902,17 @@ def _build_rows(sales_orders, filters, bulk):
 
                     pr_rejected_qty_map[pr.name] = rejected_qty
                     after_clr_rejected += rejected_qty
+                    # Still in a Quality Inspection warehouse: not accepted yet.
+                    in_qc = min(
+                        sum(q for wh, q in wh_qty_map.items() if wh in bulk.qc_warehouses),
+                        max(0, pr_qty - rejected_qty),
+                    )
+                    pr_pieces = flt(pr.pieces)
+                    own_rejected = own_rejected + PcQty(round(pr_pieces * rejected_qty / pr_qty), rejected_qty)
+                    pr_in_qc = pr_in_qc + PcQty(round(pr_pieces * in_qc / pr_qty), in_qc)
 
-                # Clearence should only be for non-rejected stock
-                clearence = ready_weight - after_clr_rejected
+                # Bought stock is accepted once out of Quality Inspection.
+                accepted_production = PcQty(ready_pc, ready_weight) - own_rejected - pr_in_qc
 
                 sre_rows = bulk.reservations(so.name, soi.name)
                 sre_qty_by_warehouse = reserved_qty_by_warehouse(sre_rows)
@@ -935,17 +971,7 @@ def _build_rows(sales_orders, filters, bulk):
             # -----------------------------------
             # FORMULAS
             # -----------------------------------
-            pending_ready_pc = total_pcs - ready_pc
             after_mfg = max(0, total_weight - ready_weight)
-            # Rejected weight is part of Ready and must be made again. It was
-            # added after clamping at 0, so an over-made line counted its
-            # whole rejection as still to make (10 ordered, 12 made, 3
-            # rejected: 3 instead of 1).
-            pending_ready_weight = max(0, total_weight - ready_weight + after_clr_rejected)
-            pending_clr = max(
-                    0,
-                    ready_weight - clearence - after_clr_rejected
-                )
 
             grade, section = get_grade_and_section(soi.item_code, soi.item_name, bulk.grade(soi.item_code))
 
@@ -956,74 +982,67 @@ def _build_rows(sales_orders, filters, bulk):
 
             location = bulk.city(so.customer_address)
 
+            # QC columns (team feedback 7: PO 3, 4, 5; answer Q5). Pending To
+            # Ready = SO - Ready - Reserved + Rejected: rejected weight is part
+            # of Ready and must be made again (added before clamping at 0, so
+            # 10 ordered, 12 made, 3 rejected leaves 1).
+            line_qc = cint(soi.get("quality_required"))
+            reserved, reserved_in_qc = reservation_split(sre_rows, bulk.qc_warehouses, bulk.rejected_warehouses)
+            hold_rejected = transfer_split(
+                bulk.hold_transfers(soi.name), bulk.qc_warehouses, bulk.rejected_warehouses
+            )[1]
+            given_rows = bulk.given_away(soi.name)
+            so_figure = PcQty(total_pcs, total_weight)
+            dispatched = PcQty(dispatch_pcs, dispatch_weight)
+
             # -----------------------------------
             # APPEND DATA
             # -----------------------------------
             if soi.is_manufacture and show_batch_wise_flag and matching_pwo_rows:
 
-                # ============================================
-                # FIX: Track remaining reserved qty per ACTUAL
-                # (primary) warehouse, not per soi.warehouse.
-                # Each PWO row may sit in a different warehouse
-                # than what the SO line says.
-                # ============================================
-                remaining_reserved_by_wh = dict(sre_qty_by_warehouse)
+                # Reservations, and own production given away without a
+                # matching batch row, are shown on the line's first row, so
+                # the column totals count them once.
+                given_by_row = {}
+                given_left = ZERO
+                row_batches = {pwo_batch_map.get(p.name) for p in matching_pwo_rows}
+                for g in given_rows:
+                    amount = PcQty(g.transfer_pieces, g.transfer_qty)
+                    if g.batch_no and g.batch_no in row_batches:
+                        given_by_row[g.batch_no] = given_by_row.get(g.batch_no, ZERO) + amount
+                    else:
+                        given_left = given_left + amount
 
-                for pwo in matching_pwo_rows:
+                for i, pwo in enumerate(matching_pwo_rows):
                     pwo_batch_no = pwo_batch_map.get(pwo.name, "")
                     pwo_new_length = pwo_length_map.get(pwo.name, "")
 
                     wh_current_list = pwo_warehouse_map.get(pwo.name, [])
-                    wh_qty_map = pwo_warehouse_qty_map.get(pwo.name, {})
-                    # Primary warehouse (most recent) drives the reservation
-                    # lookup below when some of the batch remains clearable.
-                    wh_current = wh_current_list[0] if wh_current_list else ""
                     # Display value shows EVERY warehouse the batch
                     # currently sits in.
                     wh_display = ", ".join(wh_current_list) if wh_current_list else ""
 
-                    wh_target = pwo.target_warehouse or ""
-                    ready_qty = flt(pwo.ready_qty)
-
-                    # ============================================
-                    # Sum only the qty sitting in warehouses that have
-                    # is_rejected_warehouse ticked, instead of treating
-                    # the whole ready_qty as rejected/not based on a
-                    # single warehouse.
-                    # ============================================
-                    pwo_clearence = 0
-                    pwo_pending_clr = 0
-
-                    if wh_qty_map:
-                        pwo_after_clr_rejected = min(
-                            get_rejected_qty_from_warehouse_map(wh_qty_map), ready_qty
-                        )
-                    else:
-                        pwo_after_clr_rejected = ready_qty if is_rejected_warehouse(wh_current) else 0
-
-                    remaining_ready_qty = max(0, ready_qty - pwo_after_clr_rejected)
-
-                    if remaining_ready_qty <= 0:
-                        pwo_clearence = 0
-                        pwo_pending_clr = 0
-                    else:
-                        # Use the first non-rejected warehouse for the
-                        # reservation lookup (falls back to the primary
-                        # warehouse if all are rejected, or none found).
-                        non_rejected_wh = next(
-                            (wh for wh in wh_current_list if not is_rejected_warehouse(wh)),
-                            wh_current
-                        )
-
-                        # Reservations in the batch's own (non-rejected)
-                        # warehouse first, then the line's warehouse, then
-                        # any other warehouse of the line (PO 5: tool
-                        # reservations sit in For Mill (EXTRA)).
-                        pwo_clearence = take_reserved(
-                            remaining_reserved_by_wh, [non_rejected_wh, soi.warehouse], remaining_ready_qty
-                        )
-
-                        pwo_pending_clr = max(0, remaining_ready_qty - pwo_clearence)
+                    pwo_ready = PcQty(pwo.ready_pieces, pwo.ready_qty)
+                    pwo_accepted, pwo_rejected, pwo_rejected_late = transfer_split(
+                        bulk.transfers(soi.item_code, [pwo.stock_entry_reference] if pwo.stock_entry_reference else []),
+                        bulk.qc_warehouses, bulk.rejected_warehouses,
+                    )
+                    if pwo.target_warehouse not in bulk.qc_warehouses:
+                        pwo_accepted = pwo_accepted + pwo_ready
+                    first = i == 0
+                    pwo_given = given_by_row.pop(pwo_batch_no, ZERO) if pwo_batch_no else ZERO
+                    if first:
+                        pwo_given = pwo_given + given_left
+                    row_figures = qc_figures(
+                        line_qc, so_figure, dispatched,
+                        ready=pwo_ready,
+                        given=pwo_given,
+                        reserved=reserved if first else ZERO,
+                        reserved_in_qc=reserved_in_qc if first else ZERO,
+                        hold_rejected=hold_rejected if first else ZERO,
+                        rejected=pwo_rejected,
+                        accepted_production=pwo_accepted - pwo_rejected_late,
+                    )
 
                     data.append({
                         "customer": so.customer,
@@ -1043,19 +1062,12 @@ def _build_rows(sales_orders, filters, bulk):
                         "pcs": total_pcs,
                         "assorted_length": soi.assorted_length,
                         "total_weight": total_weight,
-                        "ready_pc": flt(pwo.ready_pieces),
-                        "ready_weight": flt(pwo.ready_qty),
-                        "pending_ready_pc": total_pcs - flt(pwo.ready_pieces),
-                        "pending_ready_weight": max(0, total_weight - flt(pwo.ready_qty) + pwo_after_clr_rejected),
-                        "clearence": pwo_clearence,
                         "after_mfg": max(0, total_weight - flt(pwo.ready_qty)),
-                        "pending_clr": pwo_pending_clr,
-                        "after_clr_rejected": pwo_after_clr_rejected,
+                        **row_figures,
                         "dispatch_pcs": dispatch_pcs,
                         "dispatch_weight": dispatch_weight,
                         "balance_pcs": total_pcs - dispatch_pcs,
                         "balance_weight": total_weight - dispatch_weight,
-                        "rfd": pwo_clearence - dispatch_weight,
                         "po_date": so.po_date,
                         "item_code": soi.item_code,
                         "delivery_date": so.delivery_date,
@@ -1067,24 +1079,19 @@ def _build_rows(sales_orders, filters, bulk):
                 display_new_length = new_length_val if show_batch_wise_flag else ""
                 display_batch_no = batch_no_val if show_batch_wise_flag else ""
 
-                if soi.is_manufacture:
-                    # Reservations of the line in every warehouse (PO 5).
-                    clearence = reserved_excluding_rejected(sre_qty_by_warehouse)
-                else:
-                    # ============================================
-                    # TRADING: Calculate clearence for non-rejected stock only
-                    # ============================================
-                    # Get non-rejected ready weight
-                    non_rejected_ready_weight = ready_weight - after_clr_rejected
-
-                    # Reservations of the line in every warehouse (PO 5),
-                    # up to the stock received that is not rejected.
-                    clearence = max(0, min(
-                        reserved_excluding_rejected(sre_qty_by_warehouse), non_rejected_ready_weight
-                    ))
-
-                    # Recalculate pending_clr with updated clearence
-                    pending_clr = max(0, non_rejected_ready_weight - clearence)
+                given = ZERO
+                for g in given_rows:
+                    given = given + PcQty(g.transfer_pieces, g.transfer_qty)
+                line_figures = qc_figures(
+                    line_qc, so_figure, dispatched,
+                    ready=PcQty(ready_pc, ready_weight),
+                    given=given,
+                    reserved=reserved,
+                    reserved_in_qc=reserved_in_qc,
+                    hold_rejected=hold_rejected,
+                    rejected=own_rejected,
+                    accepted_production=accepted_production,
+                )
 
                 data.append({
                     "customer": so.customer,
@@ -1104,19 +1111,12 @@ def _build_rows(sales_orders, filters, bulk):
                     "pcs": total_pcs,
                     "assorted_length": soi.assorted_length,
                     "total_weight": total_weight,
-                    "ready_pc": ready_pc,
-                    "ready_weight": ready_weight,
-                    "pending_ready_pc": pending_ready_pc,
-                    "pending_ready_weight": pending_ready_weight,
-                    "clearence": clearence,
                     "after_mfg": after_mfg,
-                    "pending_clr": pending_clr,
-                    "after_clr_rejected": after_clr_rejected,
+                    **line_figures,
                     "dispatch_pcs": dispatch_pcs,
                     "dispatch_weight": dispatch_weight,
                     "balance_pcs": balance_pcs,
                     "balance_weight": balance_weight,
-                    "rfd": clearence - dispatch_weight,
                     "po_date": so.po_date,
                     "item_code": soi.item_code,
                     "delivery_date": so.delivery_date,

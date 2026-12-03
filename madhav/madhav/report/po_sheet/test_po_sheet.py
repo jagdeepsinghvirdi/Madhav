@@ -271,14 +271,17 @@ class TestTeamFeedback6Layout(FrappeTestCase):
 	def test_columns_follow_the_approved_format(self):
 		# Feedback 7 (3 Dec 2026) moved Customer Code, Sales Order No. and Assorted Length in.
 		labels = [c["label"] for c in po_sheet.get_columns({})]
-		self.assertEqual(labels[:19], [
+		self.assertEqual(labels[:18], [
 			"Customer Code", "Customer Name", "Item Code", "Item Name", "Customer PO Date", "Sales Order No.",
 			"Customer PO No.", "SO Length (Mtr)", "Assorted Length", "SO Pcs", "SO Qty",
 			"Expected Delivery Date", "Rate", "Location",
-			"Ready PC", "Ready Qty", "Clearance", "Pending CLR", "After CLR (Rejected)"])
-		self.assertEqual(labels[19:26], [
+			"Ready PC", "Ready Qty", "Reserved PC", "Reserved Qty"])
+		# Feedback 7, Q5: the QC columns in pieces and qty.
+		self.assertEqual(labels[18:32], [
+			"QC Accepted PC", "QC Accepted Qty", "QC Rejected PC", "QC Rejected Qty",
+			"Under Inspection PC", "Under Inspection Qty",
 			"Pending To Ready PC", "Pending To Ready Qty", "Dispatch PCS", "Dispatch Qty",
-			"SO Balance PCS", "SO Balance Qty", "RFD Qty"])
+			"SO Balance PCS", "SO Balance Qty", "RFD PC", "RFD Qty"])
 		# Every other field of the old sheet is still there (After MFG, Grade and Section went in feedback 7).
 		fields = {c["fieldname"] for c in po_sheet.get_columns({"show_batch_wise": 1})}
 		for f in ("customer", "sales_order", "so_warehouse", "assorted_length", "new_length", "batch_no", "warehouse"):
@@ -317,7 +320,8 @@ class FakeBulk:
 	"""Stands in for PoSheetBulk: one order's lines, Work Orders, Finish rows and reservations."""
 
 	def __init__(self, lines, work_orders=(), pwo=(), rejected_by_se=None, wo_se=None, sre=(), dispatch=None,
-			rejected_warehouses=(), pr_items=None, sle=None):
+			rejected_warehouses=(), pr_items=None, sle=None, transfers=(), hold_transfers=None, given=None,
+			qc_warehouses=("QI - T",)):
 		self._lines = lines
 		self._wo = list(work_orders)
 		self._pwo = list(pwo)
@@ -328,6 +332,25 @@ class FakeBulk:
 		self.rejected_warehouses = set(rejected_warehouses)
 		self._pr = pr_items or {}
 		self._sle = sle or {}
+		# QC (feedback 7, Q5): Stock Transfer rows of own stock by source,
+		# rows that decided QC holds by line, own production given away by line.
+		self.qc_warehouses = set(qc_warehouses)
+		self._transfers = list(transfers)
+		for se, qty in self._rejected_by_se.items():
+			self.rejected_warehouses.add("Rejected - FAKE")
+			self._transfers.append(frappe._dict(item_code=None, source=se, qty=qty, pieces=0,
+				source_warehouse="Finished Goods - T", target_warehouse="Rejected - FAKE"))
+		self._hold_transfers = hold_transfers or {}
+		self._given = given or {}
+
+	def transfers(self, item, sources):
+		return [t for t in self._transfers if t.source in sources and t.item_code in (None, item)]
+
+	def hold_transfers(self, line):
+		return self._hold_transfers.get(line, [])
+
+	def given_away(self, line):
+		return self._given.get(line, [])
 
 	def so_items(self, so):
 		return [l for l in self._lines if l.parent == so]
@@ -389,8 +412,9 @@ def fb7_pwo(name, item="FG-1", ready_qty=0.0, ready_pieces=0, work_order=None, w
 		target_warehouse=warehouse, stock_entry_reference="SE-" + name)
 
 
-def fb7_sre(line, warehouse, qty):
-	return frappe._dict(voucher_detail_no=line, warehouse=warehouse, reserved_qty=qty)
+def fb7_sre(line, warehouse, qty, source="Batch Wise Reservation Tool", pieces=0):
+	return frappe._dict(voucher_detail_no=line, warehouse=warehouse, reserved_qty=qty, from_voucher_type=source,
+		pieces=pieces)
 
 
 def fb7_rows(bulk, **filters):
@@ -582,12 +606,15 @@ class TestFb7ClearanceEveryWarehouse(FrappeTestCase):
 		self.assertEqual(fb7_rows(bulk)[0]["clearence"], 2)
 
 	def test_trading_line(self):
+		# Feedback 7, Q5: a line without QC accepts what was bought (10) and
+		# what the tool reserved for it in any warehouse (5); nothing waits.
 		pr = frappe._dict(name="PR-1", qty=10, pieces=0, batch_no="", warehouse="Trading - T", average_length=None)
 		bulk = FakeBulk([fb7_line("L1", manufacture=0, warehouse="Trading - T")], pr_items={"L1": [pr]},
 			sre=[fb7_sre("L1", "Trading - T", 2), fb7_sre("L1", "For Mill (EXTRA) - T", 3)])
 		row = fb7_rows(bulk, type="")[0]
-		self.assertEqual(row["clearence"], 5)
-		self.assertEqual(row["pending_clr"], 5)
+		self.assertEqual(row["reserved_weight"], 5)
+		self.assertEqual(row["clearence"], 15)
+		self.assertEqual(row["pending_clr"], 0)
 
 	def test_batch_wise_row(self):
 		sle = {"B-SE-P1": [frappe._dict(warehouse="Finished Goods - T", qty_after_transaction=100,
@@ -595,7 +622,10 @@ class TestFb7ClearanceEveryWarehouse(FrappeTestCase):
 		bulk = FakeBulk([fb7_line("L1", qty=150)], pwo=[fb7_pwo("P1", ready_qty=100)], sle=sle,
 			sre=[fb7_sre("L1", "Finished Goods - T", 80.091), fb7_sre("L1", "For Mill (EXTRA) - T", 39.12)])
 		row = fb7_rows(bulk, show_batch_wise=1)[0]
-		self.assertEqual(row["clearence"], 100)
+		# Feedback 7, Q5: the batch row's 100 made plus the line's reservations
+		# (on its first row), all accepted on a line without QC.
+		self.assertAlmostEqual(row["reserved_weight"], 119.211, 6)
+		self.assertAlmostEqual(row["clearence"], 219.211, 6)
 		self.assertEqual(row["pending_clr"], 0)
 
 	def test_take_reserved_prefers_the_batch_warehouse(self):
@@ -612,10 +642,15 @@ class TestFb7ClearanceEveryWarehouse(FrappeTestCase):
 		same = [r for r in rows if r["item_code"] == item and r["length"] == length]
 		self.assertEqual(len(same), 1)  # the only line of this item and length
 		row = same[0]
-		reserved = sum(r.reserved_qty for r in po_sheet.get_line_reservations(
-			"MU-SO26-00322", "1u8sf3645r", ["reserved_qty"]))
-		self.assertAlmostEqual(row["clearence"], reserved, 6)
-		self.assertGreater(reserved, 80.091)
+		# Feedback 7, Q5: Reserved is the tool / Party Transfer part (39.12, in
+		# Finished Goods RD); the rest is the line's own production, in Ready.
+		sres = po_sheet.get_line_reservations("MU-SO26-00322", "1u8sf3645r", ["reserved_qty", "from_voucher_type"])
+		tool = sum(r.reserved_qty for r in sres if r.from_voucher_type in (
+			"Batch Wise Reservation Tool", "Party Transfer", "Stock Upload"))
+		self.assertGreater(sum(r.reserved_qty for r in sres), 80.091)
+		self.assertAlmostEqual(row["reserved_weight"], tool, 6)
+		self.assertGreater(tool, 0)
+		self.assertAlmostEqual(row["clearence"], row["ready_weight"] + tool - row["after_clr_rejected"], 6)
 
 
 class TestFb7OrderStatusByWholeOrder(FrappeTestCase):

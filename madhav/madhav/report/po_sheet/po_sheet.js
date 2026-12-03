@@ -139,7 +139,7 @@ const MADHAV_PO_SHEET_LINE_FIELDS = [
     "pcs", "total_weight", "dispatch_pcs", "dispatch_weight", "balance_pcs", "balance_weight",
 ];
 // Worked out per batch row against the line's figures: no total when a line has several rows.
-const MADHAV_PO_SHEET_MIXED_FIELDS = ["pending_ready_pc", "pending_ready_weight", "rfd"];
+const MADHAV_PO_SHEET_MIXED_FIELDS = ["pending_ready_pc", "pending_ready_weight", "rfd_pc", "rfd"];
 
 // No total: lengths and rates don't add up. Return "" (null lets the datatable
 // sum the column itself); the formatter keeps an empty Rate blank, not ₹ 0.00.

@@ -1111,13 +1111,19 @@ def populate_pending_work_orders(filters=None):
 
     where_clause = " AND ".join(conditions)
 
+    # Team feedback 7, Q5: QC is per order line; the header for a Work Order
+    # without a line (or before the line field exists).
+    qc_select = "so.quality_required"
+    if frappe.db.has_column("Sales Order Item", "quality_required"):
+        qc_select = "IFNULL(soi.quality_required, so.quality_required)"
+
     query = f"""
         SELECT
             wo.name,
             wo.source_warehouse,
             wo.customer,
             so.customer_name,
-            so.quality_required,
+            {qc_select} AS quality_required,
             wo.fg_warehouse,
             wo.assorted_length,
             wo.production_item,
@@ -1142,6 +1148,9 @@ def populate_pending_work_orders(filters=None):
 
         LEFT JOIN `tabSales Order` so
             ON so.name = wo.sales_order
+
+        LEFT JOIN `tabSales Order Item` soi
+            ON soi.name = wo.sales_order_item
 
         WHERE {where_clause}
 

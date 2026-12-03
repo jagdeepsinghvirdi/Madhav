@@ -667,8 +667,22 @@ class BatchWiseReservationTool(Document):
 	def on_submit(self):
 		self.create_stock_reservationentries()
 
+	def before_cancel(self):
+		# on_cancel cancels the reservations and the move to QC itself, in
+		# the right order (team feedback 7, Q5); the link check must not.
+		self.ignore_linked_doctypes = ["Stock Reservation Entry", "Stock Entry"]
+		# Before the cancel is written: a Stock Transfer that accepted or
+		# rejected this tool's stock in QC must be cancelled first.
+		from madhav.madhav.utils.qc_line import throw_if_decided
+
+		throw_if_decided(self.doctype, self.name)
+
 	def on_cancel(self):
+		from madhav.madhav.utils.qc_line import cancel_qc_moves
+
 		self.cancel_stock_reservation_entries()
+		# Not yet inspected: the stock goes back where it was reserved from.
+		cancel_qc_moves(self.doctype, self.name)
 
 	def validate(self):
 		self._validate_reservation_within_batch()
@@ -727,21 +741,42 @@ class BatchWiseReservationTool(Document):
 		self._reservation_warnings = []
 		self._tolerance_pool_used = get_used_tolerance_qty(self.sales_order) if self.get("sales_order") else 0
 
+		from madhav.madhav.utils.qc_line import needs_qc_route
+
+		self._qc_moves = []
 		for row in self.reservation_batches:
+			warehouse, qty, pieces = row.source_warehouse, round(row.reserved_qty, 3), row.reserved_pieces
+			if row.sales_order and needs_qc_route(row.sales_order_item, warehouse, row.sales_order):
+				# Team feedback 7, Q5 / BWRT 2: on a QC line the stock goes to
+				# Quality Inspection first and is reserved there (a QC hold).
+				routed = self.move_row_to_qc(row)
+				if not routed:
+					continue
+				warehouse, qty, pieces = routed
 			self.create_fg_stock_reservation(
 				item_code=row.item_code,
-				warehouse=row.source_warehouse,
-				qty=round(row.reserved_qty, 3),
+				warehouse=warehouse,
+				qty=qty,
 				so_qty=row.sales_order_item_qty,
 				stock_uom=frappe.db.get_value("Item", row.item_code, "stock_uom"),
 				sales_order=row.sales_order,
 				sales_order_item=row.sales_order_item,
 				batch_no=row.batch_no,
 				is_tolerance=cint(row.get("is_tolerance")),
-				pieces=row.reserved_pieces,
+				pieces=pieces,
 				from_voucher_type=self.doctype,
 				from_voucher_no=self.name,
 				from_voucher_detail_no=row.name,
+			)
+
+		if self._qc_moves:
+			frappe.msgprint(
+				frappe._(
+					"Stock for order lines with QC was moved to Quality Inspection and reserved there: {0}. "
+					"It is Under Inspection until a Stock Transfer accepts or rejects it."
+				).format(", ".join(frappe.utils.get_link_to_form("Stock Entry", n) for n in self._qc_moves)),
+				title=frappe._("Sent to Quality Inspection"),
+				indicator="blue",
 			)
 
 		if self._reservation_warnings:
@@ -754,6 +789,56 @@ class BatchWiseReservationTool(Document):
 				title=frappe._("Partial / Skipped Reservations"),
 				indicator="orange",
 			)
+
+	def move_row_to_qc(self, row):
+		"""Move what this row may reserve to the QC warehouse.
+
+		Returns (QC warehouse, qty, pieces) to reserve there, or None when
+		nothing can be reserved (a warning is shown, as for any row)."""
+		from madhav.madhav.utils.qc_line import move_to_qc, qc_warehouse_for_line
+
+		if not hasattr(self, "_reservation_warnings"):
+			self._reservation_warnings = []
+		requested = floor_qty(flt(row.reserved_qty), 3)
+		limits = get_reservation_ceiling(
+			item_code=row.item_code, warehouse=row.source_warehouse, sales_order=row.sales_order,
+			sales_order_item=row.sales_order_item, is_tolerance=cint(row.get("is_tolerance")),
+			batch_no=row.batch_no,
+		)
+		qty = floor_qty(min(requested, flt(limits.allowed_qty)), 3)
+		if qty <= 0:
+			self._reservation_warnings.append(
+				frappe._(
+					"Row skipped - Item {0} from Batch {1} against Sales Order {2}: "
+					"requested {3}, but nothing is currently available to reserve."
+				).format(frappe.bold(row.item_code), frappe.bold(row.batch_no or "-"), frappe.bold(row.sales_order), requested)
+			)
+			return None
+		pieces = cint(row.reserved_pieces)
+		if qty < requested or pieces <= 0:
+			pieces = calc_proportional_pieces(qty, row.batch_no) if row.batch_no else 0
+		if qty < requested:
+			self._reservation_warnings.append(
+				frappe._(
+					"Row capped - Item {0} from Batch {1} against Sales Order {2}: "
+					"requested {3}, only {4} was available and has been sent to QC instead."
+				).format(frappe.bold(row.item_code), frappe.bold(row.batch_no or "-"), frappe.bold(row.sales_order), requested, qty)
+			)
+		qc_warehouse = qc_warehouse_for_line(self.company, row.sales_order_item)
+		batch = frappe.db.get_value(
+			"Batch", row.batch_no, ["average_length", "section_weight"], as_dict=True
+		) if row.batch_no else None
+		se = move_to_qc(
+			self.company,
+			[{
+				"item_code": row.item_code, "batch_no": row.batch_no, "qty": qty, "pieces": pieces,
+				"length": (batch or {}).get("average_length"), "section_weight": (batch or {}).get("section_weight"),
+				"s_warehouse": row.source_warehouse, "t_warehouse": qc_warehouse,
+			}],
+			self.doctype, self.name, row.name,
+		)
+		self._qc_moves.append(se)
+		return qc_warehouse, qty, pieces
 
 	def cancel_stock_reservation_entries(self):
 		sre_names = frappe.get_all(

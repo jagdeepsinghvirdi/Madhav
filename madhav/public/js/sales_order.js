@@ -1115,3 +1115,22 @@ function madhav_confirm_close_with_reserved_stock(frm) {
         });
     };
 }
+
+// Team feedback 7, Q5 (3 Dec 2026): QC is set per order line. The order's
+// "Quality Required" ticks or clears every line; a new line takes the order's value.
+frappe.ui.form.on("Sales Order", {
+    quality_required(frm) {
+        if (frm.doc.docstatus !== 0) return;
+        (frm.doc.items || []).forEach((row) => {
+            frappe.model.set_value(row.doctype, row.name, "quality_required", cint(frm.doc.quality_required));
+        });
+    },
+});
+
+frappe.ui.form.on("Sales Order Item", {
+    items_add(frm, cdt, cdn) {
+        if (cint(frm.doc.quality_required)) {
+            frappe.model.set_value(cdt, cdn, "quality_required", 1);
+        }
+    },
+});

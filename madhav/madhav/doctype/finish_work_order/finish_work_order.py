@@ -1049,13 +1049,17 @@ class FinishWorkOrder(Document):
         )
         blocked = []
 
+        from madhav.madhav.utils.qc_line import line_quality_required
+
         for row in self.pending_work_orders or []:
-            # Always sync the line checkbox from the Sales Order so a cleared
-            # SO cannot leave a stale Quality Required flag forcing QI later.
+            # Always sync the row checkbox from the Sales Order line (team
+            # feedback 7, Q5: QC is per line) so a cleared line cannot leave a
+            # stale Quality Required flag forcing QI later.
             if row.sales_order and frappe.db.exists("Sales Order", row.sales_order):
-                row.quality_required = cint(
-                    frappe.db.get_value("Sales Order", row.sales_order, "quality_required")
-                )
+                so_line = None
+                if row.work_order:
+                    so_line = frappe.db.get_value("Work Order", row.work_order, "sales_order_item")
+                row.quality_required = line_quality_required(so_line, row.sales_order)
             else:
                 row.quality_required = 0
 
