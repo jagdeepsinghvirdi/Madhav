@@ -16,6 +16,7 @@ frappe.ui.form.on("Batch Wise Reservation Tool", {
 		if (frm.doc.docstatus == 1) {
 			frm.trigger("render_batch_reserved");
 		}
+		bwrt_render_allowance_summary(frm);
 	},
 	fetch_sales_order(frm) {
 		if (frm.doc.docstatus == 0) {
@@ -247,7 +248,9 @@ frappe.ui.form.on("Batch Wise Reservation Tool", {
 			callback: function (r) {
 				if (r.message) {
 					if (r.message.length === 0) {
-						frappe.msgprint(__("No pending Sales Order items found matching the filters."));
+						frappe.msgprint(
+							__("No Sales Order items found matching the filters that can still be reserved: nothing is pending and the order's 20 % allowance is used up, or the order is Closed / On Hold.")
+						);
 						return;
 					}
 
@@ -271,6 +274,7 @@ frappe.ui.form.on("Batch Wise Reservation Tool", {
 					});
 
 					frm.refresh_field("pending_line_items");
+					bwrt_render_allowance_summary(frm);
 					frappe.show_alert({
 						message: __("{0} Sales Order items fetched successfully.", [r.message.length]),
 						indicator: "green"
@@ -449,6 +453,65 @@ frappe.ui.form.on("Available Stock Batches", {
 		});
 	}
 });
+
+// Team feedback 7, BWRT 1: the order's 20 % in figures above the line table,
+// so a Reserve Qty that differs by line can be read. One block per order:
+// "Order 66.525 Tonne · 20 % = 13.305 · already used 0.188 · left 13.117 ·
+// most still reservable on this order 14.315", then per line Pending, 20 % left
+// (shared, so the same on every line) and Max reservable (= Reserve Qty).
+function bwrt_render_allowance_summary(frm) {
+	const field = frm.fields_dict.pending_line_items;
+	if (!field || !field.$wrapper) return;
+	field.$wrapper.find(".bwrt-allowance-summary").remove();
+	if (frm.doc.docstatus !== 0) return;
+	const orders = [...new Set((frm.doc.pending_line_items || []).map((r) => r.sales_order).filter(Boolean))];
+	if (!orders.length) return;
+	const $box = $(`<div class="bwrt-allowance-summary" style="margin-bottom: 10px;"></div>`).prependTo(field.$wrapper);
+	frappe
+		.call({
+			method: "madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool.get_order_allowance_summary",
+			args: { sales_orders: orders },
+		})
+		.then((r) => {
+			const listed = new Set((frm.doc.pending_line_items || []).map((row) => row.sales_order_item));
+			const q = (v) => format_number(flt(v, 3), null, 3);
+			const esc = frappe.utils.escape_html;
+			const html = (r.message || [])
+				.map((o) => {
+					const head = __("Order {0} {1} · {2} % = {3} · already used {4} · left {5} · most still reservable on this order {6}", [
+						q(o.order_qty), esc(o.uom || ""), flt(o.pct), q(o.pool), q(o.used), q(o.left), q(o.order_remaining),
+					]);
+					const lines = o.lines
+						.filter((l) => listed.has(l.sales_order_item))
+						.map(
+							(l) => `<tr>
+								<td>#${l.idx} ${esc(l.item_code || "")}</td>
+								<td class="text-right">${q(l.pending_qty)}</td>
+								<td class="text-right">${q(l.tolerance_left)}</td>
+								<td class="text-right"><b>${q(l.max_reservable)}</b></td>
+							</tr>`
+						)
+						.join("");
+					return `<div style="border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px;">
+						<div><b>${esc(o.sales_order)}</b> (${esc(__(o.status || ""))}): ${head}</div>
+						<table class="table table-sm table-bordered" style="margin: 6px 0 0; font-size: 12px;">
+							<thead><tr>
+								<th>${__("Line")}</th>
+								<th class="text-right">${__("Pending (line)")}</th>
+								<th class="text-right">${__("20 % left (order)")}</th>
+								<th class="text-right">${__("Max reservable (line)")}</th>
+							</tr></thead>
+							<tbody>${lines}</tbody>
+						</table>
+						<div class="text-muted small" style="margin-top: 4px;">${__(
+							"The 20 % is for the whole order: a line delivered or reserved beyond its qty uses it up. Max reservable = the line's pending + the 20 % left, but never more than the order can still take. Reserve Qty below is this figure."
+						)}</div>
+					</div>`;
+				})
+				.join("");
+			$box.html(html);
+		});
+}
 
 function madhav_load_tolerance_warehouse(frm) {
 	if (frm.__tolerance_warehouse_promise) {

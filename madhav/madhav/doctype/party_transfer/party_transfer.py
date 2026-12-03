@@ -28,9 +28,11 @@ from frappe.utils import cint, flt
 from madhav.madhav.utils.production_demand import is_free_stock_source, source_type_for
 
 QTY_EPSILON = 0.0005
-CLOSED_SO_STATUSES = ("Closed", "Completed", "On Hold", "Cancelled")
-# A fully delivered order (status To Bill) can't use reserved stock either.
-NO_RESERVATION_SO_STATUSES = CLOSED_SO_STATUSES + ("To Bill",)
+# Orders that can't take reserved stock: ERPNext makes no Delivery Note
+# against them. A fully delivered order (To Bill, or Completed once billed)
+# still can, within its 20 % (team feedback 7, BWRT 4); the allowance check
+# decides how much.
+NO_RESERVATION_SO_STATUSES = ("Closed", "On Hold", "Cancelled")
 
 
 class PartyTransfer(Document):
@@ -199,7 +201,17 @@ class PartyTransfer(Document):
 			frappe.throw(_("Pick the order line that needs the stock."))
 		cf = flt(line.conversion_factor) or 1
 		if (flt(line.stock_qty) or flt(line.qty) * cf) - flt(line.delivered_qty) * cf <= QTY_EPSILON:
-			frappe.throw(_("This line of {0} is fully delivered; it doesn't need stock.").format(self.to_sales_order))
+			from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
+				get_so_line_allowance,
+			)
+
+			# A fully delivered line can still take the order's 20 % (BWRT 4).
+			if get_so_line_allowance(self.to_sales_order, self.to_sales_order_item) <= QTY_EPSILON:
+				frappe.throw(
+					_("This line of {0} is fully delivered and the order's 20 % allowance is used up; it can't take more stock.").format(
+						self.to_sales_order
+					)
+				)
 		self.to_customer = so.customer
 		self.to_customer_name = so.customer_name
 		self.company = so.company
@@ -548,19 +560,14 @@ class PartyTransfer(Document):
 		)
 
 		status = frappe.db.get_value("Sales Order", row.from_sales_order, "status")
-		line = frappe.db.get_value(
-			"Sales Order Item", row.from_sales_order_item, ["stock_qty", "qty", "delivered_qty", "conversion_factor"], as_dict=True
-		)
-		pending = 0.0
-		if line:
-			cf = flt(line.conversion_factor) or 1
-			pending = (flt(line.stock_qty) or flt(line.qty) * cf) - flt(line.delivered_qty) * cf
-		if status in NO_RESERVATION_SO_STATUSES or pending <= QTY_EPSILON:
+		# A fully delivered giving order takes it back within its 20 % (BWRT 4);
+		# the room check below decides how much.
+		if status in NO_RESERVATION_SO_STATUSES:
 			frappe.throw(
 				_(
 					"Row #{0}: {1} is {2} now, so it can't take the reservation back. "
 					"This transfer cannot be cancelled."
-				).format(row.idx, row.from_sales_order, status if pending > QTY_EPSILON else _("fully delivered"))
+				).format(row.idx, row.from_sales_order, status)
 			)
 		if row.source_type == "Production":
 			room = get_auto_reserve_available_qty(row.from_sales_order)

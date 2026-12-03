@@ -28,7 +28,9 @@ frappe.ui.form.on("Party Transfer", {
 		frm.set_query("to_sales_order", () => ({
 			filters: {
 				docstatus: 1,
-				status: ["not in", ["Closed", "Completed", "On Hold"]],
+				// A fully delivered order (To Bill / Completed) can take stock
+				// within its 20 % (team feedback 7, BWRT 4).
+				status: ["not in", ["Closed", "On Hold"]],
 			},
 		}));
 	},
@@ -190,7 +192,7 @@ function party_transfer_load_lines(frm, auto_pick) {
 			const map = {};
 			const options = [""];
 			lines.forEach((l) => {
-				const pending = flt(l.stock_qty) - flt(l.delivered_qty) * (flt(l.conversion_factor) || 1);
+				const pending = Math.max(0, flt(l.stock_qty) - flt(l.delivered_qty) * (flt(l.conversion_factor) || 1));
 				// Stored in a Select (max 140 chars), so keep it short.
 				const label = __("#{0} {1} | pending {2} | reserved {3}{4}", [
 					l.idx,

@@ -190,6 +190,13 @@ def get_remaining_tolerance_qty(sales_order, exclude_sre=None, already_staged_to
 	spent twice.
 	"""
 	pool = get_tolerance_pool(sales_order)
+	used = get_consumed_tolerance_qty(sales_order, exclude_sre=exclude_sre)
+	return max(0, floor_qty(pool - used - flt(already_staged_tolerance_qty), 3))
+
+
+def get_consumed_tolerance_qty(sales_order, exclude_sre=None):
+	"""How much of the order's 20 % is used: tolerance reservations plus what
+	base reservations put on a line beyond its ordered qty (see above)."""
 	used = get_used_tolerance_qty(sales_order, exclude_sre=exclude_sre)
 
 	# Overflow is measured GROSS against the line's ORDERED qty, never net
@@ -226,7 +233,7 @@ def get_remaining_tolerance_qty(sales_order, exclude_sre=None, already_staged_to
 		if overflow > 0:
 			used += overflow
 
-	return max(0, floor_qty(pool - used - flt(already_staged_tolerance_qty), 3))
+	return flt(used)
 
 
 def get_batch_available_qty(item_code, warehouse, batch_no, exclude_sre=None):
@@ -898,9 +905,11 @@ class BatchWiseReservationTool(Document):
 		)
 
 
-# Orders a Delivery Note can no longer be made from (the DN's Sales Order
-# selector skips them), so extra stock reserved on them could not be delivered.
-ORDER_STATUSES_CLOSED_FOR_EXTRA = ("Closed", "Completed", "On Hold")
+# Orders a Delivery Note can no longer be made from (ERPNext refuses a note
+# against a Closed or On Hold order), so extra stock reserved on them could
+# not be delivered. A fully delivered order (To Bill) or a fully delivered and
+# billed one (Completed) can still take its 20 % (team feedback 7, BWRT 4).
+ORDER_STATUSES_CLOSED_FOR_EXTRA = ("Closed", "On Hold", "Cancelled")
 
 
 def line_open_for_reservation(pending_stock_qty, so_status, so_per_delivered, allowance):
@@ -908,14 +917,69 @@ def line_open_for_reservation(pending_stock_qty, so_status, so_per_delivered, al
 
 	A line with qty still to deliver: always, as before. A fully delivered
 	line (team answer 4.2, 1 Dec 2026: delivery may exceed the order by up to
-	20 % of the whole order, not per line): only while the order is still
-	open for delivery and its shared 20 % is not used up (allowance > 0).
+	20 % of the whole order, not per line): only while the order is not
+	Closed / On Hold and its shared 20 % is not used up (allowance > 0). That
+	holds for a fully delivered order too (team feedback 7, BWRT 4), so
+	``so_per_delivered`` no longer matters.
 	"""
 	if flt(pending_stock_qty) > 0:
 		return True
-	if so_status in ORDER_STATUSES_CLOSED_FOR_EXTRA or flt(so_per_delivered) >= 99.99:
+	if so_status in ORDER_STATUSES_CLOSED_FOR_EXTRA:
 		return False
 	return flt(allowance) > 0
+
+
+@frappe.whitelist()
+def get_order_allowance_summary(sales_orders):
+	"""The order's 20 % in figures, for the tool's header (team feedback 7,
+	BWRT 1: the Reserve Qty differed by line with no explanation).
+
+	Per order: ordered qty, the 20 % pool, how much of it is used (reserved
+	beyond a line's qty), what is left of it, and the most the order can still
+	take in all (pending + 20 % left − reserved, the cap on every line). Per
+	line: pending, the 20 % left (the same on every line, as it is shared) and
+	the most that line can take. All rounded to 3 decimals.
+	"""
+	if isinstance(sales_orders, str):
+		sales_orders = json.loads(sales_orders) if sales_orders.startswith("[") else [sales_orders]
+	out = []
+	pct = flt(frappe.db.get_single_value("Stock Settings", "over_reservation_allowance") or 0)
+	for so in dict.fromkeys(sales_orders or []):
+		if not so or not frappe.has_permission("Sales Order", "read", so):
+			continue
+		pool = get_tolerance_pool(so)
+		left = get_remaining_tolerance_qty(so)
+		lines = frappe.get_all(
+			"Sales Order Item",
+			filters={"parent": so, "docstatus": 1},
+			fields=["name", "idx", "item_code", "stock_qty", "delivered_qty", "conversion_factor", "stock_uom"],
+			order_by="idx asc",
+		)
+		cache = {}
+		out.append({
+			"sales_order": so,
+			"status": frappe.db.get_value("Sales Order", so, "status"),
+			"uom": lines[0].stock_uom if lines else "",
+			"pct": pct,
+			"order_qty": flt(get_so_total_qty(so), 3),
+			"pool": flt(pool, 3),
+			"used": flt(get_consumed_tolerance_qty(so), 3),
+			"left": flt(left, 3),
+			"order_remaining": flt(get_remaining_allowable_qty(so), 3),
+			"lines": [
+				{
+					"sales_order_item": line.name,
+					"idx": line.idx,
+					"item_code": line.item_code,
+					"pending_qty": flt(max(0, flt(line.stock_qty)
+						- flt(line.delivered_qty) * (flt(line.conversion_factor) or 1)), 3),
+					"tolerance_left": flt(left, 3),
+					"max_reservable": flt(get_so_line_allowance(so, line.name, so_cache=cache), 3),
+				}
+				for line in lines
+			],
+		})
+	return out
 
 
 def get_reserved_pieces_map(so_details):
@@ -1021,8 +1085,9 @@ def fetch_sales_order_items(filters):
 			"item_name": row.item_name,
 			"qty": flt(row.qty),
 			"conversion_factor": conversion_factor,
-			# A fully (or over-) delivered line shows 0 pending, not a negative.
-			"pending_qty": max(0, pending_stock_qty),
+			# A fully (or over-) delivered line shows 0 pending, not a negative;
+			# 3 decimals (it showed 1.1980000000000004, BWRT 1).
+			"pending_qty": flt(max(0, pending_stock_qty), 3),
 			"reserve_qty": remaining,
 			# Pieces as entered on the Sales Order; what is already reserved is
 			# shown separately in "Reserved Pcs". Display only - reservation

@@ -81,9 +81,10 @@ class TestPickerOffersReservedDeliveredLine(FrappeTestCase):
 
 	def picker(self, so):
 		from madhav.madhav.doctype.batch_wise_reservation_tool.test_batch_wise_reservation_tool import COMPANY
-		# The filters the form's dialog sends.
+		# The filters the form's dialog sends (no per_delivered limit since
+		# team feedback 7, BWRT 4).
 		return dn.get_sales_order_items_for_selector({
-			"docstatus": 1, "status": ["not in", ["Closed", "On Hold"]], "per_delivered": ["<", 99.99],
+			"docstatus": 1, "status": ["not in", ["Closed", "On Hold"]],
 			"company": COMPANY, "name": so,
 		})
 

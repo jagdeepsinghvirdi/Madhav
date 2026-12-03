@@ -23,7 +23,7 @@ def delivered_lines(open_orders=True):
 	return frappe.db.sql(
 		f"""select soi.parent so, soi.name line, soi.item_code, soi.qty, soi.delivered_qty
 		from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
-		where so.docstatus = 1 and so.status {status} ('Closed', 'Completed', 'On Hold')
+		where so.docstatus = 1 and so.status {status} ('Closed', 'On Hold')
 			and so.per_delivered < 99.99 and soi.qty > 0 and soi.delivered_qty >= soi.qty
 		order by so.name, soi.idx""",
 		as_dict=True,
@@ -41,10 +41,11 @@ class TestLineOpenForReservation(FrappeTestCase):
 		self.assertFalse(bwrt.line_open_for_reservation(0, "To Deliver and Bill", 40, 0))  # 20 % used up
 
 	def test_delivered_line_of_an_order_closed_for_delivery_is_not_listed(self):
-		for status in ("Closed", "Completed", "On Hold"):
+		for status in ("Closed", "On Hold"):
 			self.assertFalse(bwrt.line_open_for_reservation(0, status, 40, 3.2), status)
-		# Fully delivered order: the Delivery Note's order selector skips it.
-		self.assertFalse(bwrt.line_open_for_reservation(0, "To Bill", 100, 3.2))
+		# Fully delivered order (To Bill / Completed): listed while its 20 % lasts
+		# (team feedback 7, BWRT 4; test_fb7_tools.py).
+		self.assertTrue(bwrt.line_open_for_reservation(0, "To Bill", 100, 3.2))
 
 
 class TestFetchListsDeliveredLines(FrappeTestCase):
