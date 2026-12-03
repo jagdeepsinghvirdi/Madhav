@@ -60,42 +60,6 @@ def filter_orders(orders, order_status):
     return orders
 
 
-def pending_to_roll(lines):
-    """FG Pending To Roll: lines still to be made, grouped by size and grade.
-
-    Returns tree rows: a group row per size + grade with the totals, then its
-    order lines (indent 1).
-    """
-    groups = OrderedDict()
-    for r in sorted(lines, key=lambda r: (r.get("section") or "", r.get("grade") or "")):
-        weight = flt(r.get("pending_ready_weight"))
-        if weight <= 0.0005 or po_sheet.line_is_complete(r):
-            continue
-        key = (r.get("section") or "", r.get("grade") or "")
-        groups.setdefault(key, []).append(r)
-    out = []
-    for (section, grade), rows in groups.items():
-        out.append(frappe._dict(
-            section=section, grade=grade, indent=0, is_group=1,
-            pending_pcs=sum(max(0, flt(r.get("pending_ready_pc"))) for r in rows),
-            pending_weight=sum(flt(r.get("pending_ready_weight")) for r in rows),
-        ))
-        for r in rows:
-            out.append(frappe._dict(
-                section=section, grade=grade, indent=1, is_group=0,
-                sales_order=r.get("sales_order"), party_name=r.get("party_name"),
-                po_no=r.get("po_no"), length=_length_text(r.get("length")), delivery_date=r.get("delivery_date"),
-                pending_pcs=max(0, flt(r.get("pending_ready_pc"))),
-                pending_weight=flt(r.get("pending_ready_weight")),
-            ))
-    return out
-
-
-def _length_text(length):
-    """Line length as text, so size + grade rows show it blank rather than 0.00."""
-    return f"{flt(length):.2f}" if flt(length) else ""
-
-
 def pending_orders(lines):
     """Pending Sales Order Sheet: one row per order with weight still to dispatch."""
     orders = OrderedDict()
