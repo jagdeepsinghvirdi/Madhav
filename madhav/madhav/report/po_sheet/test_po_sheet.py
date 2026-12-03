@@ -742,3 +742,21 @@ class TestFb7TotalRow(FrappeTestCase):
 		self.assertIn("get_datatable_options", js)
 		self.assertIn("columnTotal", js)
 		self.assertIn("sales_order_item", js)
+
+
+class TestRfdFollowsPieces(FrappeTestCase):
+	"""RFD Qty is 0 when no pieces are ready to dispatch (browser check, 3 Dec 2026:
+	MU-SO26-00526 showed RFD 0 PC with -0.025 t and 0.12 t)."""
+
+	def test_no_rfd_pieces_no_rfd_qty(self):
+		for rfd_pc, rfd in ((0, -0.025), (0, 0.12), (-2, -1.5)):
+			row = po_sheet.settle_by_pieces({"pcs": 53, "rfd_pc": rfd_pc, "rfd": rfd})
+			self.assertEqual(row["rfd"], 0, (rfd_pc, rfd))
+
+	def test_rfd_pieces_keep_their_qty(self):
+		row = po_sheet.settle_by_pieces({"pcs": 53, "rfd_pc": 3, "rfd": 1.9})
+		self.assertEqual(row["rfd"], 1.9)
+
+	def test_line_without_pieces_keeps_qty(self):
+		row = po_sheet.settle_by_pieces({"pcs": 0, "rfd_pc": 0, "rfd": 0.4})
+		self.assertEqual(row["rfd"], 0.4)

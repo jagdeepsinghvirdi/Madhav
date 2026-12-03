@@ -147,7 +147,9 @@ def settle_by_pieces(row):
     A line with pieces whose pieces are all ready needs no more weight made,
     except what was rejected (After CLR), and never more than the weight
     still short: the few kg the bars weigh off the order weight are dropped.
-    A line whose pieces are all sent has no qty balance.
+    A line whose pieces are all sent has no qty balance. RFD Qty follows RFD
+    PC the same way: no pieces ready to dispatch, no qty (MU-SO26-00526 showed
+    RFD 0 PC with -0.025 t and 0.12 t, browser check of 3 Dec).
     """
     pcs = flt(row.get("pcs"))
     if pcs > 0 and flt(row.get("pending_ready_pc")) <= 0:
@@ -155,6 +157,8 @@ def settle_by_pieces(row):
             flt(row.get("after_clr_rejected")), flt(row.get("pending_ready_weight"))
         ))
     row["balance_weight"] = balance_weight_after_pieces(pcs, row.get("balance_pcs"), row.get("balance_weight"))
+    if pcs > 0 and "rfd_pc" in row and flt(row.get("rfd_pc")) <= 0:
+        row["rfd"] = 0
     return row
 
 
