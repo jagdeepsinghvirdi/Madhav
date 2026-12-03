@@ -37,8 +37,12 @@ class PartyTransfer(Document):
 	def validate(self):
 		self.set_destination_details()
 		if self.docstatus == 0 or self.is_new():
-			# Every open reservation is listed; keep only the rows given a qty.
-			self.set("items", [row for row in self.items if flt(row.transfer_qty) > 0])
+			# Every open reservation is listed; keep only the rows given a qty
+			# or pieces (BWRT 3: pieces alone give the qty, see validate_rows).
+			self.set(
+				"items",
+				[row for row in self.items if flt(row.transfer_qty) > 0 or cint(row.transfer_pieces) > 0],
+			)
 			for idx, row in enumerate(self.items, start=1):
 				row.idx = idx
 		if not self.items:
@@ -256,6 +260,9 @@ class PartyTransfer(Document):
 			row.source_type = source_type_for(source.from_voucher_type)
 
 			row.transfer_qty = flt(row.transfer_qty, 3)
+			if row.transfer_qty <= 0 and cint(row.transfer_pieces) > 0:
+				# Pieces given without a qty: same sum as the form.
+				row.transfer_qty = qty_for_moved_pieces(row.transfer_pieces, source.open_qty, source.open_pieces)
 			if row.transfer_qty <= 0:
 				frappe.throw(_("Row #{0}: Qty to Move must be more than zero.").format(row.idx))
 			if row.transfer_qty > flt(source.open_qty) + QTY_EPSILON:
@@ -307,6 +314,18 @@ class PartyTransfer(Document):
 			)
 		if row.transfer_pieces < 1:
 			frappe.throw(_("Row #{0}: enter the pieces being moved.").format(row.idx))
+		if not pieces_match_qty(row.transfer_qty, row.transfer_pieces, source.open_qty, open_pieces):
+			frappe.throw(
+				_(
+					"Row #{0}: {1} pieces of this reservation weigh about {2}, not {3} "
+					"({4} pieces, {5} reserved). Change the pieces or the qty so they match."
+				).format(
+					row.idx, row.transfer_pieces,
+					qty_for_moved_pieces(row.transfer_pieces, source.open_qty, open_pieces),
+					flt(row.transfer_qty, 3), open_pieces, flt(source.open_qty, 3),
+				),
+				title=_("Pieces and Qty do not match"),
+			)
 
 	def validate_destination_allowance(self, lock=False):
 		from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
@@ -652,6 +671,33 @@ def suggested_pieces(qty, open_qty, open_pieces):
 		return open_pieces
 	pieces = proportional_pieces(qty, open_qty, open_pieces)
 	return max(1, min(pieces, open_pieces - 1)) if open_pieces > 1 else 1
+
+
+def qty_for_moved_pieces(pieces, open_qty, open_pieces):
+	"""Qty for ``pieces`` of a reservation, at its own weight per piece
+	(BWRT 3). All pieces move all the qty. Same sum as the form."""
+	from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
+		qty_for_pieces,
+	)
+
+	if cint(open_pieces) > 0 and cint(pieces) >= cint(open_pieces):
+		return flt(open_qty, 3)
+	return qty_for_pieces(pieces, open_qty, open_pieces)
+
+
+def pieces_match_qty(qty, pieces, open_qty, open_pieces):
+	"""True when the pieces are what the qty suggests (the qty -> pieces
+	rule, with its at-least-one / leave-one-behind limits) or the qty is
+	within half a piece of what the pieces weigh (the pieces -> qty rule).
+	Catches pieces changed while the qty stayed (2 of 3 pieces moving the
+	whole reservation)."""
+	open_pieces = cint(open_pieces)
+	if open_pieces <= 0 or flt(open_qty) <= 0:
+		return True
+	if cint(pieces) == suggested_pieces(qty, open_qty, open_pieces):
+		return True
+	half_piece = flt(open_qty) / open_pieces / 2
+	return abs(flt(qty) - qty_for_moved_pieces(pieces, open_qty, open_pieces)) <= half_piece + QTY_EPSILON
 
 
 def get_open_reservation(sre_name, batch_no=None, for_update=False):

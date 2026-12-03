@@ -330,6 +330,65 @@ def calc_proportional_pieces(reserve_qty, batch_no):
 	return pieces
 
 
+def qty_for_pieces(pieces, available_qty, available_pieces):
+	"""Tonnes for ``pieces`` of a batch, at the batch's own weight per piece.
+
+	Team feedback 7, BWRT 3: changing the pieces must change the qty. The
+	weight per piece is what the batch actually holds (free qty ÷ free
+	pieces), the same basis ``calc_proportional_pieces`` uses the other way.
+	All pieces give the whole free qty, so no rounding is left over.
+	Rounded down to 3 decimals so two parts of one batch never add up to
+	more than it has. The form does the same sum (``bwrt_qty_for_pieces``).
+	"""
+	pieces = cint(pieces)
+	available_pieces = cint(available_pieces)
+	available_qty = flt(available_qty)
+	if pieces <= 0 or available_pieces <= 0 or available_qty <= 0:
+		return 0
+	if pieces >= available_pieces:
+		return floor_qty(available_qty, 3)
+	return floor_qty(available_qty * pieces / available_pieces, 3)
+
+
+def pieces_out_of_step(qty, pieces, available_qty, available_pieces):
+	"""The qty ``pieces`` should weigh, when ``qty`` is more than half a
+	piece away from it; ``None`` when they agree.
+
+	Half a piece is the rounding the qty -> pieces direction already
+	allows, so any qty typed with its rounded pieces still passes. No
+	check without pieces (the server works them out from the qty) or when
+	the batch has no piece count.
+	"""
+	pieces = cint(pieces)
+	available_pieces = cint(available_pieces)
+	available_qty = flt(available_qty)
+	if pieces <= 0 or available_pieces <= 0 or available_qty <= 0:
+		return None
+	expected = qty_for_pieces(pieces, available_qty, available_pieces)
+	half_piece = available_qty / available_pieces / 2
+	if abs(flt(qty) - expected) > half_piece + 0.0005:
+		return expected
+	return None
+
+
+def throw_if_pieces_out_of_step(qty, pieces, batch_no, available_qty, available_pieces, idx=None):
+	expected = pieces_out_of_step(qty, pieces, available_qty, available_pieces)
+	if expected is None:
+		return
+	prefix = frappe._("Row #{0}: ").format(idx) if idx else ""
+	frappe.throw(
+		prefix
+		+ frappe._(
+			"{0} pieces of Batch {1} weigh about {2}, not {3} (the batch has {4} pieces, {5} free). "
+			"Change the pieces or the qty so they match."
+		).format(
+			cint(pieces), frappe.bold(batch_no), expected, flt(qty, 3),
+			cint(available_pieces), flt(available_qty, 3),
+		),
+		title=frappe._("Pieces and Qty do not match"),
+	)
+
+
 def remaining_qty_within_production_plan_bucket(
 	pending_stock_qty, production_plan_qty, base_reserved_qty, already_staged_qty=0
 ):
@@ -613,6 +672,25 @@ class BatchWiseReservationTool(Document):
 
 	def validate(self):
 		self._validate_reservation_within_batch()
+		self._validate_pieces_match_qty()
+
+	def _validate_pieces_match_qty(self):
+		"""BWRT 3: a staged row's pieces and qty must agree, whichever one
+		was edited last (the form keeps them together; this is the guard)."""
+		limits = {}
+		for row in self.get("reservation_batches") or []:
+			if not row.batch_no or not row.item_code or cint(row.reserved_pieces) <= 0:
+				continue
+			warehouse = row.source_warehouse or self.warehouse
+			key = (row.item_code, warehouse, row.batch_no)
+			if key not in limits:
+				available_qty = get_batch_available_qty(row.item_code, warehouse, row.batch_no)
+				limits[key] = (available_qty, batch_piece_limit(row.batch_no, available_qty))
+			available_qty, available_pieces = limits[key]
+			throw_if_pieces_out_of_step(
+				row.reserved_qty, row.reserved_pieces, row.batch_no, available_qty, available_pieces,
+				idx=row.idx,
+			)
 
 	def _validate_reservation_within_batch(self):
 		"""Staged qty and pieces cannot exceed what the batch still holds."""
@@ -1020,6 +1098,18 @@ def add_to_reservation_batches(
 			frappe._(
 				"Cannot reserve {0} pieces from Batch {1}. The batch has {2} pieces available."
 			).format(requested_pieces, batch_no, available_pieces)
+		)
+
+	if reserved_qty <= 0:
+		frappe.throw(
+			frappe._("Enter the qty or the pieces to reserve from Batch {0}.").format(batch_no)
+		)
+
+	# BWRT 3: pieces and qty must describe the same stock (2 of 3 pieces
+	# used to reserve the whole batch).
+	if batch_no:
+		throw_if_pieces_out_of_step(
+			reserved_qty, requested_pieces, batch_no, limits.batch_available_qty, available_pieces
 		)
 
 	if requested_pieces > 0:
