@@ -414,7 +414,8 @@ function enforce_delivery_note_piece_limits(frm, throw_on_error, cdt, cdn) {
 			frappe
 				.call({
 					method: "madhav.doc_events.delivery_note.get_max_pieces_for_dn_item",
-					args: { items: rows, row_name: row.name },
+					// The server sets no limit on a return (pieces come back in).
+					args: { items: rows, row_name: row.name, is_return: cint(frm.doc.is_return) },
 				})
 				.then((r) => {
 					if (r.message == null) {

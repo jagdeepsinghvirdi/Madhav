@@ -589,8 +589,16 @@ def _validate_piece_availability(doc):
 
 
 @frappe.whitelist()
-def get_max_pieces_for_dn_item(items, row_name):
-    """Max Length/Pieces allowed on one row after other rows on this DN."""
+def get_max_pieces_for_dn_item(items, row_name, is_return=0):
+    """Max Length/Pieces allowed on one row after other rows on this DN.
+
+    None (no limit) on a return: its pieces come back in, so the batch's
+    pieces in the return warehouse (usually none yet) are no limit. Checking
+    them refused a return with a typed Batch No ("has 0 pieces", team
+    feedback 7 demo check, 3 Dec 2026). before_submit skips returns too.
+    """
+    if cint(is_return):
+        return None
     if isinstance(items, str):
         items = json.loads(items)
 
