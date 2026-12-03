@@ -1444,22 +1444,39 @@ def _over_delivery_within_order_allowance(doc):
         return False
 
     for sales_order, note_lines in this_note.items():
-        order_lines = frappe.db.sql(
-            """select name, qty, delivered_qty, conversion_factor from `tabSales Order Item`
-            where parent=%s and docstatus=1""",
-            sales_order,
-            as_dict=True,
-        )
-        total = sum(flt(line.qty) for line in order_lines)
-        if total <= 0:
-            return False
-        excess = 0
-        for line in order_lines:
-            delivered = flt(line.delivered_qty) + note_lines.get(line.name, 0) / (flt(line.conversion_factor) or 1)
-            excess += max(0, delivered - flt(line.qty))
-        if excess > total * pct / 100 + 0.0005:
+        figures = _order_over_delivery_figures(sales_order, note_lines, pct)
+        if figures is None or figures.excess > figures.allowance + 0.0005:
             return False
     return True
+
+
+def _order_over_delivery_figures(sales_order, extra_stock_qty_by_line=None, pct=None):
+    """The order's 20 % over-delivery allowance and what would use it.
+
+    ``allowance`` is Over Reservation Allowance % of the order's total qty;
+    ``excess`` is how far the lines would be delivered beyond their own qty
+    once ``extra_stock_qty_by_line`` ({line: qty in stock UOM}) is delivered on
+    top of what is delivered now. Order UOM, as ERPNext's check uses. None
+    when the order has no qty. The Delivery Note check above and the release
+    of extra bars after a line is fully delivered use this same figure.
+    """
+    if pct is None:
+        pct = flt(frappe.db.get_single_value("Stock Settings", "over_reservation_allowance"))
+    extra = extra_stock_qty_by_line or {}
+    order_lines = frappe.db.sql(
+        """select name, qty, delivered_qty, conversion_factor from `tabSales Order Item`
+        where parent=%s and docstatus=1""",
+        sales_order,
+        as_dict=True,
+    )
+    total = sum(flt(line.qty) for line in order_lines)
+    if total <= 0:
+        return None
+    excess = 0
+    for line in order_lines:
+        delivered = flt(line.delivered_qty) + flt(extra.get(line.name, 0)) / (flt(line.conversion_factor) or 1)
+        excess += max(0, delivered - flt(line.qty))
+    return frappe._dict(allowance=total * flt(pct) / 100, excess=excess)
 
 
 def _has_deliver_as_qty_over_delivery(doc):
@@ -2524,16 +2541,58 @@ def _delivery_tolerance_percent():
     return DEFAULT_INVOICE_QTY_TOLERANCE_PERCENT
 
 
+# Assorted lengths whose weight is not held to the Invoice Qty tolerance (team
+# feedback 7, DC 2, 3 Dec 2026). T/L and F/L batches carry a book length (an
+# F/L batch says 11 m) while the bars go out at their real length (12 m), so
+# the invoice weight is often ~9 % over. R/L keeps the check until the team
+# says otherwise.
+NO_TOLERANCE_ASSORTED_LENGTHS = ("T/L", "F/L")
+
+
+def _row_assorted_length(row):
+    """Assorted Length behind a Delivery Note row: the row, else its batch, else the order line."""
+    value = (row.get("assorted_length") or "").strip()
+    if value:
+        return value
+    if frappe.db.has_column("Batch", "assorted_length"):
+        batches = [b for b, _, _ in _row_batches(row) if b]
+        if batches:
+            for b in frappe.get_all(
+                "Batch", filters={"name": ["in", batches]}, pluck="assorted_length"
+            ):
+                if (b or "").strip():
+                    return b.strip()
+    so_detail = getattr(row, "so_detail", None)
+    if so_detail and frappe.db.has_column("Sales Order Item", "assorted_length"):
+        value = frappe.db.get_value("Sales Order Item", so_detail, "assorted_length")
+        if (value or "").strip():
+            return value.strip()
+    return ""
+
+
+def _skips_invoice_qty_tolerance(row):
+    """T/L and F/L rows: Invoice Qty may differ from Qty by any percent.
+
+    A few old order lines say "FL" / "TL"; they count the same.
+    """
+    value = _row_assorted_length(row).replace("/", "").replace(" ", "").upper()
+    return value in {v.replace("/", "") for v in NO_TOLERANCE_ASSORTED_LENGTHS}
+
+
 def _enforce_delivery_tolerance(doc):
     """Stop Submit when Invoice Qty is outside the configured percent of Qty.
 
     The check runs per row and does not cancel reservations or post stock.
     Rows without Invoice Qty are skipped. Draft Save does not call this.
+    T/L and F/L rows are skipped too (team feedback 7, DC 2): the weight
+    difference is topped up by the shortfall Stock Reconciliation as before.
     """
     precision = cint(frappe.get_precision("Delivery Note Item", "qty") or 3)
     limit = _delivery_tolerance_percent()
     for row in doc.items or []:
         if not cint(getattr(row, "custom_deliver_as_qty", 0)):
+            continue
+        if _skips_invoice_qty_tolerance(row):
             continue
         result = invoice_qty_tolerance_result(
             getattr(row, "qty", 0),
@@ -2582,6 +2641,10 @@ def _over_delivery_rows_inside_tolerance(doc):
             si_qty = flt(frappe.db.get_value("Sales Invoice Item", row.si_detail, "qty"))
             over = flt(row.invoice_qty) > si_qty
         if not over:
+            continue
+        # A T/L or F/L row has no Invoice Qty limit, so it must not switch off
+        # the relaxation for the other rows of the note (team feedback 7, DC 2).
+        if _skips_invoice_qty_tolerance(row):
             continue
         result = invoice_qty_tolerance_result(
             row.qty, row.invoice_qty, limit, precision, getattr(row, "conversion_factor", 1)
@@ -5131,11 +5194,16 @@ RELEASED_SRE_COMMENT_PREFIX = "MADHAV_DN_RELEASED_SRE::"
 RESTORED_SRE_COMMENT_PREFIX = "MADHAV_DN_RESTORED_SRE::"
 
 
-def _release_leftover_on_sre(sre_name):
+def _release_leftover_on_sre(sre_name, keep=None):
     """Trim one Partially Delivered SRE down to what was delivered.
 
+    ``keep`` ({batch entry name: (qty, pieces)}) leaves those entries at the
+    given qty and bar count instead (whole extra bars the order's 20 % can
+    still take, team feedback 7 Q7); pieces None leaves the count as it is.
+
     Returns the pre-trim values so the change can be reversed exactly, or None
-    when nothing is left over."""
+    when nothing is left over (or nothing was released)."""
+    keep = keep or {}
     sre = frappe.db.get_value(
         "Stock Reservation Entry", sre_name, ["reserved_qty", "delivered_qty"], as_dict=True
     )
@@ -5143,25 +5211,42 @@ def _release_leftover_on_sre(sre_name):
         return None
 
     entries = []
+    released_total = 0.0
     for e in frappe.get_all(
         "Serial and Batch Entry",
         filters={"parent": sre_name, "parenttype": "Stock Reservation Entry"},
-        fields=["name", "qty", "delivered_qty", "batch_no"],
+        fields=["name", "qty", "delivered_qty", "batch_no", "pieces"],
     ):
-        if flt(e.qty) > flt(e.delivered_qty):
-            # batch and released weight are kept so the Leftover Weight Audit
-            # does not depend on the reservation's state later.
-            entries.append({
-                "name": e.name, "qty": flt(e.qty), "batch_no": e.batch_no,
-                "released": flt(e.qty) - flt(e.delivered_qty),
-            })
+        if flt(e.qty) <= flt(e.delivered_qty):
+            continue
+        new_qty, new_pieces = keep.get(e.name, (flt(e.delivered_qty), None))
+        new_qty = max(flt(e.delivered_qty), min(flt(new_qty), flt(e.qty)))
+        if flt(e.qty) - new_qty <= 1e-9:
+            continue
+        # batch and released weight are kept so the Leftover Weight Audit
+        # does not depend on the reservation's state later.
+        rec = {
+            "name": e.name, "qty": flt(e.qty), "batch_no": e.batch_no,
+            "released": flt(e.qty) - new_qty,
+        }
+        frappe.db.set_value(
+            "Serial and Batch Entry", e.name, "qty", new_qty,
+            update_modified=False,
+        )
+        if new_pieces is not None and cint(new_pieces) != cint(flt(e.pieces)):
+            rec["pieces"] = flt(e.pieces)
             frappe.db.set_value(
-                "Serial and Batch Entry", e.name, "qty", flt(e.delivered_qty),
+                "Serial and Batch Entry", e.name, "pieces", cint(new_pieces),
                 update_modified=False,
             )
+        released_total += flt(e.qty) - new_qty
+        entries.append(rec)
 
+    if not entries:
+        return None
     frappe.db.set_value(
-        "Stock Reservation Entry", sre_name, "reserved_qty", flt(sre.delivered_qty),
+        "Stock Reservation Entry", sre_name, "reserved_qty",
+        max(flt(sre.delivered_qty), flt(sre.reserved_qty) - released_total),
         update_modified=False,
     )
     _refresh_sre_totals(sre_name)
@@ -5234,6 +5319,24 @@ def _sres_with_all_bars_delivered(so_detail):
         key = (r.warehouse, r.batch_no)
         reserved_bars[key] = reserved_bars.get(key, 0) + cint(flt(r.pieces))
 
+    delivered_bars = _delivered_bars_on_line(so_detail)
+
+    out = []
+    by_sre = {}
+    for r in sres:
+        if r.status != "Partially Delivered" or flt(r.qty) - flt(r.delivered_qty) <= 1e-9:
+            continue
+        key = (r.warehouse, r.batch_no)
+        done = reserved_bars.get(key, 0) > 0 and delivered_bars.get(key, 0) >= reserved_bars[key]
+        by_sre[r.name] = by_sre.get(r.name, True) and done
+    for name, done in by_sre.items():
+        if done:
+            out.append(name)
+    return out
+
+
+def _delivered_bars_on_line(so_detail):
+    """{(warehouse, batch_no): bars} the line's submitted notes took, less returns."""
     delivered_bars = {}
     for d in frappe.db.sql(
         """
@@ -5250,19 +5353,147 @@ def _sres_with_all_bars_delivered(so_detail):
         as_dict=True,
     ):
         delivered_bars[(d.warehouse, d.batch_no)] = cint(flt(d.pieces))
+    return delivered_bars
+
+
+def _whole_bars_left(so_detail, sre_names):
+    """Undelivered whole bars on these SREs of one order line.
+
+    Returns [{sre, entry, so_detail, delivered_qty, pieces, left_qty, left_bars}]
+    for every open batch entry that still holds bars: the line's
+    reservations of a batch held more bars than its notes (less returns)
+    took. The weight per bar is the entry's undelivered weight over its
+    undelivered bars. Entries with weight but no bar left are not listed.
+    """
+    if not sre_names:
+        return []
+    rows = frappe.db.sql(
+        """
+        select sre.name as sre, sre.warehouse, sre.creation, sbe.name as entry, sbe.idx, sbe.batch_no,
+            sbe.qty, ifnull(sbe.delivered_qty, 0) as delivered_qty, ifnull(sbe.pieces, 0) as pieces
+        from `tabStock Reservation Entry` sre
+        inner join `tabSerial and Batch Entry` sbe
+            on sbe.parent = sre.name and sbe.parenttype = 'Stock Reservation Entry'
+        where sre.voucher_type = 'Sales Order' and sre.voucher_detail_no = %(line)s
+            and sre.docstatus = 1 and sre.reservation_based_on = 'Serial and Batch'
+            and sre.status not in ('Cancelled')
+        order by sre.creation, sre.name, sbe.idx
+        """,
+        {"line": so_detail},
+        as_dict=True,
+    )
+    reserved_bars = {}
+    for r in rows:
+        key = (r.warehouse, r.batch_no)
+        reserved_bars[key] = reserved_bars.get(key, 0) + cint(flt(r.pieces))
+    delivered_bars = _delivered_bars_on_line(so_detail)
+    bars_left = {
+        key: max(0, n - delivered_bars.get(key, 0)) for key, n in reserved_bars.items()
+    }
 
     out = []
-    by_sre = {}
-    for r in sres:
-        if r.status != "Partially Delivered" or flt(r.qty) - flt(r.delivered_qty) <= 1e-9:
+    for r in rows:
+        left_qty = flt(r.qty) - flt(r.delivered_qty)
+        if r.sre not in sre_names or left_qty <= 1e-9:
             continue
         key = (r.warehouse, r.batch_no)
-        done = reserved_bars.get(key, 0) > 0 and delivered_bars.get(key, 0) >= reserved_bars[key]
-        by_sre[r.name] = by_sre.get(r.name, True) and done
-    for name, done in by_sre.items():
-        if done:
-            out.append(name)
+        left_bars = min(cint(flt(r.pieces)), bars_left.get(key, 0))
+        if left_bars <= 0:
+            continue
+        bars_left[key] -= left_bars
+        out.append(frappe._dict(
+            sre=r.sre, entry=r.entry, so_detail=so_detail, delivered_qty=flt(r.delivered_qty),
+            pieces=cint(flt(r.pieces)), left_qty=left_qty, left_bars=left_bars,
+        ))
     return out
+
+
+def _open_reserved_by_line(sales_order):
+    """{order line: reserved qty not yet delivered} over the order's open reservations (stock UOM)."""
+    return {
+        line: flt(qty)
+        for line, qty in frappe.db.sql(
+            """
+            select voucher_detail_no, sum(reserved_qty - ifnull(delivered_qty, 0))
+            from `tabStock Reservation Entry`
+            where voucher_type = 'Sales Order' and voucher_no = %s and docstatus = 1
+                and status not in ('Delivered', 'Cancelled')
+            group by voucher_detail_no
+            """,
+            sales_order,
+        )
+    }
+
+
+def plan_kept_extra_bars(sales_order, candidates, released_weight_by_line=None):
+    """Which whole extra bars stay reserved to the order (team feedback 7, Q7).
+
+    Team, 3 Dec 2026: an extra bar the mill made for an order stays reserved
+    to it while the order's 20 % can still take it. "Can take" is the
+    Delivery Note's own order-wide check (``_order_over_delivery_figures``):
+    if every bar still reserved to the order were delivered, the order's
+    lines would not go beyond their qty by more than its allowance.
+
+    ``candidates`` are ``_whole_bars_left`` rows on fully delivered lines,
+    oldest reservation first, so a bar kept earlier keeps its place.
+    ``released_weight_by_line`` is weight the caller releases anyway (no
+    bars behind it). Returns {entry name: bars kept}; 0 means release.
+    """
+    from math import floor
+
+    if not candidates:
+        return {}
+    pct = flt(frappe.db.get_single_value("Stock Settings", "over_reservation_allowance"))
+    if pct <= 0:
+        return {c.entry: 0 for c in candidates}
+
+    extra = _open_reserved_by_line(sales_order)
+    for line, qty in (released_weight_by_line or {}).items():
+        extra[line] = flt(extra.get(line)) - flt(qty)
+    for c in candidates:
+        extra[c.so_detail] = flt(extra.get(c.so_detail)) - flt(c.left_qty)
+    figures = _order_over_delivery_figures(sales_order, extra, pct)
+    if figures is None:
+        return {c.entry: 0 for c in candidates}
+
+    conversion = dict(frappe.db.sql(
+        "select name, conversion_factor from `tabSales Order Item` where parent=%s", sales_order
+    ))
+    room = flt(figures.allowance) - flt(figures.excess) + 0.0005
+    plan = {}
+    for c in candidates:
+        per_bar = flt(c.left_qty) / c.left_bars / (flt(conversion.get(c.so_detail)) or 1)
+        kept = 0
+        if per_bar > 0 and room > 0:
+            kept = min(c.left_bars, int(floor(room / per_bar + 1e-9)))
+        room -= kept * per_bar
+        plan[c.entry] = kept
+    return plan
+
+
+def _fully_delivered_lines_with_open_bars(sales_order, exclude_lines):
+    """Other lines of the order, fully delivered, whose Partially Delivered
+    reservations still hold whole bars: {line: [sre names]}."""
+    out = {}
+    for line, sre_name in frappe.db.sql(
+        """
+        select voucher_detail_no, name from `tabStock Reservation Entry`
+        where voucher_type = 'Sales Order' and voucher_no = %s and docstatus = 1
+            and status = 'Partially Delivered'
+        order by creation, name
+        """,
+        sales_order,
+    ):
+        if line in exclude_lines:
+            continue
+        out.setdefault(line, []).append(sre_name)
+    result = {}
+    for line, names in out.items():
+        stuck = set(_stuck_sres_for_so_line(line))
+        names = [n for n in names if n in stuck]
+        if names:
+            result[line] = names
+    return result
 
 
 def release_fully_delivered_so_reservations(doc):
@@ -5275,6 +5506,13 @@ def release_fully_delivered_so_reservations(doc):
     can pick it up, and closing the Sales Order does not release a partially
     delivered SRE either. The batch stock stayed locked as reserved for good.
 
+    Team feedback 7 (Q7, 3 Dec 2026): whole extra bars stay reserved to the
+    order while the order's 20 % can still take them (a later note can
+    deliver them within the 20 %, answer 4.2); only bars it cannot take are
+    released, and weight with no bar behind it is released as before. Each
+    note looks again at the bars kept on the order's other fully delivered
+    lines, so a bar is released once later deliveries have used the 20 %.
+
     Only lines that are fully delivered are touched, and what was released is
     recorded on this Delivery Note so cancelling it restores the reservation
     exactly.
@@ -5282,20 +5520,93 @@ def release_fully_delivered_so_reservations(doc):
     if getattr(doc, "is_return", 0):
         return
 
-    released = []
-    for so_detail in {r.so_detail for r in doc.items if r.so_detail}:
-        names = list(_stuck_sres_for_so_line(so_detail))
-        names += [n for n in _sres_with_all_bars_delivered(so_detail) if n not in names]
-        planned = None
+    note_lines = {r.so_detail for r in doc.items if r.so_detail}
+    work = []  # (so_detail, sre_name, own line of the note)
+    for so_detail in note_lines:
+        stuck = list(_stuck_sres_for_so_line(so_detail))
+        names = stuck + [n for n in _sres_with_all_bars_delivered(so_detail) if n not in stuck]
         for sre_name in names:
-            rec = _release_leftover_on_sre(sre_name)
-            if rec:
-                if planned is None:
-                    planned = _line_planned_qty(so_detail)
-                # The line's plan at release: on cancel, a plan made later may
-                # have taken this weight (team feedback 5).
-                rec.update({"so_detail": so_detail, "planned": planned})
-                released.append(rec)
+            work.append((so_detail, sre_name, True))
+
+    # Whole bars left on the note's fully delivered lines, and on the order's
+    # other fully delivered lines (bars kept by an earlier note).
+    keep = {}  # sre -> {entry: (qty, pieces)}
+    orders = {}
+    for so_detail in note_lines:
+        so = frappe.db.get_value("Sales Order Item", so_detail, "parent")
+        if so:
+            orders.setdefault(so, set()).add(so_detail)
+    for so, lines in orders.items():
+        candidates = []
+        released_weight = {}
+        for so_detail in lines:
+            stuck = set(_stuck_sres_for_so_line(so_detail))
+            bars = _whole_bars_left(so_detail, stuck)
+            candidates += bars
+            with_bars = {b.entry for b in bars}
+            for sre_name in [n for d, n, _own in work if d == so_detail]:
+                for e in frappe.get_all(
+                    "Serial and Batch Entry",
+                    filters={"parent": sre_name, "parenttype": "Stock Reservation Entry"},
+                    fields=["name", "qty", "delivered_qty"],
+                ):
+                    if e.name not in with_bars and flt(e.qty) > flt(e.delivered_qty):
+                        released_weight[so_detail] = (
+                            flt(released_weight.get(so_detail)) + flt(e.qty) - flt(e.delivered_qty)
+                        )
+        for line, names in _fully_delivered_lines_with_open_bars(so, lines).items():
+            bars = _whole_bars_left(line, set(names))
+            candidates += bars
+            for sre_name in {b.sre for b in bars}:
+                work.append((line, sre_name, False))
+        if not candidates:
+            continue
+        candidates.sort(key=lambda c: (
+            frappe.db.get_value("Stock Reservation Entry", c.sre, "creation"), c.sre, c.entry))
+        plan = plan_kept_extra_bars(so, candidates, released_weight)
+        for c in candidates:
+            kept = cint(plan.get(c.entry))
+            if kept <= 0:
+                continue
+            per_bar = flt(c.left_qty) / c.left_bars
+            if kept >= c.left_bars:
+                keep.setdefault(c.sre, {})[c.entry] = (flt(c.delivered_qty) + flt(c.left_qty), None)
+            else:
+                keep.setdefault(c.sre, {})[c.entry] = (
+                    flt(c.delivered_qty + kept * per_bar, 6), c.pieces - (c.left_bars - kept)
+                )
+        # Other lines: only their whole bars are looked at; weight with no
+        # bar behind it stays as it is there.
+        for line, sre_name, own in work:
+            if own or line not in {c.so_detail for c in candidates}:
+                continue
+            bar_entries = {c.entry for c in candidates if c.sre == sre_name}
+            for e in frappe.get_all(
+                "Serial and Batch Entry",
+                filters={"parent": sre_name, "parenttype": "Stock Reservation Entry"},
+                fields=["name", "qty"],
+            ):
+                if e.name not in bar_entries:
+                    keep.setdefault(sre_name, {})[e.name] = (flt(e.qty), None)
+
+    released = []
+    planned_by_line = {}
+    seen = set()
+    for so_detail, sre_name, _own in work:
+        if sre_name in seen:
+            continue
+        seen.add(sre_name)
+        rec = (
+            _release_leftover_on_sre(sre_name, keep=keep[sre_name])
+            if keep.get(sre_name) else _release_leftover_on_sre(sre_name)
+        )
+        if rec:
+            if so_detail not in planned_by_line:
+                planned_by_line[so_detail] = _line_planned_qty(so_detail)
+            # The line's plan at release: on cancel, a plan made later may
+            # have taken this weight (team feedback 5).
+            rec.update({"so_detail": so_detail, "planned": planned_by_line[so_detail]})
+            released.append(rec)
 
     if released:
         frappe.get_doc({
@@ -5344,6 +5655,12 @@ def restore_released_so_reservations(doc):
                     "Serial and Batch Entry", e["name"], "qty", flt(e["qty"]),
                     update_modified=False,
                 )
+                if e.get("pieces") is not None:
+                    # Some bars were kept reserved, so the bar count was lowered.
+                    frappe.db.set_value(
+                        "Serial and Batch Entry", e["name"], "pieces", flt(e["pieces"]),
+                        update_modified=False,
+                    )
                 if flt(e["qty"]) - flt(current) > 1e-9:
                     entries.append({"name": e["name"], "qty": flt(e["qty"]) - flt(current)})
             frappe.db.set_value(

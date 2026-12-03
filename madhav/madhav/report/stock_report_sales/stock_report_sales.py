@@ -6,6 +6,12 @@ Each batch's stock in a warehouse is split into what is reserved for an order
 line (customer and order columns filled) and what is free (those columns
 blank). Stock comes from the stock ledger, pieces from the piece ledger, and
 reservations from submitted Stock Reservation Entries not yet delivered.
+
+Free stock whose batch was made for an order (the batch's Manufacture entry
+belongs to a Work Order, or a Finish Work Order line, of that order) shows
+that order and its customer, with Reserved unticked (team feedback 7, Q7,
+3 Dec 2026): an extra bar the mill made for an order stays visible against
+it until it is reserved again. Closed and cancelled orders are not shown.
 """
 
 from collections import OrderedDict
@@ -107,6 +113,63 @@ def open_reservations(batches):
 	return out
 
 
+def made_for_orders(batches):
+	"""{batch_no: (sales_order, order line or None)} for batches made for an order.
+
+	Batch -> its Manufacture Stock Entry -> Work Order -> Sales Order (and
+	line); a Finish Work Order line that names the same Stock Entry fills in
+	when the entry has no Work Order. Closed and cancelled orders are left out.
+	"""
+	if not batches:
+		return {}
+	rows = frappe.db.sql(
+		"""
+		select b.name as batch_no,
+			coalesce(wo.sales_order, pwo.sales_order) as sales_order,
+			case when wo.sales_order is not null then wo.sales_order_item end as so_detail
+		from `tabBatch` b
+		join `tabStock Entry` se on se.name = b.reference_name and b.reference_doctype = 'Stock Entry'
+		left join `tabWork Order` wo on wo.name = se.work_order
+		left join `tabPending Work Orders` pwo
+			on pwo.stock_entry_reference = se.name and pwo.parenttype = 'Finish Work Order'
+			and ifnull(pwo.sales_order, '') != ''
+		where b.name in %(batches)s
+		""",
+		{"batches": tuple(batches)},
+		as_dict=True,
+	)
+	orders = {r.sales_order for r in rows if r.sales_order}
+	open_orders = set(frappe.get_all(
+		"Sales Order", filters={"name": ["in", list(orders)], "docstatus": 1, "status": ["!=", "Closed"]},
+		pluck="name",
+	)) if orders else set()
+	out = {}
+	for r in rows:
+		if r.sales_order in open_orders and r.batch_no not in out:
+			out[r.batch_no] = (r.sales_order, r.so_detail)
+	return out
+
+
+def made_for_details(made_for):
+	"""{sales_order: order header} and {line: order line} for made_for_orders()."""
+	orders = {so for so, _ in made_for.values()}
+	if not orders:
+		return {}, {}
+	heads = {
+		o.name: o for o in frappe.get_all(
+			"Sales Order", filters={"name": ["in", list(orders)]},
+			fields=["name", "customer", "customer_name", "po_no", "delivery_date"],
+		)
+	}
+	line_names = [l for _, l in made_for.values() if l]
+	lines = {
+		l.name: l for l in frappe.get_all(
+			"Sales Order Item", filters={"name": ["in", line_names]}, fields=["name", "delivery_date"],
+		)
+	} if line_names else {}
+	return heads, lines
+
+
 def split_batch(stock_qty, stock_pieces, reservations):
 	"""Split one batch's stock in one warehouse into reserved slices and the free rest.
 
@@ -166,6 +229,8 @@ def get_data(filters):
 			as_dict=True,
 		):
 			lines[l.name] = l
+	made_for = made_for_orders(batches)
+	made_for_heads, made_for_lines = made_for_details(made_for)
 	item_names = dict(frappe.get_all("Item", filters={"name": ["in", list({i for i, _, _ in stock})]},
 		fields=["name", "item_name"], as_list=True)) if stock else {}
 
@@ -196,12 +261,29 @@ def get_data(filters):
 				continue
 			row = dict(base, customer=line.customer, customer_name=line.customer_name, po_no=line.po_no,
 				sales_order=r.sales_order, length=flt(line.length_size), assorted_length=line.assorted_length,
-				delivery_date=line.delivery_date)
+				delivery_date=line.delivery_date, reserved=1)
 			add(tuple(row.get(k) for k in ("customer", "sales_order", "item_code", "length", "assorted_length",
-				"warehouse", "batch_no", "delivery_date")), row, s_qty, s_pcs)
-		if free_qty > EPS and not customers and not order_filtered:
-			row = dict(base, length=flt(info.average_length, 2))
-			add(("", "", item_code, row["length"], "", wh, row["batch_no"], None), row, free_qty, free_pcs)
+				"warehouse", "batch_no", "delivery_date", "reserved")), row, s_qty, s_pcs)
+		if free_qty <= EPS:
+			continue
+		so, so_detail = made_for.get(batch_no) or (None, None)
+		head = made_for_heads.get(so) if so else None
+		if head:
+			# Made for an order and not reserved: shown against that order.
+			made_line = made_for_lines.get(so_detail) or frappe._dict()
+			line = frappe._dict(customer=head.customer, po_no=head.po_no,
+				delivery_date=made_line.delivery_date or head.delivery_date)
+			if customers and line.customer not in customers:
+				continue
+			if order_filtered and not line_matches(so, line, order_filter):
+				continue
+			row = dict(base, customer=head.customer, customer_name=head.customer_name, po_no=head.po_no,
+				sales_order=so, length=flt(info.average_length, 2), delivery_date=line.delivery_date, reserved=0)
+			add((head.customer, so, item_code, row["length"], "", wh, row["batch_no"], line.delivery_date, 0),
+				row, free_qty, free_pcs)
+		elif not customers and not order_filtered:
+			row = dict(base, length=flt(info.average_length, 2), reserved=0)
+			add(("", "", item_code, row["length"], "", wh, row["batch_no"], None, 0), row, free_qty, free_pcs)
 
 	data = list(grouped.values())
 	for d in data:
@@ -239,6 +321,7 @@ def get_columns(filters):
 		{"label": "Quantity (MT)", "fieldname": "qty", "fieldtype": "Float", "precision": 3, "width": 110},
 		{"label": "Warehouse", "fieldname": "warehouse", "fieldtype": "Link", "options": "Warehouse", "width": 190},
 		{"label": "Delivery Date", "fieldname": "delivery_date", "fieldtype": "Date", "width": 100},
+		{"label": "Reserved", "fieldname": "reserved", "fieldtype": "Check", "width": 80},
 	]
 	if cint(filters.get("show_batch_no")):
 		columns.insert(7, {"label": "Batch", "fieldname": "batch_no", "fieldtype": "Link", "options": "Batch", "width": 110})
