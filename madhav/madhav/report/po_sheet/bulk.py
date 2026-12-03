@@ -297,6 +297,10 @@ class PoSheetBulk:
 		"""(pieces, qty) as po_sheet.get_line_dispatch."""
 		return self._dispatch.dispatch(line)
 
+	def returned(self, line):
+		"""(pieces, qty) the customer returned on the line, both positive."""
+		return self._dispatch.returned(line)
+
 	def grade(self, item_code):
 		return self._grade.get(item_code, "")
 
@@ -330,6 +334,14 @@ class LineDispatch:
 	def dispatch(self, line):
 		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
 		return sum(dispatched_pieces(d) for d in rows), sum(float(d.qty or 0) for d in rows)
+
+	def returned(self, line):
+		"""(pieces, qty) of the line's return rows (negative qty), both positive."""
+		rows = [
+			d for d in self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
+			if float(d.qty or 0) < 0
+		]
+		return sum(abs(float(d.pieces or 0)) for d in rows), -sum(float(d.qty or 0) for d in rows)
 
 
 def dispatched_pieces(row):

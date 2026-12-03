@@ -11,14 +11,16 @@ Per order line, in pieces and qty:
   in Ready, so nothing is counted twice. Stock reserved for a QC line and
   then rejected in QC still counts here (it was reserved; it shows as
   Rejected).
-* QC Rejected: moved to a rejected warehouse by Stock Transfer.
+* QC Rejected: moved to a rejected warehouse by Stock Transfer, plus what the
+  customer returned (team feedback 7, Q6: rejected material is not delivered).
 * QC Accepted: a line without QC: Ready + Reserved - Rejected. A line with
   QC: production a Stock Transfer moved from Quality Inspection to a good
   warehouse (or made straight into one), plus reserved stock outside
   Quality Inspection.
 * Under Inspection = Ready + Reserved - Accepted - Rejected.
 * Pending To Ready = SO - Ready - Reserved + Rejected.
-* RFD = Accepted - Dispatched.
+* RFD = Accepted - Dispatched. A customer return comes off Accepted as well as
+  off Dispatched, so it is not ready to dispatch: it is pending again.
 
 The column field names of the qty figures are kept from before (Clearance =
 QC Accepted, Pending CLR = Under Inspection, After CLR (Rejected) = QC
@@ -74,6 +76,7 @@ def qc_figures(
 	hold_rejected=ZERO,
 	rejected=ZERO,
 	accepted_production=ZERO,
+	returned=ZERO,
 ):
 	"""The QC columns of one line (or one batch row of it).
 
@@ -83,13 +86,21 @@ def qc_figures(
 	state. reserved_in_qc: the part of it waiting in Quality Inspection.
 	hold_rejected: reserved stock rejected in QC (its reservation was
 	released). rejected: own production rejected. accepted_production (QC
-	lines only): own production accepted.
+	lines only): own production accepted. returned: what the customer sent
+	back (Delivery Note / Update Stock invoice returns of the line).
+
+	A return comes off Dispatched (it is not delivered). It used to stay in
+	QC Accepted, so RFD rose by the returned weight though the stock sits in
+	Rejected, not reserved to the order (MU-SO26-00649: RFD -0.06 -> 9.94
+	after a 10 t return). It now counts as rejected: off Accepted, so RFD is
+	unchanged, and Pending To Ready asks for it again (team feedback 7, Q6:
+	"Rejected material cannot be counted as delivered").
 	"""
 	ready_net = (ready - given).floor0()
 	reserved_total = reserved + hold_rejected
-	rejected_total = rejected + hold_rejected
+	rejected_total = rejected + hold_rejected + returned
 	if qc:
-		accepted = (accepted_production - given).floor0() + (reserved - reserved_in_qc).floor0()
+		accepted = ((accepted_production - given).floor0() + (reserved - reserved_in_qc).floor0() - returned).floor0()
 		# Never more than there is: a transfer can weigh a little more than
 		# Finish Work Order did (MU-SO26-00509: 18.965 moved, 18.93 made).
 		most = (ready_net + reserved_total - rejected_total).floor0()
