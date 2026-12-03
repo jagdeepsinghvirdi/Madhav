@@ -1,7 +1,7 @@
 import frappe
 from frappe.utils import flt
 
-from madhav.madhav.report.po_sheet.bulk import LineDispatch, PoSheetBulk, order_lines
+from madhav.madhav.report.po_sheet.bulk import LineDispatch, PoSheetBulk, dispatched_pieces, order_lines
 
 
 VIEW_LINES = "Lines"
@@ -451,7 +451,8 @@ def get_line_dispatch(sales_order_item):
 
     Delivery Notes of the line, plus invoices of the line that moved stock
     themselves (Update Stock, not made from a Delivery Note). Returns carry
-    negative qty and net off.
+    negative qty and net off, their pieces too (a return row keeps its pieces
+    positive, team feedback 7, Q6).
 
     Dispatch was taken from Sales Invoices: first by order + item code (both
     lines of the same item showed both lines' dispatch), then by the invoice's
@@ -482,7 +483,7 @@ def get_line_dispatch(sales_order_item):
             )
         )
         rows += [r for r in invoice_rows if r.parent in stock_invoices]
-    return sum(flt(d.pieces) for d in rows), sum(flt(d.qty) for d in rows)
+    return sum(dispatched_pieces(d) for d in rows), sum(flt(d.qty) for d in rows)
 
 
 def reserved_qty_by_warehouse(sre_rows):
