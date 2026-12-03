@@ -62,17 +62,35 @@ class TestStockUploadForMill(FrappeTestCase):
 		d = self.upload([
 			dict(base, length=line.length_size, qty=1.0),               # reserved: not listed
 			dict(base, length=flt(line.length_size) + 0.5, qty=1.5),     # no line at that length
-			dict(base, length=line.length_size, qty=flt(line.allowance, 3) + 2, pieces=40),  # split
+			# Team answer Q1 (3 Dec 2026): bigger than the line, reserved whole: not listed.
+			dict(base, length=line.length_size, qty=flt(line.allowance, 3) + 2, pieces=40),
 		])
 		rows = run(stock_upload=d.name)
-		self.assertEqual([r.row for r in rows], [2, 3])
-		wrong_length, split = rows
+		self.assertEqual([r.row for r in rows], [2])
+		wrong_length = rows[0]
 		self.assertEqual((wrong_length.for_mill_qty, wrong_length.for_mill_warehouse), (1.5, FM))
 		self.assertTrue(wrong_length.for_mill_batch_no)
 		self.assertTrue(wrong_length.reason and not wrong_length.reason.startswith("To For Mill"))
+
+	def test_lists_a_split_row(self):
+		# A row is still split when its line is fully delivered: only the order's
+		# 20 % is left, the rest goes to For Mill.
+		line = open_line()
+		if not line:
+			self.skipTest("no open order line with allowance on this site")
+		frappe.db.set_value("Sales Order Item", line.name, "delivered_qty",
+			frappe.db.get_value("Sales Order Item", line.name, "qty"))
+		room = flt(get_so_line_allowance(line.so, line.name), 3)
+		if room < 0.5:
+			self.skipTest("the order's 20 % is used up")
+		d = self.upload([dict(sales_order=line.so, customer=line.customer, item_code=line.item_code,
+			length=line.length_size, qty=room + 2, pieces=40)])
+		rows = run(stock_upload=d.name)
+		self.assertEqual([r.row for r in rows], [1])
+		split = rows[0]
 		self.assertGreater(split.reserve_qty, 0)
-		self.assertAlmostEqual(split.reserve_qty + split.for_mill_qty, flt(line.allowance, 3) + 2, places=3)
-		self.assertEqual(split.for_mill_pieces + d.items[2].reserve_pieces, 40)
+		self.assertAlmostEqual(split.reserve_qty + split.for_mill_qty, room + 2, places=3)
+		self.assertEqual(split.for_mill_pieces + d.items[0].reserve_pieces, 40)
 
 	def test_cancelled_upload_and_filters(self):
 		line = open_line()

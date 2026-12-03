@@ -86,6 +86,15 @@ class StockReservationEntry(_StockReservationEntry):
                             is_tolerance=cint(self.get("custom_is_tolerance")),
                             exclude_sre=self.name,
                         )
+                        # Team answer Q1 (3 Dec 2026): a Stock Upload row is
+                        # reserved whole on its line, past the line and the
+                        # order's 20 %, up to what the upload planned.
+                        from madhav.madhav.doctype.stock_upload.stock_upload import planned_row_reserve_qty
+
+                        so_available_qty = max(so_available_qty, planned_row_reserve_qty(
+                            self.from_voucher_type, self.from_voucher_no,
+                            self.from_voucher_detail_no, self.voucher_detail_no,
+                        ))
                     allowed_qty = min(self.available_qty, so_available_qty)
                 else:
                     over_reservation_allowance = flt(
