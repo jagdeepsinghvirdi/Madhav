@@ -5,6 +5,9 @@ import unittest
 from unittest.mock import patch
 
 from madhav.madhav.doctype.batch_wise_reservation_tool import batch_wise_reservation_tool as bwrt
+import frappe
+
+from madhav.madhav.doctype.party_transfer import party_transfer as pt
 from madhav.madhav.doctype.party_transfer.party_transfer import length_fits, proportional_pieces, suggested_pieces
 from madhav.madhav.utils.production_demand import is_free_stock_source
 
@@ -74,3 +77,83 @@ class TestOtherLength(unittest.TestCase):
 
 	def test_line_without_length_takes_anything(self):
 		self.assertTrue(self.fits(0, 6.4))
+
+
+class TestPiecesGiveQty(unittest.TestCase):
+	"""Team feedback 7, BWRT 3: pieces -> qty as well as qty -> pieces.
+	A reservation of 3 pieces, 1.74 t (batch MUBT-11879)."""
+
+	def test_qty_for_pieces(self):
+		self.assertEqual(pt.qty_for_moved_pieces(1, 1.74, 3), 0.58)
+		self.assertEqual(pt.qty_for_moved_pieces(2, 1.74, 3), 1.16)
+		self.assertEqual(pt.qty_for_moved_pieces(3, 1.74, 3), 1.74)  # all pieces, all the qty
+		self.assertEqual(pt.qty_for_moved_pieces(3, 1.7449, 3), 1.745)  # counts as full on the server
+		self.assertEqual(pt.qty_for_moved_pieces(0, 1.74, 3), 0)
+		self.assertEqual(pt.qty_for_moved_pieces(1, 0.62, 1), 0.62)  # single piece
+
+	def test_what_either_direction_fills_in_matches(self):
+		for qty in (0.001, 0.3, 0.58, 1.0, 1.16, 1.5, 1.7, 1.74):
+			pieces = suggested_pieces(qty, 1.74, 3)
+			self.assertTrue(pt.pieces_match_qty(qty, pieces, 1.74, 3), (qty, pieces))
+		for pieces in (1, 2, 3):
+			self.assertTrue(pt.pieces_match_qty(pt.qty_for_moved_pieces(pieces, 1.74, 3), pieces, 1.74, 3))
+
+	def test_pieces_changed_without_the_qty_do_not_match(self):
+		self.assertFalse(pt.pieces_match_qty(1.5, 1, 1.74, 3))
+		self.assertFalse(pt.pieces_match_qty(0.58, 2, 1.74, 3))
+
+	def test_reservation_without_pieces_is_not_checked(self):
+		self.assertTrue(pt.pieces_match_qty(1.0, 0, 1.74, 0))
+
+
+class TestRowsWithPieces(unittest.TestCase):
+	"""validate_rows on a fake reservation of 3 pieces, 1.74 t."""
+
+	def _doc(self, qty, pieces):
+		return frappe.get_doc({
+			"doctype": "Party Transfer",
+			"company": "C",
+			"item_code": "FG-X",
+			"to_sales_order": "SO-B",
+			"to_sales_order_item": "SOI-B",
+			"items": [{
+				"stock_reservation_entry": "SRE-A", "batch_no": "MUBT-11879",
+				"transfer_qty": qty, "transfer_pieces": pieces,
+			}],
+		})
+
+	def _validate_rows(self, doc):
+		source = frappe._dict(
+			item_code="FG-X", sales_order="SO-A", sales_order_item="SOI-A", company="C",
+			customer="A", customer_name="A", warehouse="W", length=9.6, section_weight=59.96,
+			open_qty=1.74, open_pieces=3, from_voucher_type="Batch Wise Reservation Tool",
+		)
+		with patch.object(pt, "get_open_reservation", return_value=source), \
+			patch.object(pt, "length_fits", return_value=True), \
+			patch.object(frappe, "has_permission", return_value=True):
+			doc.validate_rows()
+		return doc.items[0]
+
+	def test_pieces_alone_give_the_qty(self):
+		row = self._validate_rows(self._doc(0, 2))
+		self.assertEqual((row.transfer_qty, row.transfer_pieces), (1.16, 2))
+
+	def test_all_pieces_alone_move_everything(self):
+		row = self._validate_rows(self._doc(0, 3))
+		self.assertEqual((row.transfer_qty, row.transfer_pieces), (1.74, 3))
+
+	def test_qty_alone_still_gives_the_pieces(self):
+		row = self._validate_rows(self._doc(1.0, 0))
+		self.assertEqual(row.transfer_pieces, 2)
+
+	def test_pieces_out_of_step_with_the_qty_are_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			self._validate_rows(self._doc(1.5, 1))
+
+	def test_a_pieces_only_row_is_kept(self):
+		doc = self._doc(0, 2)
+		with patch.object(pt.PartyTransfer, "set_destination_details"), \
+			patch.object(pt.PartyTransfer, "validate_rows"), \
+			patch.object(pt.PartyTransfer, "validate_destination_allowance"):
+			doc.validate()
+		self.assertEqual(len(doc.items), 1)
