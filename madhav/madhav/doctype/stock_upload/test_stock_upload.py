@@ -306,3 +306,290 @@ class TestFailedJobShowsOnTheForm(FrappeTestCase):
 			d.run_method("onload")
 		self.assertTrue(d.get_onload().get("queued"))
 		self.assertIsNone(d.get_onload().get("failed"))
+
+
+def _pending(line):
+	return flt(line.stock_qty) - flt(line.delivered_qty) * (flt(line.conversion_factor) or 1)
+
+
+def _reserved_now(line_name):
+	return flt(frappe.db.sql(
+		"""select sum(reserved_qty - delivered_qty) from `tabStock Reservation Entry`
+		where voucher_type='Sales Order' and voucher_detail_no=%s and docstatus=1""",
+		line_name,
+	)[0][0])
+
+
+def open_order_line(min_open=2, skip=0):
+	"""An open order line (batch item that makes its batches, one line for its
+	item and length) with at least min_open t still to deliver and not reserved."""
+	lines = frappe.db.sql(
+		"""select soi.name, soi.parent so, soi.idx, soi.item_code, soi.length_size, soi.qty, soi.stock_qty,
+			soi.delivered_qty, soi.conversion_factor, so.customer
+		from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
+		join tabItem i on i.name = soi.item_code
+		where so.docstatus = 1 and so.status = 'To Deliver and Bill' and i.has_batch_no = 1
+			and i.create_new_batch = 1 and soi.length_size > 0 and soi.stock_qty between 5 and 200
+			and (select count(*) from `tabSales Order Item` x where x.parent = soi.parent
+				and x.item_code = soi.item_code and abs(x.length_size - soi.length_size) < 0.005) = 1
+		order by so.transaction_date desc, soi.idx""",
+		as_dict=True,
+	)
+	found = 0
+	for line in lines:
+		line.open_qty = flt(_pending(line) - _reserved_now(line.name), 3)
+		if line.open_qty >= min_open:
+			if found == skip:
+				return line
+			found += 1
+	return None
+
+
+def line_row(line, qty, **extra):
+	return dict(dict(sales_order=line.so, customer=line.customer, item_code=line.item_code,
+		length=line.length_size, qty=qty), **extra)
+
+
+class TestRowBeyondTheOrderLine(FrappeTestCase):
+	"""Team answer Q1 (feedback 7, 3 Dec 2026): a Stock Upload row is reserved
+	whole on its order line even when its qty and pieces are more than the line
+	still needs. Before, the part past the line and the order's 20 % went to
+	For Mill."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self.line = open_order_line()
+		if not self.line:
+			self.skipTest("no open order line on this site")
+		self.limit = flt(get_so_line_allowance_now(self.line))
+		self.reserved_before = _reserved_now(self.line.name)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def sre(self, row):
+		return frappe.get_doc("Stock Reservation Entry", row.stock_reservation_entry)
+
+	def test_row_equal_to_the_line_is_reserved_without_a_note(self):
+		d = new_upload([line_row(self.line, self.line.open_qty)])
+		d.insert()
+		r = d.items[0]
+		self.assertEqual((r.sales_order_item, flt(r.reserve_qty, 3), r.for_mill_qty), (self.line.name, self.line.open_qty, 0))
+		self.assertNotIn("over", r.result)
+		self.assertNotIn("20 %", r.result)
+
+	def test_row_bigger_than_line_and_order_allowance_is_reserved_whole(self):
+		qty = flt(self.limit + 5, 3)  # past the line AND the order's 20 %
+		d = new_upload([line_row(self.line, qty, pieces=37)])
+		d.insert()
+		r = d.items[0]
+		self.assertEqual((flt(r.reserve_qty, 3), r.reserve_pieces, r.for_mill_qty, r.for_mill_pieces), (qty, 37, 0, 0), r.result)
+		over = flt(qty - self.line.open_qty, 3)
+		self.assertIn(f"{over} t over what the line still needs ({self.line.open_qty} t)", r.result)
+		self.assertIn(f"{flt(qty - self.limit, 3)} t of it is past the order's 20 %", r.result)
+
+		d.submit()
+		d.reload()
+		r = d.items[0]
+		s = self.sre(r)
+		self.assertEqual((s.docstatus, flt(s.reserved_qty, 3), s.voucher_detail_no), (1, qty, self.line.name))
+		self.assertEqual((s.sb_entries[0].batch_no, int(s.sb_entries[0].pieces)), (r.batch_no, 37))
+		self.assertFalse(r.for_mill_batch_no)
+		self.assertEqual(flt(frappe.db.get_value("Batch", r.batch_no, "batch_qty"), 3), qty)
+
+	def test_several_rows_for_one_line_add_up_beyond_it(self):
+		# The team's example: 10 rows of the line's length, together more than the order.
+		each = flt(self.line.open_qty / 4 + 1, 3)
+		d = new_upload([line_row(self.line, each, pieces=5) for _ in range(6)])
+		d.insert()
+		self.assertTrue(all(r.sales_order_item == self.line.name and flt(r.reserve_qty, 3) == each
+			and not r.for_mill_qty for r in d.items), [r.result for r in d.items])
+		self.assertNotIn("over", d.items[0].result)  # the first fits
+		self.assertIn(f"{each} t over", d.items[5].result)  # the last is all past the line
+		self.assertEqual(flt(d.reserve_qty, 3), flt(each * 6, 3))
+
+		d.submit()
+		d.reload()
+		self.assertEqual([flt(self.sre(r).reserved_qty, 3) for r in d.items], [each] * 6)
+		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Order Item", self.line.name, "stock_reserved_qty")),
+			_reserved_now(self.line.name), places=3)
+
+	def test_submit_popup_lists_only_rows_past_the_orders_20_percent(self):
+		if self.limit < self.line.open_qty + 0.5:
+			self.skipTest("the order's 20 % is used up")
+		within = flt(self.line.open_qty + 0.5, 3)  # over the line, inside the order's 20 %
+		d = new_upload([line_row(self.line, within), line_row(self.line, 4)])
+		d.plan_rows()
+		a, b = d.items
+		self.assertIn("over what the line still needs", a.result)
+		self.assertNotIn("20 %", a.result)
+		self.assertIn("past the order's 20 %", b.result)
+		with patch.object(su.frappe, "msgprint") as msgprint:
+			d._summary_message()
+		msgprint.assert_called_once()
+		html, title = msgprint.call_args[0][0], msgprint.call_args[1]["title"]
+		self.assertIn("20 %", title)
+		self.assertIn("<tr><td>2</td>", html)
+		self.assertNotIn("<tr><td>1</td>", html)
+
+	def test_partly_delivered_line_counts_what_is_left(self):
+		frappe.db.set_value("Sales Order Item", self.line.name, "delivered_qty",
+			flt(self.line.delivered_qty) + 1 / (flt(self.line.conversion_factor) or 1))
+		left = flt(self.line.open_qty - 1, 3)
+		d = new_upload([line_row(self.line, left + 2)])
+		d.insert()
+		r = d.items[0]
+		self.assertEqual(flt(r.reserve_qty, 3), flt(left + 2, 3))
+		self.assertIn(f"2.0 t over what the line still needs ({left} t)", r.result)
+
+	def test_partly_reserved_line_counts_the_reservation(self):
+		first = new_upload([line_row(self.line, 1.5)])
+		first.insert()
+		first.submit()
+		d = new_upload([line_row(self.line, self.line.open_qty)])
+		d.insert()
+		r = d.items[0]
+		self.assertEqual(flt(r.reserve_qty, 3), self.line.open_qty)
+		self.assertIn(f"1.5 t over what the line still needs ({flt(self.line.open_qty - 1.5, 3)} t)", r.result)
+		d.submit()
+		d.reload()
+		self.assertEqual(flt(self.sre(d.items[0]).reserved_qty, 3), self.line.open_qty)
+
+	def test_cancel_takes_everything_back(self):
+		qty = flt(self.limit + 3, 3)
+		d = new_upload([line_row(self.line, qty, pieces=12), line_row(self.line, 2, pieces=4)])
+		d.insert()
+		d.submit()
+		d.reload()
+		sres = [r.stock_reservation_entry for r in d.items]
+		batches = [r.batch_no for r in d.items]
+		d.cancel()
+		self.assertEqual([frappe.db.get_value("Stock Reservation Entry", s, "docstatus") for s in sres], [2, 2])
+		self.assertEqual(frappe.db.get_value("Stock Entry", d.stock_entry, "docstatus"), 2)
+		self.assertTrue(all(abs(flt(frappe.db.get_value("Batch", b, "batch_qty"))) < 1e-6 for b in batches))
+		self.assertAlmostEqual(_reserved_now(self.line.name), self.reserved_before, places=3)
+		self.assertAlmostEqual(flt(get_so_line_allowance_now(self.line)), self.limit, places=3)
+
+	def test_different_length_still_goes_to_for_mill(self):
+		d = new_upload([line_row(self.line, 3, length=flt(self.line.length_size) + 0.5)])
+		d.insert()
+		r = d.items[0]
+		self.assertEqual((r.reserve_qty, r.for_mill_qty), (0, 3))
+		self.assertIn("no line", r.result)
+
+	def test_fully_delivered_line_keeps_the_order_allowance(self):
+		# Nothing left to deliver: only the order's shared 20 % is left, as in the
+		# reservation tool; the rest goes to For Mill as before.
+		frappe.db.set_value("Sales Order Item", self.line.name, "delivered_qty", self.line.qty)
+		room = flt(get_so_line_allowance_now(self.line))
+		d = new_upload([line_row(self.line, flt(room + 4, 3), pieces=0)])
+		d.insert()
+		r = d.items[0]
+		self.assertAlmostEqual(flt(r.reserve_qty), room, places=3)
+		self.assertAlmostEqual(flt(r.for_mill_qty), 4, places=3)
+
+
+class TestDeliveringTheExtra(FrappeTestCase):
+	"""A Delivery Note from the order (Reserved Stock) delivers the whole row
+	reserved past the line."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def deliver(self, line):
+		from madhav.doc_events.delivery_note import make_delivery_note_custom
+
+		frappe.flags.args = None
+		dn = make_delivery_note_custom(line.so, kwargs={"for_reserved_stock": True, "selected_sre": [line.name]})
+		dn.posting_date, dn.set_posting_time = frappe.utils.today(), 0
+		dn.items = [i for i in dn.items if i.so_detail == line.name]
+		for i in dn.items:
+			i.branch = i.branch or "Rolling Division"
+			if int(i.custom_deliver_as_qty or 0):
+				i.invoice_qty = i.qty
+		dn.insert()
+		return dn
+
+	def check(self, line, qty):
+		from madhav.doc_events.delivery_note import _over_delivery_within_order_allowance
+
+		d = new_upload([line_row(line, qty, pieces=20)])
+		d.insert()
+		d.submit()
+		d.reload()
+		r = d.items[0]
+		self.assertEqual(flt(r.reserve_qty, 3), flt(qty, 3), r.result)
+		dn = self.deliver(line)
+		within = _over_delivery_within_order_allowance(dn)
+		dn.submit()
+		took = flt(frappe.db.sql(
+			"""select sum(abs(sbe.qty)) from `tabSerial and Batch Entry` sbe join `tabDelivery Note Item` i
+			on i.serial_and_batch_bundle = sbe.parent where i.parent = %s and sbe.batch_no = %s""",
+			(dn.name, r.batch_no))[0][0])
+		self.assertAlmostEqual(took, flt(qty, 3), places=3)  # the whole uploaded row went out
+		sre = frappe.get_doc("Stock Reservation Entry", r.stock_reservation_entry)
+		self.assertEqual(sre.status, "Delivered")
+		delivered = flt(frappe.db.get_value("Sales Order Item", line.name, "delivered_qty"))
+		self.assertGreater(delivered, flt(line.qty))  # delivered past the line
+		return within
+
+	def test_extra_within_the_orders_20_percent(self):
+		line = open_order_line()
+		if not line:
+			self.skipTest("no open order line on this site")
+		limit = flt(get_so_line_allowance_now(line))
+		if limit < line.open_qty + 0.5:
+			self.skipTest("the order's 20 % is used up")
+		# Past the line, within the order's 20 %: the note relaxes ERPNext's line check for anyone.
+		self.assertTrue(self.check(line, flt(min(limit, line.open_qty + 1), 3)))
+
+	def test_extra_past_the_orders_20_percent(self):
+		line = open_order_line()
+		if not line:
+			self.skipTest("no open order line on this site")
+		# Past the order's 20 % too: ERPNext's own over-delivery check applies, which
+		# the role in Stock Settings "Role Allowed to Over Deliver/Receive" passes
+		# (Administrator has it). Users without that role are refused, as today.
+		self.assertFalse(self.check(line, flt(get_so_line_allowance_now(line) + 2, 3)))
+
+
+class TestOnlyTheUploadRowGoesPastTheOrder(FrappeTestCase):
+	"""The reservation checks let a reservation past the order's limits through
+	only for the upload row that planned it."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_planned_qty_needs_the_matching_submitted_row(self):
+		with patch.object(su.frappe.db, "get_value", return_value=frappe._dict(
+				parent="STU-1", sales_order_item="L1", reserve_qty=12.5, docstatus=1)):
+			self.assertEqual(su.planned_row_reserve_qty("Stock Upload", "STU-1", "R1", "L1"), 12.5)
+			self.assertEqual(su.planned_row_reserve_qty("Stock Upload", "STU-2", "R1", "L1"), 0)  # other upload
+			self.assertEqual(su.planned_row_reserve_qty("Stock Upload", "STU-1", "R1", "L2"), 0)  # other line
+			self.assertEqual(su.planned_row_reserve_qty("Batch Wise Reservation Tool", "STU-1", "R1", "L1"), 0)
+		with patch.object(su.frappe.db, "get_value", return_value=frappe._dict(
+				parent="STU-1", sales_order_item="L1", reserve_qty=12.5, docstatus=2)):
+			self.assertEqual(su.planned_row_reserve_qty("Stock Upload", "STU-1", "R1", "L1"), 0)  # cancelled
+
+	def test_raising_the_reservation_past_the_plan_is_refused(self):
+		line = open_order_line()
+		if not line:
+			self.skipTest("no open order line on this site")
+		qty = flt(get_so_line_allowance_now(line) + 2, 3)
+		# 5 t free of the same item in the same warehouse, so stock does not stop a bigger reservation.
+		d = new_upload([line_row(line, qty), dict(item_code=line.item_code, length=line.length_size, qty=5)])
+		d.insert()
+		d.submit()
+		d.reload()
+		sre = frappe.get_doc("Stock Reservation Entry", d.items[0].stock_reservation_entry)
+		self.assertEqual(su.planned_row_reserve_qty(sre.from_voucher_type, sre.from_voucher_no,
+			sre.from_voucher_detail_no, sre.voucher_detail_no), qty)
+		with self.assertRaises(frappe.ValidationError):
+			sre.validate_with_allowed_qty(qty + 1)
+		sre.validate_with_allowed_qty(qty)  # what the upload planned passes
+
+
+def get_so_line_allowance_now(line):
+	from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import get_so_line_allowance
+
+	return get_so_line_allowance(line.so, line.name)

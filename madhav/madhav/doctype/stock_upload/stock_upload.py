@@ -7,9 +7,12 @@ their stock report (Excel / CSV). On Submit:
 
 1. one Material Receipt brings every row in; the ERP makes the batches as it
    does for any Material Receipt (length, pieces, section weight per row);
-2. a row with a Sales Order is reserved on the order line with the same item
-   and length, through the reservation tool's own rules (the order's 20 %,
-   the Production Plan bucket);
+2. a row with a Sales Order is reserved whole on the order line with the same
+   item and length while that line still has qty to deliver, even when the
+   row's qty and pieces are more than the line still needs (team answer Q1,
+   3 Dec 2026); the row says how much over the line it is. On a line already
+   fully delivered only the order's shared 20 % is left, as in the
+   reservation tool;
 3. what does not match a line, or does not fit, comes in to For Mill instead,
    free, and the row says why.
 
@@ -287,6 +290,9 @@ class StockUpload(Document):
 		for row in self.items:
 			row.sales_order_item = None
 			row.reserve_qty = row.reserve_pieces = row.for_mill_qty = row.for_mill_pieces = 0
+			# t past what the line still needs, and past what the order's 20 % allows
+			# (not saved; the result says it)
+			row._over_line = row._past_allowance = 0
 			if row.item_code and not row.item_name:
 				row.item_name = frappe.db.get_value("Item", row.item_code, "item_name")
 			if not row.section_weight and flt(row.qty) and cint(row.pieces) and flt(row.length):
@@ -303,9 +309,14 @@ class StockUpload(Document):
 				continue
 
 			reason, line = self._order_line(row, staged_line, staged_order, get_so_line_allowance)
-			if line:
-				fit = line.allowance
-				reserve_qty, reserve_pieces = whole_bars(row.qty, row.pieces, fit)
+			over_line = past_allowance = 0
+			if line and line.whole_row:
+				# Team answer Q1: the whole row, past the line and the order's 20 %.
+				reserve_qty, reserve_pieces = flt(row.qty, 3), cint(row.pieces)
+				over_line = flt(reserve_qty - max(line.open_qty, 0), 3)
+				past_allowance = flt(reserve_qty - line.allowance, 3)
+			elif line:
+				reserve_qty, reserve_pieces = whole_bars(row.qty, row.pieces, line.allowance)
 			else:
 				reserve_qty, reserve_pieces = 0, 0
 
@@ -320,6 +331,13 @@ class StockUpload(Document):
 			if row.for_mill_qty <= EPS:
 				row.for_mill_qty, row.for_mill_pieces = 0, 0
 				row.result = _("Reserved on {0} line {1} ({2} m).").format(row.sales_order, line.idx, flt(line.length_size))
+				if over_line > EPS:
+					row._over_line = over_line
+					row.result += " " + _("{0} t over what the line still needs ({1} t).").format(
+						over_line, flt(max(line.open_qty, 0), 3))
+				if past_allowance > EPS:
+					row._past_allowance = past_allowance
+					row.result += " " + _("{0} t of it is past the order's 20 % (more than the reservation tool allows).").format(past_allowance)
 			elif reserve_qty > EPS:
 				row.result = _(
 					"Partly: {0} t reserved on {1} line {2}; {3} t to For Mill, because the order cannot take more."
@@ -353,7 +371,16 @@ class StockUpload(Document):
 		return None
 
 	def _order_line(self, row, staged_line, staged_order, get_so_line_allowance):
-		"""(reason, line) for the first line of the order with this item and length that can take more."""
+		"""(reason, line) for the order line this row is reserved on.
+
+		Team answer Q1 (3 Dec 2026): a line with qty still to deliver takes the
+		whole row (line.whole_row), whatever the row's qty and pieces. With
+		several such lines: the first whose open qty (to deliver, not yet
+		reserved) takes the whole row, else the first with any open qty, else
+		the first with qty to deliver. Only when every line of this item
+		and length is fully delivered does the row get what the order's shared
+		20 % still allows (line.allowance), as in the reservation tool.
+		"""
 		so = frappe.db.get_value("Sales Order", row.sales_order, ["docstatus", "status", "customer"], as_dict=True)
 		if so.docstatus != 1 or so.status in CLOSED_ORDER:
 			return _("order {0} is {1}.").format(row.sales_order, _("not submitted") if so.docstatus != 1 else so.status), None
@@ -362,22 +389,54 @@ class StockUpload(Document):
 		lines = frappe.get_all(
 			"Sales Order Item",
 			filters={"parent": row.sales_order, "item_code": row.item_code},
-			fields=["name", "idx", "length_size"],
+			fields=["name", "idx", "length_size", "stock_qty", "delivered_qty", "conversion_factor"],
 			order_by="idx asc",
 		)
 		lines = [l for l in lines if abs(flt(l.length_size) - flt(row.length)) <= LENGTH_MATCH]
 		if not lines:
 			return _("the order has no line for {0} at {1} m.").format(row.item_code, flt(row.length)), None
+
+		undelivered = []
 		for line in lines:
-			line.allowance = flt(get_so_line_allowance(
+			line.whole_row = False
+			pending = flt(line.stock_qty) - flt(line.delivered_qty) * (flt(line.conversion_factor) or 1)
+			if pending > EPS:
+				line.open_qty = flt(pending - self._reserved_now(line.name) - staged_line.get(line.name, 0), 3)
+				undelivered.append(line)
+
+		def allowance(line):
+			# What the reservation tool would allow: the line plus the order's 20 %.
+			return flt(get_so_line_allowance(
 				row.sales_order, line.name,
 				already_staged_qty=staged_line.get(line.name, 0),
 				already_staged_tolerance_qty=self._staged_overflow(row.sales_order, staged_line),
 				already_staged_total_qty=staged_order.get(row.sales_order, 0),
 			))
+
+		if undelivered:
+			line = (
+				next((l for l in undelivered if l.open_qty >= flt(row.qty) - EPS), None)
+				or next((l for l in undelivered if l.open_qty > EPS), None)
+				or undelivered[0]
+			)
+			line.whole_row = True
+			line.allowance = allowance(line)
+			return None, line
+
+		for line in lines:
+			line.allowance = allowance(line)
 			if line.allowance > EPS:
 				return None, line
 		return _("the order line is fully reserved (with the order's allowance)."), lines[0]
+
+	def _reserved_now(self, sales_order_item):
+		"""Qty reserved on the line and not yet delivered, from any source (the
+		order's 20 % rows too): what the line has before this upload."""
+		return flt(frappe.db.sql(
+			"""select sum(reserved_qty - delivered_qty) from `tabStock Reservation Entry`
+			where voucher_type='Sales Order' and voucher_detail_no=%s and docstatus=1""",
+			sales_order_item,
+		)[0][0])
 
 	def _staged_overflow(self, sales_order, staged_line):
 		"""Order allowance this upload's earlier rows use up.
@@ -516,6 +575,21 @@ class StockUpload(Document):
 		return se, parts
 
 	def _summary_message(self):
+		# Rows over their line by what the order's 20 % covers are only noted on the
+		# row (most are bars a few kg over); the pop-up lists what only Q1 allows.
+		over = [r for r in self.items if flt(r.get("_past_allowance")) > EPS]
+		if over:
+			lines = "".join(
+				f"<tr><td>{r.idx}</td><td>{r.sales_order}</td><td>{r.item_code}</td><td>{flt(r.length)}</td>"
+				f"<td>{flt(r.reserve_qty, 3)}</td><td>{frappe.utils.escape_html(r.result or '')}</td></tr>"
+				for r in over
+			)
+			frappe.msgprint(
+				"<table class='table table-bordered'><tr><th>Row</th><th>Order</th><th>Item</th><th>Length</th>"
+				f"<th>Reserved (t)</th><th>Result</th></tr>{lines}</table>",
+				title=_("Rows reserved past their order line and the order's 20 %"),
+				wide=True,
+			)
 		for_mill = [r for r in self.items if flt(r.for_mill_qty) > EPS]
 		if not for_mill:
 			return
@@ -545,6 +619,25 @@ class StockUpload(Document):
 			frappe.get_doc("Stock Reservation Entry", name).cancel()
 		if self.stock_entry and frappe.db.get_value("Stock Entry", self.stock_entry, "docstatus") == 1:
 			frappe.get_doc("Stock Entry", self.stock_entry).cancel()
+
+
+def planned_row_reserve_qty(from_voucher_type, from_voucher_no, from_voucher_detail_no, sales_order_item):
+	"""Qty a submitted Stock Upload row reserves on this order line; 0 for any other reservation.
+
+	Team answer Q1 (3 Dec 2026): an upload row is reserved whole on its line,
+	past the line's qty and the order's 20 %. The reservation tool and the
+	Stock Reservation Entry check let such a reservation go up to this qty
+	(only the stock limits it); every other reservation keeps the order's limits.
+	"""
+	if from_voucher_type != "Stock Upload" or not from_voucher_detail_no:
+		return 0
+	row = frappe.db.get_value(
+		"Stock Upload Item", from_voucher_detail_no,
+		["parent", "sales_order_item", "reserve_qty", "docstatus"], as_dict=True,
+	)
+	if not row or row.docstatus != 1 or row.parent != from_voucher_no or row.sales_order_item != sales_order_item:
+		return 0
+	return flt(row.reserve_qty)
 
 
 def _row_batch(se_item):

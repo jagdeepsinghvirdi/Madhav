@@ -729,7 +729,20 @@ class BatchWiseReservationTool(Document):
 		if not hasattr(self, "_reservation_warnings"):
 			self._reservation_warnings = []
 
-		usable_qty_to_reserve = min(qty, limits.allowed_qty)
+		allowed_qty = limits.allowed_qty
+		if from_voucher_type == "Stock Upload":
+			# Team answer Q1 (3 Dec 2026): an upload row may go past its line and
+			# the order's 20 %, up to what the upload planned; stock still limits it.
+			from madhav.madhav.doctype.stock_upload.stock_upload import planned_row_reserve_qty
+
+			planned = planned_row_reserve_qty(from_voucher_type, from_voucher_no, from_voucher_detail_no, so_detail)
+			if planned > limits.so_available_qty:
+				stock_limits = [limits.item_level_available_qty]
+				if limits.batch_available_qty is not None:
+					stock_limits.append(limits.batch_available_qty)
+				allowed_qty = max(0, floor_qty(min([planned] + stock_limits), 3))
+
+		usable_qty_to_reserve = min(qty, allowed_qty)
 
 		if usable_qty_to_reserve <= 0:
 			self._reservation_warnings.append(
@@ -772,7 +785,7 @@ class BatchWiseReservationTool(Document):
 			sre.custom_is_tolerance = is_tolerance
 		sre.reserved_qty = flt(reserve_qty, 3)
 		sre.voucher_qty = flt(so_qty, 3)
-		sre.available_qty = flt(limits.allowed_qty, 3)
+		sre.available_qty = flt(allowed_qty, 3)
 		sre.available_qty_to_reserve = flt(reserve_qty, 3)
 
 		has_batch_no = frappe.get_cached_value("Item", item_code, "has_batch_no")
