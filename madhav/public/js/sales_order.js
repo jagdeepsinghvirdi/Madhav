@@ -383,21 +383,50 @@ frappe.ui.form.on('Sales Order', {
                 var data = { items: dialog.fields_dict.items.grid.get_selected_children() };
 
                 if (data.items && data.items.length > 0) {
+                    // Team feedback 7 Q2: ask before stock outside the length
+                    // range is reserved. Accept → those rows carry
+                    // allow_outside_window; decline or close → only the stock
+                    // within the range is reserved.
+                    const reserve = (allowed_rows) => {
+                        const items = data.items.map((row) =>
+                            Object.assign({}, row, {
+                                allow_outside_window: allowed_rows.includes(row.sales_order_item) ? 1 : 0,
+                            })
+                        );
+                        frappe.call({
+                            method: "madhav.api.create_stock_reservation_entries",
+                            args: {
+                                source_name: frm.doc.name,
+                                items_details: items,
+                            },
+                            freeze: true,
+                            freeze_message: __("Reserving Stock..."),
+                            callback: (r) => {
+                                dialog.hide();
+                                frm.reload_doc();
+                            },
+                        });
+                    };
+
                     frappe.call({
-                        method: "madhav.api.create_stock_reservation_entries",
-                        args: {     
+                        method: "madhav.api.preview_stock_reservation",
+                        args: {
                             source_name: frm.doc.name,
                             items_details: data.items,
                         },
                         freeze: true,
-                        freeze_message: __("Reserving Stock..."),
+                        freeze_message: __("Checking stock..."),
                         callback: (r) => {
-                            dialog.hide();
-                            frm.reload_doc();
+                            const ask = (r.message || []).filter((row) => row.needs_confirm);
+                            if (!ask.length) {
+                                reserve([]);
+                                return;
+                            }
+                            madhav_confirm_other_lengths(ask, (accepted) => {
+                                reserve(accepted ? ask.map((row) => row.sales_order_item) : []);
+                            });
                         },
                     });
-
-                    
                 } else {
                     frappe.msgprint(__("Please select items to reserve."));
                 }
@@ -669,6 +698,77 @@ function calculate_qty(frm, cdt, cdn) {
                 }
             });
     }
+}
+
+// Team feedback 7 Q2 (3 Dec 2026): before Reserve Stock takes stock outside
+// the line's length range, list what it would take and ask. on_answer(true)
+// only from the accept button; the other button or closing the box is a no.
+function madhav_confirm_other_lengths(rows, on_answer) {
+    const esc = frappe.utils.escape_html;
+    const fmt = (v) => format_number(flt(v), null, 3);
+    const length_label = (g) => {
+        if (g.assorted_length) return esc(g.assorted_length);
+        return flt(g.length) > 0 ? `${fmt(g.length)} m` : __("length not set");
+    };
+
+    const body = rows.map((row) => {
+        const uom = esc(row.stock_uom || "");
+        const lengths = (row.outside_lengths || []).map((g) => {
+            const pcs = cint(g.pieces) ? ` (${cint(g.pieces)} ${__("pcs")})` : "";
+            return `<li>${length_label(g)}: ${fmt(g.qty)} ${uom}${pcs}</li>`;
+        }).join("");
+        const uncovered = flt(row.shortfall) - flt(row.outside_qty);
+        return `
+            <tr>
+                <td>${__("Row")} #${cint(row.idx)}<br><b>${esc(row.item_code)}</b></td>
+                <td>${fmt(row.length_size)} m<br>
+                    <span class="text-muted">${__("Range")} ${fmt(row.min_length)}–${fmt(row.max_length)} m</span></td>
+                <td class="text-right">${fmt(row.requested_qty)} ${uom}</td>
+                <td class="text-right">${fmt(row.inside_qty)} ${uom}</td>
+                <td><b>${fmt(row.outside_qty)} ${uom}</b><ul style="margin:4px 0 0 16px;padding:0">${lengths}</ul>
+                    ${uncovered > 0.0005
+                        ? `<span class="text-muted">${__("Still short")}: ${fmt(uncovered)} ${uom}</span>`
+                        : ""}</td>
+            </tr>`;
+    }).join("");
+
+    let answered = false;
+    const d = new frappe.ui.Dialog({
+        title: __("Length outside the range"),
+        size: "large",
+        fields: [{ fieldtype: "HTML", fieldname: "info" }],
+        primary_action_label: __("Reserve other lengths too"),
+        primary_action: () => {
+            answered = true;
+            d.hide();
+            on_answer(true);
+        },
+        secondary_action_label: __("Only within range"),
+        secondary_action: () => {
+            answered = true;
+            d.hide();
+            on_answer(false);
+        },
+    });
+    d.fields_dict.info.$wrapper.html(`
+        <p>${__("The stock within the length range does not cover these rows. The rest would come from other lengths, oldest stock first:")}</p>
+        <table class="table table-bordered table-sm">
+            <thead><tr>
+                <th>${__("Item")}</th><th>${__("Length")}</th>
+                <th class="text-right">${__("To Reserve")}</th>
+                <th class="text-right">${__("Within Range")}</th>
+                <th>${__("From Other Lengths")}</th>
+            </tr></thead>
+            <tbody>${body}</tbody>
+        </table>
+        <p class="text-muted">${__("Only within range, or closing this box, reserves just the stock within the range.")}</p>`);
+    d.onhide = () => {
+        if (!answered) {
+            answered = true;
+            on_answer(false);
+        }
+    };
+    d.show();
 }
 
 function update_total_length(frm, cdt, cdn) {
