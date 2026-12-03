@@ -104,6 +104,9 @@ frappe.query_reports["PO Sheet"] = {
     },
 
     formatter: function (value, row, column, data, default_formatter) {
+        if (column && column.fieldname === "rate" && (value === "" || value == null)) {
+            return "";
+        }
         value = default_formatter(value, row, column, data);
         if (data && data.is_group) {
             value = "<b>" + value + "</b>";
@@ -138,8 +141,13 @@ const MADHAV_PO_SHEET_LINE_FIELDS = [
 // Worked out per batch row against the line's figures: no total when a line has several rows.
 const MADHAV_PO_SHEET_MIXED_FIELDS = ["pending_ready_pc", "pending_ready_weight", "rfd"];
 
+// No total: lengths and rates don't add up. Return "" (null lets the datatable
+// sum the column itself); the formatter keeps an empty Rate blank, not ₹ 0.00.
+const MADHAV_PO_SHEET_NO_TOTAL_FIELDS = ["length", "new_length", "assorted_length", "rate"];
+
 function madhav_po_sheet_column_total(datatable, values, cell, data) {
     const fieldname = cell.column.fieldname || cell.column.id;
+    if (MADHAV_PO_SHEET_NO_TOTAL_FIELDS.includes(fieldname)) return "";
     const line_field = MADHAV_PO_SHEET_LINE_FIELDS.includes(fieldname);
     const mixed_field = MADHAV_PO_SHEET_MIXED_FIELDS.includes(fieldname);
     if (data && (line_field || mixed_field)) {
