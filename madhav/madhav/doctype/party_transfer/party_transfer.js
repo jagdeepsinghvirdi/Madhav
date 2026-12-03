@@ -24,7 +24,7 @@ frappe.ui.form.on("Party Transfer", {
 		if (length_df) length_df.formatter = party_transfer_length_formatter;
 		// Cancelling the transfer cancels its reservations and gives A's back
 		// in one step; the form must not cancel the reservations on their own.
-		frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry"];
+		frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"];
 		frm.set_query("to_sales_order", () => ({
 			filters: {
 				docstatus: 1,

@@ -419,11 +419,17 @@ def _sre_warehouse_for_batch(sales_order, so_detail, batch_no):
           AND sbe.batch_no = %s
           AND (IFNULL(sbe.qty, 0) - IFNULL(sbe.delivered_qty, 0)) > 0
         ORDER BY sre.creation
-        LIMIT 1
         """,
         (sales_order, so_detail, batch_no),
     )
-    return rows[0][0] if rows else None
+    # Team feedback 7, Q5: part of a batch can be accepted (reserved in
+    # Finished Goods) while the rest waits in QC for the same line. Deliver
+    # the accepted part.
+    from madhav.madhav.utils.qc_line import qc_warehouses
+
+    qc = qc_warehouses()
+    accepted = [r[0] for r in rows if r[0] not in qc]
+    return accepted[0] if accepted else (rows[0][0] if rows else None)
 
 
 def _batch_available_pieces_for_row(row, batch_no=None):
@@ -4783,6 +4789,14 @@ from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 from frappe.model.mapper import get_mapped_doc
 
 
+def _under_inspection(sre):
+    from madhav.madhav.utils.qc_line import is_qc_warehouse, line_quality_required
+
+    return is_qc_warehouse(sre.get("warehouse")) and bool(
+        line_quality_required(sre.get("voucher_detail_no"), sre.get("voucher_no"))
+    )
+
+
 @frappe.whitelist()
 def make_delivery_note_custom(source_name, target_doc=None, kwargs=None):
 
@@ -4855,6 +4869,9 @@ def make_delivery_note_custom(source_name, target_doc=None, kwargs=None):
 
     if for_reserved_stock:
         sre_list = get_sre_details_for_voucher("Sales Order", source_name)
+        # Team feedback 7, Q5: stock of a QC line still in Quality Inspection
+        # is not accepted yet; validate would refuse the note with it.
+        sre_list = [sre for sre in sre_list or [] if not _under_inspection(sre)]
 
         so_items = {d.name: d for d in so.items}
 

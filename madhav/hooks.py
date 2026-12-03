@@ -257,7 +257,9 @@ doc_events = {
         "before_insert":"madhav.doc_events.batch.before_insert"
     },
     "Sales Order":{
-        "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne"
+        "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne",
+        # Team feedback 7, Q5: QC is per line; the header sets every line.
+        "validate":"madhav.madhav.utils.qc_line.apply_header_to_lines",
     },
     "Stock Reservation Entry": {
         "on_submit": "madhav.doc_events.stock_reservation_entry.on_submit",
@@ -274,7 +276,11 @@ doc_events = {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
         "before_validate":"madhav.doc_events.delivery_note.before_validate",
         "on_submit": "madhav.doc_events.delivery_note.on_submit",
-        "validate": "madhav.doc_events.delivery_note.validate",
+        "validate": [
+            "madhav.doc_events.delivery_note.validate",
+            # Team feedback 7, Q5: no delivery of stock under inspection.
+            "madhav.madhav.utils.qc_line.validate_delivery_not_under_inspection",
+        ],
         "before_submit":"madhav.doc_events.delivery_note.before_submit",
         "on_cancel": "madhav.doc_events.delivery_note.on_cancel",
     },

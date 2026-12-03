@@ -25,3 +25,4 @@ madhav.patches.v1_0.po_sheet_total_row
 madhav.patches.v1_0.close_work_orders_of_closed_orders
 madhav.patches.v1_0.close_work_orders_of_delivered_orders
 madhav.patches.v1_0.flag_rejected_warehouse
+madhav.patches.v1_0.sales_order_item_quality_required
