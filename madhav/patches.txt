@@ -21,3 +21,4 @@ madhav.patches.v1_0.delivery_note_invoice_qty_totals
 madhav.patches.v1_0.work_order_planned_qty_from_pp
 madhav.patches.v1_0.work_order_qty_back_to_plan
 madhav.patches.v1_0.reports_run_directly
+madhav.patches.v1_0.close_work_orders_of_closed_orders
