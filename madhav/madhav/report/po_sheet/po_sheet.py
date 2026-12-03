@@ -14,7 +14,7 @@ def execute(filters=None):
     if (filters or {}).get("view") == VIEW_FG_PENDING_TO_ROLL:
         from madhav.madhav.report.fg_pending_to_roll import fg_pending_to_roll
 
-        # The view has its own Total rows per size and grade: no report total.
+        # The view has its own Total row (feedback 7 layout): no report total.
         result = list(fg_pending_to_roll.execute(filters))
         result += [None] * (5 - len(result))
         return (*result[:5], True)

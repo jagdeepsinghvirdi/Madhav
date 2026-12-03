@@ -93,23 +93,6 @@ class TestConsolidated(FrappeTestCase):
 		self.assertEqual([o.sales_order for o in sales_status.filter_orders(out, "Complete")], ["SO-2"])
 
 
-class TestPendingToRoll(FrappeTestCase):
-	def test_grouped_by_size_and_grade_with_lines_under_each(self):
-		rows = [
-			line(sales_order="SO-1", pending_ready_weight=8.5, pending_ready_pc=10),
-			line(sales_order="SO-2", pending_ready_weight=9.5, pending_ready_pc=12),
-			line(sales_order="SO-3", section="A 100X100X10", pending_ready_weight=3.0),
-			line(sales_order="SO-4", pending_ready_weight=0, pending_ready_pc=0),  # nothing to roll
-			line(sales_order="SO-5", pending_ready_weight=2.0, so_status="Closed"),  # closed order
-		]
-		out = sales_status.pending_to_roll(rows)
-		self.assertEqual([(r.section, r.indent, r.get("sales_order")) for r in out], [
-			("A 100X100X10", 0, None), ("A 100X100X10", 1, "SO-3"),
-			("A 120X120X12", 0, None), ("A 120X120X12", 1, "SO-1"), ("A 120X120X12", 1, "SO-2"),
-		])
-		self.assertEqual((out[2].pending_weight, out[2].pending_pcs), (18.0, 22))
-
-
 class TestPendingOrders(FrappeTestCase):
 	def test_open_weight_per_order_oldest_po_first(self):
 		rows = [

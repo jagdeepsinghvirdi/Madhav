@@ -41,10 +41,8 @@ frappe.query_reports["FG Pending To Roll"] = {
             fieldtype: "Data"
         }
     ],
-    tree: true,
-    name_field: "section",
-    parent_field: "parent_section",
-    initial_depth: 1,
+    // Team feedback 7 (3 Dec 2026): Section | Sizes | a column per grade | Total,
+    // no order lines under the rows. The Total row comes from the report.
     formatter: function (value, row, column, data, default_formatter) {
         value = default_formatter(value, row, column, data);
         if (data && data.is_group) {
