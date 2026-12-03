@@ -122,6 +122,8 @@ def reserve_on_a_delivered_line(test):
 	for line in delivered_lines():
 		if cint(frappe.db.get_value("Sales Order", line.so, "deliver_as_qty")):
 			continue  # Deliver as Qty notes are relaxed by the Invoice Qty rule already
+		if cint(frappe.db.get_value("Sales Order Item", line.line, "quality_required")):
+			continue  # QC line: a tool reservation waits in QC first (feedback 7, Q5)
 		allowance = bwrt.get_so_line_allowance(line.so, line.line)
 		for wh in FG_WAREHOUSES:
 			for b in bwrt.fetch_available_batches(line.item_code, wh):
