@@ -27,7 +27,67 @@ def execute(filters=None):
         return (*result[:5], True)
     columns = get_columns(filters)
     data = get_data(filters)
+    if data and in_report_export():
+        # Excel / CSV export: the Total row as the screen shows it (see
+        # export_total_row); Frappe's own sum is skipped.
+        return columns, data + [export_total_row(columns, data)], None, None, None, True
     return columns, data
+
+
+# The Total row, the same rules as po_sheet.js (madhav_po_sheet_column_total);
+# keep the two in step.
+# Figures of the order line, repeated on every batch row of the line: once per line.
+TOTAL_ONCE_PER_LINE = ("pcs", "total_weight", "dispatch_pcs", "dispatch_weight", "balance_pcs", "balance_weight")
+# Worked out per batch row against the line's figures: no total when a line has several rows.
+TOTAL_MIXED = ("pending_ready_pc", "pending_ready_weight", "rfd_pc", "rfd")
+# Lengths and rates don't add up.
+TOTAL_NONE = ("length", "new_length", "assorted_length", "rate")
+TOTAL_FIELDTYPES = ("Currency", "Int", "Float", "Percent")
+
+
+def in_report_export():
+    """True while Frappe exports a report to Excel / CSV (foreground or background)."""
+    import sys
+
+    frame = sys._getframe(1)
+    while frame:
+        if frame.f_code.co_name == "_export_query" and frame.f_globals.get("__name__") == "frappe.desk.query_report":
+            return True
+        frame = frame.f_back
+    return False
+
+
+def export_total_row(columns, rows):
+    """The Total row of an export, as the PO Sheet shows it on screen.
+
+    Frappe's export added its own server sum: it totalled Rate and, with Show
+    Batch Wise, counted a line's order figures once per batch row (team
+    feedback 7, PO 10, open point 4).
+    """
+    total = {}
+    for col in columns:
+        field = col.get("fieldname")
+        if field in TOTAL_NONE or col.get("disable_total") or col.get("fieldtype") not in TOTAL_FIELDTYPES:
+            continue
+        if field in TOTAL_ONCE_PER_LINE or field in TOTAL_MIXED:
+            seen, repeated, value = set(), False, 0
+            for i, row in enumerate(rows):
+                key = row.get("sales_order_item") or ("row", i)
+                if key in seen:
+                    repeated = True
+                    continue
+                seen.add(key)
+                value += flt(row.get(field))
+            if field in TOTAL_MIXED and repeated:
+                continue
+            total[field] = value
+        elif col.get("fieldtype") == "Percent":
+            total[field] = sum(flt(r.get(field)) for r in rows) / len(rows)
+        else:
+            total[field] = sum(flt(r.get(field)) for r in rows)
+    if columns:
+        total[columns[0]["fieldname"]] = "Total"
+    return total
 
 
 # Team's approved PO Sheet format (Reports-Sales_NEW.xlsx, sheet PO SHEET;
@@ -220,6 +280,30 @@ def take_reserved(remaining_by_wh, preferred, cap):
     return taken
 
 
+def work_order_of_line(wo_line, so_name, soi_name):
+    """A Work Order (its (order, order line), or None) belongs to the line
+    unless it was made for another line of the same order."""
+    if not wo_line:
+        return True
+    wo_so, wo_item = wo_line
+    return not (wo_so == so_name and wo_item and wo_item != soi_name)
+
+
+def finish_row_of_line(pwo, so_name, soi, bulk):
+    """A Finish Work Order row belongs to the line unless its Work Order was
+    made for another line of the same order.
+
+    Ready was matched by order + item + length only, so two lines of the same
+    item and length each showed every Finish row of both (team feedback 7, PO
+    sheet open point 5). A row without a Work Order, or whose Work Order has
+    no order line or belongs to another order (a variation), keeps the old
+    match.
+    """
+    if not pwo.get("work_order"):
+        return True
+    return work_order_of_line(bulk.work_order_line(pwo.work_order), so_name, soi.name)
+
+
 def line_work_orders(so_name, soi, work_orders, pwo_rows, bulk):
     """Work Orders whose rejections belong to this order line.
 
@@ -230,11 +314,7 @@ def line_work_orders(so_name, soi, work_orders, pwo_rows, bulk):
     line, or made for another order (a variation), still counts.
     """
     def of_this_line(name, wo_line=None):
-        wo_line = wo_line or bulk.work_order_line(name)
-        if not wo_line:
-            return True
-        wo_so, wo_item = wo_line
-        return not (wo_so == so_name and wo_item and wo_item != soi.name)
+        return work_order_of_line(wo_line or bulk.work_order_line(name), so_name, soi.name)
 
     names = [wo.name for wo in work_orders if of_this_line(wo.name, (wo.sales_order, wo.sales_order_item))]
     names += [pwo.work_order for pwo in pwo_rows if pwo.work_order and of_this_line(pwo.work_order)]
@@ -758,7 +838,7 @@ def _build_rows(sales_orders, filters, bulk):
                         and flt(pwo.variation) == 1
                     )
 
-                    if is_direct_match or is_variation:
+                    if (is_direct_match or is_variation) and finish_row_of_line(pwo, so.name, soi, bulk):
                         matching_pwo_rows.append(pwo)
 
                 all_wo_names = line_work_orders(so.name, soi, work_orders, matching_pwo_rows, bulk)
@@ -997,6 +1077,9 @@ def _build_rows(sales_orders, filters, bulk):
                 bulk.hold_transfers(soi.name), bulk.qc_warehouses, bulk.rejected_warehouses
             )[1]
             given_rows = bulk.given_away(soi.name)
+            # Customer returns of the line (team feedback 7, Q6): not delivered,
+            # and not ready to dispatch either (see qc_figures).
+            returned = PcQty(*bulk.returned(soi.name))
             so_figure = PcQty(total_pcs, total_weight)
             dispatched = PcQty(dispatch_pcs, dispatch_weight)
 
@@ -1045,6 +1128,7 @@ def _build_rows(sales_orders, filters, bulk):
                         reserved=reserved if first else ZERO,
                         reserved_in_qc=reserved_in_qc if first else ZERO,
                         hold_rejected=hold_rejected if first else ZERO,
+                        returned=returned if first else ZERO,
                         rejected=pwo_rejected,
                         accepted_production=pwo_accepted - pwo_rejected_late,
                     )
@@ -1094,6 +1178,7 @@ def _build_rows(sales_orders, filters, bulk):
                     reserved=reserved,
                     reserved_in_qc=reserved_in_qc,
                     hold_rejected=hold_rejected,
+                    returned=returned,
                     rejected=own_rejected,
                     accepted_production=accepted_production,
                 )

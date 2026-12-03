@@ -321,8 +321,9 @@ class FakeBulk:
 
 	def __init__(self, lines, work_orders=(), pwo=(), rejected_by_se=None, wo_se=None, sre=(), dispatch=None,
 			rejected_warehouses=(), pr_items=None, sle=None, transfers=(), hold_transfers=None, given=None,
-			qc_warehouses=("QI - T",)):
+			qc_warehouses=("QI - T",), returned=None):
 		self._lines = lines
+		self._returned = returned or {}
 		self._wo = list(work_orders)
 		self._pwo = list(pwo)
 		self._rejected_by_se = rejected_by_se or {}
@@ -388,6 +389,9 @@ class FakeBulk:
 
 	def dispatch(self, line):
 		return self._dispatch.get(line, (0, 0))
+
+	def returned(self, line):
+		return self._returned.get(line, (0, 0))
 
 	def grade(self, item):
 		return ""

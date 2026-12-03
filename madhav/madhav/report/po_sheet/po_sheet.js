@@ -134,6 +134,8 @@ function madhav_open_from_po_sheet(report_name, values) {
     frappe.set_route("query-report", report_name, filters);
 }
 
+// The Excel / CSV export builds the same Total row in Python
+// (po_sheet.export_total_row): keep these lists in step with it.
 // Figures of the order line, the same on every batch row of the line.
 const MADHAV_PO_SHEET_LINE_FIELDS = [
     "pcs", "total_weight", "dispatch_pcs", "dispatch_weight", "balance_pcs", "balance_weight",
