@@ -208,7 +208,12 @@ class TestQcColumnsRealData(FrappeTestCase):
 			for r in po_sheet.get_data(frappe._dict(sales_order=so, type="")):
 				for pc, qty in (("qc_accepted_pc", "clearence"), ("under_inspection_pc", "pending_clr")):
 					self.assertGreaterEqual(r[qty], -1e-9, (so, r["sales_order_item"], qty))
-				self.assertAlmostEqual(r["rfd"], r["clearence"] - r["dispatch_weight"], 6)
+				# RFD Qty = Accepted − Dispatch, except no pieces ready to dispatch → 0
+				# (the PO 9 pieces rule, applied to RFD after the 3 Dec browser check).
+				if r["pcs"] > 0 and r["rfd_pc"] <= 0:
+					self.assertEqual(r["rfd"], 0, (so, r["sales_order_item"]))
+				else:
+					self.assertAlmostEqual(r["rfd"], r["clearence"] - r["dispatch_weight"], 6)
 				self.assertAlmostEqual(r["rfd_pc"], r["qc_accepted_pc"] - r["dispatch_pcs"], 6)
 				if r["pending_clr"] > 1e-9:
 					# Something waits only when the accepted and rejected don't cover all of it.
