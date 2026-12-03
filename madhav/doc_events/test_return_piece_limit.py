@@ -12,6 +12,7 @@ cannot be 10", reset the pieces to 0 and blocked Save.
 """
 
 import json
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
@@ -60,6 +61,45 @@ class TestReturnPieceLimit(FrappeTestCase):
 		# Callers that don't send is_return keep the old limit.
 		with patch(AVAILABLE, return_value=0):
 			self.assertEqual(get_max_pieces_for_dn_item(_rows(), "row-1"), 0)
+
+
+QTY_NOTE = "is not equal to Delivery qty"
+
+
+def _notes(doc):
+	"""Messages on_submit shows for this note (its stock helpers stubbed)."""
+	from madhav.doc_events import delivery_note as dn
+
+	shown = []
+	with patch.object(dn, "release_fully_delivered_so_reservations"), patch.object(
+		dn, "stamp_bundle_pieces_from_rows"
+	), patch.object(dn, "sync_batch_master_qty_from_delivery"), patch.object(
+		dn.frappe.db, "sql", return_value=[]
+	), patch.object(dn.frappe, "msgprint", side_effect=lambda msg, *a, **k: shown.append(msg)):
+		dn.on_submit(doc)
+	return [m for m in shown if QTY_NOTE in m]
+
+
+def _note_doc(is_return, qty, invoice_qty):
+	row = frappe._dict(
+		idx=1, item_code="FG002240", warehouse="Rejected - MUPL", batch_no="MUBT-TEST", qty=qty, invoice_qty=invoice_qty
+	)
+	# Not a frappe._dict: its .items would be the dict method.
+	return SimpleNamespace(is_return=is_return, items=[row])
+
+
+class TestInvoiceQtyNoteOnReturns(FrappeTestCase):
+	def test_return_with_a_batch_shows_no_qty_note(self):
+		# Invoice Qty keeps the original's 4.76 while 1.587 comes back.
+		self.assertEqual(_notes(_note_doc(1, -1.587, 4.76)), [])
+
+	def test_delivery_still_shows_the_qty_note(self):
+		notes = _notes(_note_doc(0, 4.716, 4.76))
+		self.assertEqual(len(notes), 1)
+		self.assertIn("Row 1", notes[0])
+
+	def test_delivery_with_equal_qty_shows_nothing(self):
+		self.assertEqual(_notes(_note_doc(0, 4.76, 4.76)), [])
 
 
 def _delivered_batch_row():
@@ -136,7 +176,16 @@ class TestReturnWithTypedBatchOnRealData(FrappeTestCase):
 		row = ret.items[0]
 		self.assertEqual(cint(row.pieces), self.pieces, "typed pieces kept")
 		self.assertEqual(row.batch_no, self.case.batch_no)
-		ret.submit()
+		shown = []
+		real_msgprint = frappe.msgprint
+
+		def keep(msg, *a, **k):
+			shown.append(str(msg))
+			return real_msgprint(msg, *a, **k)
+
+		with patch.object(frappe, "msgprint", side_effect=keep):
+			ret.submit()
+		self.assertFalse([m for m in shown if QTY_NOTE in m], "no 'Error with Qty' note on a return")
 
 		sle = frappe.get_all(
 			"Stock Ledger Entry",

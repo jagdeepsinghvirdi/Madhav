@@ -70,8 +70,12 @@ def on_submit(doc, method=None):
         key = (r.item_code, r.warehouse, r.batch_no)
         reserved_lookup[key] = reserved_lookup.get(key, 0) + flt(r.reserved_qty)
 
+    # Not on a return: its Qty is negative and its Invoice Qty keeps the
+    # original's, so they never match and the "Error with Qty" note showed
+    # on every return with a typed Batch No (3 Dec 2026).
+    is_return = cint(getattr(doc, "is_return", 0))
     for row in doc.items:
-        if row.invoice_qty != row.qty:
+        if not is_return and row.invoice_qty != row.qty:
             frappe.msgprint(
                 _(
                     "Row {0}: Invoice qty {1} is not equal to Delivery qty {2} "
