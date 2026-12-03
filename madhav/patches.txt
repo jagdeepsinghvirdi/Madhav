@@ -23,3 +23,5 @@ madhav.patches.v1_0.work_order_qty_back_to_plan
 madhav.patches.v1_0.reports_run_directly
 madhav.patches.v1_0.po_sheet_total_row
 madhav.patches.v1_0.close_work_orders_of_closed_orders
+madhav.patches.v1_0.close_work_orders_of_delivered_orders
+madhav.patches.v1_0.flag_rejected_warehouse
