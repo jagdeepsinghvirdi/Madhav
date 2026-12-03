@@ -12,6 +12,14 @@ through their Delivery Notes. The team asked for one step instead:
 A reservation with nothing delivered is cancelled. One that is partly
 delivered is closed at what was delivered (its Delivery Notes stay as they
 are). Everything moved goes in one Material Transfer, recorded on the order.
+
+Team feedback 7 / answer Q3 (3 Dec 2026): "If a sale order is closed, its
+pending Work Orders should be closed". On Close, every open Work Order of the
+order (Not Started, In Process, Stopped) is closed through ERPNext's own close
+(``update_status("Closed")`` + ``on_close_or_cancel``), as the Work Order's
+Close button does: what was made stays made, only the unmade balance drops.
+Madhav's Work Order class then recounts the order line's Work Order qty and
+pieces. Re-opening the order does not re-open them.
 """
 from __future__ import annotations
 
@@ -21,6 +29,7 @@ from frappe.utils import cint, flt, nowdate, nowtime
 
 FOR_MILL = "For Mill (EXTRA)"
 QTY_EPSILON = 0.0005
+OPEN_WORK_ORDER_STATUSES = ("Not Started", "In Process", "Stopped")
 
 
 def for_mill_warehouse(company):
@@ -107,18 +116,111 @@ def plan_release(sales_order):
 	)
 
 
+def open_work_orders(sales_order):
+	"""Submitted Work Orders of the order that are not Completed / Closed."""
+	rows = frappe.get_all(
+		"Work Order",
+		filters={
+			"sales_order": sales_order,
+			"docstatus": 1,
+			"status": ["in", OPEN_WORK_ORDER_STATUSES],
+		},
+		fields=["name", "status", "production_item", "qty", "produced_qty", "production_plan"],
+		order_by="creation",
+	)
+	for r in rows:
+		r.not_made_qty = flt(max(0.0, flt(r.qty) - flt(r.produced_qty)), 3)
+	return rows
+
+
 @frappe.whitelist()
 def get_close_summary(sales_order):
 	"""For the Close confirmation on the form."""
 	frappe.has_permission("Sales Order", "read", sales_order, throw=True)
 	plan = plan_release(sales_order)
+	work_orders = open_work_orders(sales_order)
 	return {
 		"target": plan.target,
 		"reserved_qty": flt(sum(r.open_qty for r in plan.reservations), 3),
 		"reservations": len(plan.reservations),
 		"move_qty": flt(sum(m.qty for m in plan.moves), 3),
 		"moves": plan.moves,
+		"work_orders": len(work_orders),
+		"work_orders_in_process": sum(1 for w in work_orders if w.status == "In Process"),
+		"work_order_not_made_qty": flt(sum(w.not_made_qty for w in work_orders), 3),
 	}
+
+
+def _close_work_order(name):
+	"""ERPNext's Work Order Close (work_order.close_work_order) without the
+	per-user permission check and message: closing the order is the user's
+	action, and a Sales user may not have write on Work Order."""
+	wo = frappe.get_doc("Work Order", name)
+	if wo.get("operations") and frappe.db.exists(
+		"Job Card", {"work_order": wo.name, "status": "Work In Progress", "docstatus": 1}
+	):
+		frappe.throw(
+			_("Cannot close Work Order {0} with this order: it has Job Cards in Work In Progress.").format(
+				frappe.bold(wo.name)
+			)
+		)
+	wo.update_status("Closed")
+	wo.on_close_or_cancel()
+	wo.notify_update()
+	return wo
+
+
+def _drafts_on(work_orders):
+	"""Draft Stock Entries and Finish Work Orders that still point at these
+	Work Orders; ERPNext and Finish Work Order refuse to submit them now."""
+	if not work_orders:
+		return []
+	drafts = frappe.get_all(
+		"Stock Entry", filters={"work_order": ["in", work_orders], "docstatus": 0}, pluck="name"
+	)
+	drafts += frappe.db.sql_list(
+		"""select distinct p.parent from `tabPending Work Orders` p
+		join `tabFinish Work Order` f on f.name = p.parent
+		where f.docstatus = 0 and p.work_order in %(wos)s""",
+		{"wos": tuple(work_orders)},
+	)
+	return drafts
+
+
+def close_work_orders_on_close(so, comment=True, message=True, heading=None):
+	"""Close the order's open Work Orders (team answer Q3). Returns their names."""
+	rows = open_work_orders(so.name)
+	if not rows:
+		return []
+	for r in rows:
+		_close_work_order(r.name)
+	names = [r.name for r in rows]
+	not_made = flt(sum(r.not_made_qty for r in rows), 3)
+	if comment:
+		lines = [
+			_("{0} {1} ({2}): {3} t made of {4} t, {5} t not made dropped").format(
+				'<a href="/app/work-order/{0}">{0}</a>'.format(r.name), r.production_item, r.status,
+				flt(r.produced_qty, 3), flt(r.qty, 3), r.not_made_qty,
+			)
+			for r in rows
+		]
+		drafts = _drafts_on(names)
+		if drafts:
+			lines.append(_("Drafts that can no longer be submitted: {0}").format(", ".join(drafts)))
+		frappe.get_doc({
+			"doctype": "Comment",
+			"comment_type": "Info",
+			"reference_doctype": "Sales Order",
+			"reference_name": so.name,
+			"content": (heading or _("Closed: {0} open Work Orders closed.")).format(len(rows)) + "<br>" + "<br>".join(lines),
+		}).insert(ignore_permissions=True)
+	if message:
+		frappe.msgprint(
+			_("{0} Work Orders of this order were closed ({1} t not made).").format(len(rows), not_made),
+			indicator="green",
+			alert=True,
+		)
+	return names
 
 
 def release_and_move_on_close(so):
@@ -213,6 +315,35 @@ def validate_no_reserved_stock(self):
 	ERPNext calls this only when the order is being Closed.
 	"""
 	release_and_move_on_close(self)
+	close_work_orders_on_close(self)
+
+
+def close_work_orders_of_closed_orders(dry_run=True):
+	"""One-time (team answer Q3): close the open Work Orders of orders that
+	were Closed before closing did it. Returns a summary; ``dry_run`` changes nothing."""
+	orders = frappe.db.sql_list(
+		"""select distinct wo.sales_order from `tabWork Order` wo
+		join `tabSales Order` so on so.name = wo.sales_order
+		where so.status = 'Closed' and so.docstatus = 1 and wo.docstatus = 1
+			and wo.status in %(open)s
+		order by wo.sales_order""",
+		{"open": OPEN_WORK_ORDER_STATUSES},
+	)
+	out = frappe._dict(orders=len(orders), work_orders=0, not_made_qty=0.0, by_status={})
+	for name in orders:
+		rows = open_work_orders(name)
+		out.work_orders += len(rows)
+		out.not_made_qty += sum(r.not_made_qty for r in rows)
+		for r in rows:
+			out.by_status[r.status] = out.by_status.get(r.status, 0) + 1
+		if not dry_run:
+			close_work_orders_on_close(
+				frappe._dict(name=name),
+				message=False,
+				heading=_("Order already Closed: {0} open Work Orders closed at go-live (team answer Q3)."),
+			)
+	out.not_made_qty = flt(out.not_made_qty, 3)
+	return out
 
 
 def skip_reservation_for_closed_order(sales_order, item_code=None):
