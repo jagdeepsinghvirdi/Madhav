@@ -477,7 +477,10 @@ function open_sales_order_items_selector_for_delivery_note(frm) {
 	const filters = {
 		docstatus: 1,
 		status: ["not in", ["Closed", "On Hold"]],
-		per_delivered: ["<", 99.99],
+		// No per_delivered limit (team feedback 7, BWRT 4): a fully delivered
+		// order (To Bill / Completed) may carry stock reserved against its 20 %,
+		// and this picker is how that reservation is delivered. Only lines with
+		// reserved stock left are listed (server side).
 		company: frm.doc.company,
 		customer: frm.doc.customer,
 	};
