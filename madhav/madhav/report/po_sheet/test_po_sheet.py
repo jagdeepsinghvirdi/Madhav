@@ -269,18 +269,19 @@ class TestTeamFeedback6Layout(FrappeTestCase):
 	approved column order, and FG Pending To Roll as a view of it."""
 
 	def test_columns_follow_the_approved_format(self):
+		# Feedback 7 (3 Dec 2026) moved Customer Code, Sales Order No. and Assorted Length in.
 		labels = [c["label"] for c in po_sheet.get_columns({})]
-		self.assertEqual(labels[:16], [
-			"Customer Name", "Item Code", "Item Name", "Customer PO Date", "Customer PO No.",
-			"SO Length (Mtr)", "SO Pcs", "SO Qty", "Expected Delivery Date", "Rate", "Location",
+		self.assertEqual(labels[:19], [
+			"Customer Code", "Customer Name", "Item Code", "Item Name", "Customer PO Date", "Sales Order No.",
+			"Customer PO No.", "SO Length (Mtr)", "Assorted Length", "SO Pcs", "SO Qty",
+			"Expected Delivery Date", "Rate", "Location",
 			"Ready PC", "Ready Qty", "Clearance", "Pending CLR", "After CLR (Rejected)"])
-		self.assertEqual(labels[16:23], [
+		self.assertEqual(labels[19:26], [
 			"Pending To Ready PC", "Pending To Ready Qty", "Dispatch PCS", "Dispatch Qty",
 			"SO Balance PCS", "SO Balance Qty", "RFD Qty"])
-		# Nothing dropped: every field of the old sheet is still there.
+		# Every other field of the old sheet is still there (After MFG, Grade and Section went in feedback 7).
 		fields = {c["fieldname"] for c in po_sheet.get_columns({"show_batch_wise": 1})}
-		for f in ("customer", "sales_order", "grade", "section", "so_warehouse", "assorted_length",
-				"after_mfg", "new_length", "batch_no", "warehouse"):
+		for f in ("customer", "sales_order", "so_warehouse", "assorted_length", "new_length", "batch_no", "warehouse"):
 			self.assertIn(f, fields)
 
 	def test_item_name_is_on_every_row(self):
@@ -294,9 +295,9 @@ class TestTeamFeedback6Layout(FrappeTestCase):
 
 		filters = {"view": "FG Pending To Roll", "item_code": [frappe.db.get_value(
 			"Sales Order Item", {"docstatus": 1, "is_manufacture": 1}, "item_code")]}
-		self.assertEqual(po_sheet.execute(dict(filters)), fg_pending_to_roll.execute(dict(filters)))
+		self.assertEqual(po_sheet.execute(dict(filters))[:2], tuple(fg_pending_to_roll.execute(dict(filters))[:2]))
 		cols, rows = po_sheet.execute({"view": "Lines"})[:2]
-		self.assertEqual(cols[0]["label"], "Customer Name")
+		self.assertEqual(cols[0]["label"], "Customer Code")
 
 	def test_pending_sales_order_sheet_opens_so_consolidated(self):
 		import os
@@ -305,3 +306,404 @@ class TestTeamFeedback6Layout(FrappeTestCase):
 			"pending_sales_order_sheet.js")).read()
 		self.assertIn('frappe.set_route("query-report", "SO Consolidated Status"', js)
 		self.assertIn('order_status: "Incomplete"', js)
+
+
+# ----------------------------------------------------------------------------
+# Team feedback 7 (3 Dec 2026, tested on demo d0687d6)
+# ----------------------------------------------------------------------------
+
+
+class FakeBulk:
+	"""Stands in for PoSheetBulk: one order's lines, Work Orders, Finish rows and reservations."""
+
+	def __init__(self, lines, work_orders=(), pwo=(), rejected_by_se=None, wo_se=None, sre=(), dispatch=None,
+			rejected_warehouses=(), pr_items=None, sle=None):
+		self._lines = lines
+		self._wo = list(work_orders)
+		self._pwo = list(pwo)
+		self._rejected_by_se = rejected_by_se or {}
+		self._wo_se = wo_se or {}
+		self._sre = list(sre)
+		self._dispatch = dispatch or {}
+		self.rejected_warehouses = set(rejected_warehouses)
+		self._pr = pr_items or {}
+		self._sle = sle or {}
+
+	def so_items(self, so):
+		return [l for l in self._lines if l.parent == so]
+
+	def work_orders(self, so, item):
+		return [w for w in self._wo if w.sales_order == so and w.production_item == item]
+
+	def work_order_line(self, name):
+		w = next((w for w in self._wo if w.name == name), None)
+		return (w.sales_order, w.sales_order_item) if w else None
+
+	def pwo_rows(self, so, item):
+		return [r for r in self._pwo if r.item == item and so in (r.sales_order, r.old_sales_order)]
+
+	def stock_entries(self, wo_names):
+		return [se for wo in wo_names for se in self._wo_se.get(wo, [])]
+
+	def rejected_transfer_qty(self, item, se_names):
+		return sum(self._rejected_by_se.get(se, 0) for se in se_names)
+
+	def stock_entry_detail(self, se, item):
+		return [frappe._dict(batch_no="B-" + se, length=None)]
+
+	def batch_length(self, batch):
+		return None
+
+	def sle_by_batch(self, item, batch):
+		return self._sle.get(batch, [])
+
+	def pr_items(self, so, line):
+		return self._pr.get(line, [])
+
+	def reservations(self, so, line):
+		return [r for r in self._sre if r.voucher_detail_no == line]
+
+	def dispatch(self, line):
+		return self._dispatch.get(line, (0, 0))
+
+	def grade(self, item):
+		return ""
+
+	def city(self, address):
+		return ""
+
+
+SO = frappe._dict(name="SO-FB7", customer="CUST-1", customer_name="Party 1", po_no="PO-1", po_date=None,
+	delivery_date=None, customer_address=None, transaction_date=None, status="To Deliver and Bill")
+
+
+def fb7_line(name, item="FG-1", pieces=0, qty=10.0, manufacture=1, warehouse="Finished Goods - T", **k):
+	return frappe._dict(name=name, parent=SO.name, item_code=item, item_name="Item " + item, length_size=12,
+		qty=qty, pieces=pieces, rate=50, assorted_length="", is_manufacture=manufacture, warehouse=warehouse,
+		stock_reserved_qty=0, **k)
+
+
+def fb7_pwo(name, item="FG-1", ready_qty=0.0, ready_pieces=0, work_order=None, warehouse="Finished Goods - T"):
+	return frappe._dict(name=name, item=item, item_name="Item " + item, sales_order=SO.name, old_sales_order=None,
+		variation=0, length_size=12, ready_qty=ready_qty, ready_pieces=ready_pieces, work_order=work_order,
+		target_warehouse=warehouse, stock_entry_reference="SE-" + name)
+
+
+def fb7_sre(line, warehouse, qty):
+	return frappe._dict(voucher_detail_no=line, warehouse=warehouse, reserved_qty=qty)
+
+
+def fb7_rows(bulk, **filters):
+	frappe.local.po_sheet_rejected_warehouses = bulk.rejected_warehouses
+	try:
+		rows = po_sheet._build_rows([SO], frappe._dict(filters), bulk)
+	finally:
+		frappe.local.po_sheet_rejected_warehouses = None
+	for r in rows:
+		# As get_data does after building the rows (absent before feedback 7).
+		getattr(po_sheet, "settle_by_pieces", lambda r: r)(r)
+	return rows
+
+
+class TestFb7Columns(FrappeTestCase):
+	def _fields(self, **filters):
+		return [c["fieldname"] for c in po_sheet.get_columns(filters)]
+
+	def test_po2_item_code_shows_only_the_code(self):
+		# A Link to Item shows "code: name" when the row has item_name (ERPNext link formatter).
+		col = next(c for c in po_sheet.get_columns({}) if c["fieldname"] == "item_code")
+		self.assertEqual(col["fieldtype"], "Data")
+
+	def test_po6_po8_after_mfg_grade_section_removed(self):
+		for filters in ({}, {"show_batch_wise": 1}):
+			fields = self._fields(**filters)
+			for f in ("after_mfg", "grade", "section"):
+				self.assertNotIn(f, fields)
+
+	def test_rows_keep_grade_and_section_for_fg_pending_to_roll(self):
+		rows = fb7_rows(FakeBulk([fb7_line("L1")]))
+		self.assertIn("grade", rows[0])
+		self.assertIn("section", rows[0])
+
+	def test_po7_column_order(self):
+		for filters in ({}, {"show_batch_wise": 1}):
+			fields = self._fields(**filters)
+			self.assertEqual(fields.index("party_name") - fields.index("customer"), 1)
+			self.assertEqual(fields.index("assorted_length") - fields.index("length"), 1)
+			self.assertEqual(fields.index("po_no") - fields.index("sales_order"), 1)
+		labels = {c["fieldname"]: c["label"] for c in po_sheet.get_columns({})}
+		self.assertEqual(labels["customer"], "Customer Code")
+		self.assertEqual(labels["sales_order"], "Sales Order No.")
+
+
+class TestFb7QtyFollowsPieces(FrappeTestCase):
+	"""PO 9a / 9b: Pending To Ready Qty and SO Balance Qty did not reach 0 when the pieces did."""
+
+	def test_all_pieces_ready_and_sent(self):
+		bulk = FakeBulk([fb7_line("L1", pieces=2, qty=0.291)], pwo=[fb7_pwo("P1", ready_qty=0.29, ready_pieces=2)],
+			dispatch={"L1": (2, 0.29)})
+		row = fb7_rows(bulk)[0]
+		self.assertEqual(row["pending_ready_pc"], 0)
+		self.assertEqual(row["pending_ready_weight"], 0)
+		self.assertEqual(row["balance_pcs"], 0)
+		self.assertEqual(row["balance_weight"], 0)
+		self.assertTrue(po_sheet.line_is_complete(row))
+
+	def test_more_weight_sent_than_ordered_with_all_pieces(self):
+		bulk = FakeBulk([fb7_line("L1", pieces=16, qty=3.452)], dispatch={"L1": (16, 3.475)})
+		self.assertEqual(fb7_rows(bulk)[0]["balance_weight"], 0)
+
+	def test_pieces_still_to_send_keep_their_qty(self):
+		bulk = FakeBulk([fb7_line("L1", pieces=53, qty=34.003)], dispatch={"L1": (51, 32.805)})
+		row = fb7_rows(bulk)[0]
+		self.assertAlmostEqual(row["balance_weight"], 1.198, 6)
+		self.assertFalse(po_sheet.line_is_complete(row))
+		# Weight over-sent while pieces remain: left as it is (open question to the team).
+		bulk = FakeBulk([fb7_line("L1", pieces=53, qty=34.003)], dispatch={"L1": (51, 34.5)})
+		self.assertAlmostEqual(fb7_rows(bulk)[0]["balance_weight"], -0.497, 6)
+
+	def test_line_without_pieces_keeps_its_qty(self):
+		bulk = FakeBulk([fb7_line("L1", pieces=0, qty=5)], pwo=[fb7_pwo("P1", ready_qty=4.99)], dispatch={"L1": (0, 4.99)})
+		row = fb7_rows(bulk)[0]
+		self.assertAlmostEqual(row["pending_ready_weight"], 0.01, 6)
+		self.assertAlmostEqual(row["balance_weight"], 0.01, 6)
+
+	def test_rejected_weight_stays_pending_when_pieces_are_ready(self):
+		row = po_sheet.settle_by_pieces({"pcs": 100, "pending_ready_pc": 0, "pending_ready_weight": 3.01,
+			"after_clr_rejected": 3, "balance_pcs": 100, "balance_weight": 10})
+		self.assertEqual(row["pending_ready_weight"], 3)  # the 0.01 t drift dropped
+		row = po_sheet.settle_by_pieces({"pcs": 100, "pending_ready_pc": -20, "pending_ready_weight": 1,
+			"after_clr_rejected": 3, "balance_pcs": 100, "balance_weight": 10})
+		self.assertEqual(row["pending_ready_weight"], 1)  # never more than the weight still short
+
+	def test_real_order_mu_so26_00307(self):
+		# Production copy (2 Dec): FG000911 lines with every piece sent, a few kg left on the qty.
+		if not frappe.db.exists("Sales Order", "MU-SO26-00307"):
+			self.skipTest("MU-SO26-00307 not on this site")
+		rows = po_sheet.get_data(frappe._dict(sales_order="MU-SO26-00307", type=""))
+		done = [r for r in rows if r["item_code"] == "FG000911" and r["pcs"] > 0 and r["balance_pcs"] <= 0]
+		self.assertTrue(done)
+		for r in done:
+			self.assertEqual(r["balance_weight"], 0, r.get("sales_order_item"))
+		for r in rows:
+			if r["pcs"] > 0 and r["pending_ready_pc"] <= 0:
+				self.assertLessEqual(r["pending_ready_weight"], r["after_clr_rejected"] + 1e-9)
+
+
+class TestFb7PendingToReadyAddsRejectedBack(FrappeTestCase):
+	def test_over_made_line_counts_only_what_is_short(self):
+		# 10 ordered, 12 made, 3 rejected: 9 good, 1 still to make (was 3).
+		bulk = FakeBulk([fb7_line("L1", qty=10)], work_orders=[
+			frappe._dict(name="WO-1", sales_order=SO.name, production_item="FG-1", sales_order_item="L1")],
+			pwo=[fb7_pwo("P1", ready_qty=12, work_order="WO-1")], wo_se={"WO-1": ["SE-1"]}, rejected_by_se={"SE-1": 3})
+		row = fb7_rows(bulk)[0]
+		self.assertEqual(row["after_clr_rejected"], 3)
+		self.assertAlmostEqual(row["pending_ready_weight"], 1, 6)
+
+	def test_short_line_adds_rejected_back(self):
+		bulk = FakeBulk([fb7_line("L1", qty=10)], work_orders=[
+			frappe._dict(name="WO-1", sales_order=SO.name, production_item="FG-1", sales_order_item="L1")],
+			pwo=[fb7_pwo("P1", ready_qty=8, work_order="WO-1")], wo_se={"WO-1": ["SE-1"]}, rejected_by_se={"SE-1": 1})
+		self.assertAlmostEqual(fb7_rows(bulk)[0]["pending_ready_weight"], 3, 6)
+
+
+class TestFb7RejectedPerLine(FrappeTestCase):
+	"""PO 12: rejections matched to Work Orders by order + item; MU-SO26-00664 has three FG001451 lines."""
+
+	def _bulk(self):
+		lines = [fb7_line("L1"), fb7_line("L2"), fb7_line("L3")]
+		wos = [frappe._dict(name=f"WO-{i}", sales_order=SO.name, production_item="FG-1", sales_order_item=f"L{i}")
+			for i in (1, 2, 3)]
+		return FakeBulk(lines, work_orders=wos, wo_se={f"WO-{i}": [f"SE-{i}"] for i in (1, 2, 3)},
+			rejected_by_se={"SE-1": 0.5, "SE-2": 0.256})
+
+	def test_each_line_shows_its_own_rejections(self):
+		# Rows come in line order.
+		self.assertEqual([r["after_clr_rejected"] for r in fb7_rows(self._bulk())], [0.5, 0.256, 0])
+
+	def test_work_order_without_line_or_of_another_order_still_counts(self):
+		soi = fb7_line("L1")
+		wos = [frappe._dict(name="WO-A", sales_order=SO.name, production_item="FG-1", sales_order_item=None),
+			frappe._dict(name="WO-B", sales_order=SO.name, production_item="FG-1", sales_order_item="L2")]
+		pwo = [frappe._dict(work_order="WO-OTHER-ORDER"), frappe._dict(work_order="WO-B")]
+		self.assertEqual(po_sheet.line_work_orders(SO.name, soi, wos, pwo, FakeBulk([soi], work_orders=wos)),
+			["WO-A", "WO-OTHER-ORDER"])
+
+	def test_real_order_with_one_item_on_several_lines(self):
+		# Production copy: an order with the same item on several lines, a Work Order and
+		# Manufacture entry per line. Rejected - MUPL is not flagged on demo or production
+		# (is_rejected_warehouse = 0), so the test flags it and adds one Stock Transfer to it.
+		row = frappe.db.sql(
+			"""select wo.sales_order, wo.production_item from `tabWork Order` wo
+			join `tabSales Order` so on so.name = wo.sales_order
+			where wo.docstatus = 1 and so.docstatus = 1 and so.status not in ('Closed', 'Completed')
+				and exists (select 1 from `tabStock Entry` se where se.work_order = wo.name and se.docstatus = 1)
+			group by wo.sales_order, wo.production_item having count(distinct wo.sales_order_item) > 1
+			order by wo.sales_order desc limit 1""", as_dict=True)
+		if not row or not frappe.db.exists("Warehouse", "Rejected - MUPL"):
+			self.skipTest("no order with one item on several lines")
+		so, item = row[0].sales_order, row[0].production_item
+		wo = frappe.db.sql(
+			"""select wo.name, wo.sales_order_item, se.name se from `tabWork Order` wo
+			join `tabStock Entry` se on se.work_order = wo.name and se.docstatus = 1
+			where wo.sales_order = %s and wo.production_item = %s and wo.docstatus = 1
+			order by wo.creation limit 1""", (so, item), as_dict=True)[0]
+		frappe.db.set_value("Warehouse", "Rejected - MUPL", "is_rejected_warehouse", 1)
+		st = frappe.get_doc({"doctype": "Stock Transfer", "name": "ST-FB7-TEST", "docstatus": 1,
+			"company": frappe.db.get_value("Sales Order", so, "company"), "target_warehouse": "Rejected - MUPL"})
+		st.db_insert()
+		frappe.get_doc({"doctype": "Stock Transfer Item", "name": "STI-FB7-TEST", "parent": st.name,
+			"parenttype": "Stock Transfer", "parentfield": "items", "idx": 1, "docstatus": 1, "item_code": item,
+			"qty": 0.321, "source_document_type": "Stock Entry", "source_document_name": wo.se}).db_insert()
+		try:
+			rows = po_sheet.get_data(frappe._dict(sales_order=so, type="Manufacturing", item_code=[item]))
+			self.assertGreater(len(rows), 1)
+			# One line has the rejection, the others none (each showed 0.321 before).
+			self.assertEqual(sorted(round(r["after_clr_rejected"], 6) for r in rows),
+				[0] * (len(rows) - 1) + [0.321])
+			for r in rows:
+				self.assertAlmostEqual(r["after_clr_rejected"], 0.321 if r.get("sales_order_item") == wo.sales_order_item
+					else 0, 6)
+		finally:
+			frappe.db.rollback()
+
+
+class TestFb7ClearanceEveryWarehouse(FrappeTestCase):
+	"""PO 5 (part 1): Clearance counted only the line's own warehouse."""
+
+	def test_manufacturing_line(self):
+		bulk = FakeBulk([fb7_line("L1")], sre=[fb7_sre("L1", "Finished Goods - T", 80.091),
+			fb7_sre("L1", "For Mill (EXTRA) - T", 39.12)])
+		self.assertAlmostEqual(fb7_rows(bulk)[0]["clearence"], 119.211, 6)
+
+	def test_reservation_in_a_rejected_warehouse_does_not_count(self):
+		bulk = FakeBulk([fb7_line("L1")], sre=[fb7_sre("L1", "Finished Goods - T", 2),
+			fb7_sre("L1", "Rejected - T", 1)], rejected_warehouses=["Rejected - T"])
+		self.assertEqual(fb7_rows(bulk)[0]["clearence"], 2)
+
+	def test_trading_line(self):
+		pr = frappe._dict(name="PR-1", qty=10, pieces=0, batch_no="", warehouse="Trading - T", average_length=None)
+		bulk = FakeBulk([fb7_line("L1", manufacture=0, warehouse="Trading - T")], pr_items={"L1": [pr]},
+			sre=[fb7_sre("L1", "Trading - T", 2), fb7_sre("L1", "For Mill (EXTRA) - T", 3)])
+		row = fb7_rows(bulk, type="")[0]
+		self.assertEqual(row["clearence"], 5)
+		self.assertEqual(row["pending_clr"], 5)
+
+	def test_batch_wise_row(self):
+		sle = {"B-SE-P1": [frappe._dict(warehouse="Finished Goods - T", qty_after_transaction=100,
+			posting_date=None, posting_time=None, creation=None)]}
+		bulk = FakeBulk([fb7_line("L1", qty=150)], pwo=[fb7_pwo("P1", ready_qty=100)], sle=sle,
+			sre=[fb7_sre("L1", "Finished Goods - T", 80.091), fb7_sre("L1", "For Mill (EXTRA) - T", 39.12)])
+		row = fb7_rows(bulk, show_batch_wise=1)[0]
+		self.assertEqual(row["clearence"], 100)
+		self.assertEqual(row["pending_clr"], 0)
+
+	def test_take_reserved_prefers_the_batch_warehouse(self):
+		remaining = {"A": 5, "B": 5, "C": 5}
+		self.assertEqual(po_sheet.take_reserved(remaining, ["B"], 7), 7)
+		self.assertEqual(remaining, {"A": 3, "B": 0, "C": 5})
+
+	def test_real_line_mu_so26_00322(self):
+		# Production copy: 80.091 reserved in Finished Goods, 39.12 in Finished Goods RD.
+		if not frappe.db.exists("Sales Order Item", "1u8sf3645r"):
+			self.skipTest("MU-SO26-00322 line not on this site")
+		rows = po_sheet.get_data(frappe._dict(sales_order="MU-SO26-00322", type=""))
+		item, length = frappe.db.get_value("Sales Order Item", "1u8sf3645r", ["item_code", "length_size"])
+		same = [r for r in rows if r["item_code"] == item and r["length"] == length]
+		self.assertEqual(len(same), 1)  # the only line of this item and length
+		row = same[0]
+		reserved = sum(r.reserved_qty for r in po_sheet.get_line_reservations(
+			"MU-SO26-00322", "1u8sf3645r", ["reserved_qty"]))
+		self.assertAlmostEqual(row["clearence"], reserved, 6)
+		self.assertGreater(reserved, 80.091)
+
+
+class TestFb7OrderStatusByWholeOrder(FrappeTestCase):
+	"""PO 11: Complete / Incomplete was judged per line; MU-SO26-00526 showed under both."""
+
+	def test_filter_judges_the_whole_order(self):
+		rows = [frappe._dict(sales_order="A", so_status="To Deliver", balance_pcs=0, balance_weight=0),
+			frappe._dict(sales_order="A", so_status="To Deliver", balance_pcs=2, balance_weight=1),
+			frappe._dict(sales_order="B", so_status="To Deliver", balance_pcs=0, balance_weight=0)]
+		self.assertEqual([r.sales_order for r in po_sheet.filter_by_order_status(rows, "Complete")], ["B"])
+		self.assertEqual([r.sales_order for r in po_sheet.filter_by_order_status(rows, "Incomplete")], ["A", "A"])
+
+	def test_real_order_mu_so26_00526(self):
+		# One FG001375 line fully sent, the other 51 of 53 pieces.
+		if not frappe.db.exists("Sales Order", "MU-SO26-00526"):
+			self.skipTest("MU-SO26-00526 not on this site")
+		f = dict(sales_order="MU-SO26-00526", type="")
+		self.assertEqual(po_sheet.get_data(frappe._dict(f, order_status="Complete")), [])
+		self.assertEqual(len(po_sheet.get_data(frappe._dict(f, order_status="Incomplete"))),
+			len(po_sheet.get_data(frappe._dict(f))))
+
+	def test_lines_hidden_by_an_item_filter_still_count(self):
+		# An order with a complete line of one item and an unfinished line of another.
+		row = frappe.db.sql(
+			"""select so.name, a.item_code from `tabSales Order` so
+			join `tabSales Order Item` a on a.parent = so.name and a.pieces > 0
+				and (select ifnull(sum(pieces), 0) from `tabDelivery Note Item` d
+					where d.so_detail = a.name and d.docstatus = 1) >= a.pieces
+			join `tabSales Order Item` b on b.parent = so.name and b.item_code != a.item_code and b.pieces > 0
+				and (select ifnull(sum(pieces), 0) from `tabDelivery Note Item` d
+					where d.so_detail = b.name and d.docstatus = 1) < b.pieces
+			where so.docstatus = 1 and so.status not in ('Closed', 'Completed')
+				and not exists (select 1 from `tabSales Order Item` c where c.parent = so.name
+					and c.item_code = a.item_code and c.name != a.name)
+			limit 1""", as_dict=True)
+		if not row:
+			self.skipTest("no such order")
+		so, item = row[0].name, row[0].item_code
+		f = dict(sales_order=so, type="", item_code=[item])
+		shown = po_sheet.get_data(frappe._dict(f))
+		self.assertTrue(shown and all(po_sheet.line_is_complete(r) for r in shown))
+		self.assertEqual(po_sheet.get_data(frappe._dict(f, order_status="Complete")), [])
+		self.assertEqual(len(po_sheet.get_data(frappe._dict(f, order_status="Incomplete"))), len(shown))
+		# Same answer from the Type filter path, which reads the hidden lines from the run.
+		self.assertEqual(po_sheet.complete_orders_of(
+			frappe.get_all("Sales Order", filters={"name": so}, fields=["name", "status"]),
+			po_sheet.PoSheetBulk(frappe.get_all("Sales Order", filters={"name": so},
+				fields=["name", "customer_address"])), None), set())
+
+
+class TestFb7TotalRow(FrappeTestCase):
+	"""PO 10: the PO Sheet had no Total row (add_total_row 0 since July)."""
+
+	def test_report_has_a_total_row(self):
+		import json
+		from pathlib import Path
+
+		d = json.loads((Path(frappe.get_app_path("madhav", "madhav", "report", "po_sheet")) / "po_sheet.json").read_text())
+		self.assertEqual(d["add_total_row"], 1)
+
+	def test_patch_sets_the_sites_report(self):
+		from madhav.patches.v1_0 import po_sheet_total_row
+
+		frappe.db.set_value("Report", "PO Sheet", "add_total_row", 0, update_modified=False)
+		po_sheet_total_row.execute()
+		self.assertEqual(frappe.db.get_value("Report", "PO Sheet", "add_total_row"), 1)
+		frappe.db.rollback()
+
+	def test_rate_left_out_of_the_total(self):
+		col = next(c for c in po_sheet.get_columns({}) if c["fieldname"] == "rate")
+		self.assertTrue(col.get("disable_total"))
+
+	def test_fg_pending_to_roll_view_skips_the_report_total(self):
+		result = po_sheet.execute({"view": "FG Pending To Roll", "item_code": ["NO-SUCH-ITEM"]})
+		self.assertEqual(len(result), 6)
+		self.assertTrue(result[5])
+		self.assertEqual(len(po_sheet.execute({"view": "Lines", "sales_order": "NO-SUCH-ORDER"})), 2)
+
+	def test_batch_rows_carry_their_order_line(self):
+		# The Total counts a line's order figures once over its batch rows (po_sheet.js).
+		bulk = FakeBulk([fb7_line("L1", qty=150)], pwo=[fb7_pwo("P1", ready_qty=100), fb7_pwo("P2", ready_qty=40)])
+		rows = fb7_rows(bulk, show_batch_wise=1)
+		self.assertEqual([r.get("sales_order_item") for r in rows], ["L1", "L1"])
+
+	def test_total_hook_in_the_report_script(self):
+		import os
+
+		js = open(os.path.join(frappe.get_app_path("madhav", "madhav", "report", "po_sheet"), "po_sheet.js")).read()
+		self.assertIn("get_datatable_options", js)
+		self.assertIn("columnTotal", js)
+		self.assertIn("sales_order_item", js)
