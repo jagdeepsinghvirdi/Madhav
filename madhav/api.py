@@ -939,16 +939,43 @@ def get_so_item_pcs(sales_order, item_code, sales_order_item, row_id=None):
 
     return so_item
 
+def fill_blank_source_warehouses(wo_doc):
+    """Give each raw-material row without a Source Warehouse the item's default
+    warehouse for the company, then its item group's, then the Work Order's own
+    Source Warehouse. ERPNext 15.128.0 refuses to submit a Work Order with a blank
+    one (team feedback 8, 4 Dec 2026: RM000417 on MFG-PP-2026-00332)."""
+    from erpnext.setup.doctype.item_group.item_group import get_item_group_defaults
+    from erpnext.stock.doctype.item.item import get_item_defaults
+
+    for row in wo_doc.get("required_items") or []:
+        if row.source_warehouse or not row.item_code:
+            continue
+        warehouse = (
+            get_item_defaults(row.item_code, wo_doc.company).get("default_warehouse")
+            or get_item_group_defaults(row.item_code, wo_doc.company).get("default_warehouse")
+            or wo_doc.get("source_warehouse")
+        )
+        if warehouse:
+            row.source_warehouse = warehouse
+
+
 @frappe.whitelist()
 def update_latest_wo_from_pp(production_plan):
+    """Copy the plan's length, pieces, PO no., remarks and customer into the
+    plan's draft Work Orders, then submit them.
+
+    The copied details are saved before the submit. If a submit fails (for
+    example no Source Warehouse for the raw material), that Work Order stays a
+    draft with its details, the others still go through, and the failures are
+    returned so the form can say what to do (team feedback 8, 4 Dec 2026)."""
 
     if not production_plan:
         return {"status": "no_pp"}
 
-    # Fetch all Work Orders for this PP
+    # Only drafts: submitted ones were done before, and a cancelled one cannot be saved.
     wo_list = frappe.get_all(
         "Work Order",
-        filters={"production_plan": production_plan},
+        filters={"production_plan": production_plan, "docstatus": 0},
         fields=["name", "production_plan_item", "sales_order"]
     )
 
@@ -956,6 +983,7 @@ def update_latest_wo_from_pp(production_plan):
         return {"status": "no_wo"}
 
     updated = 0
+    failed = []
 
     for wo in wo_list:
         if not wo.production_plan_item:
@@ -986,16 +1014,31 @@ def update_latest_wo_from_pp(production_plan):
         wo_doc.customer = sales_order.customer
         wo_doc.customer_name = sales_order.customer_name
         wo_doc.skip_transfer = 1
+        fill_blank_source_warehouses(wo_doc)
 
         wo_doc.save()
 
-        wo_doc.submit()
+        save_point = "madhav_wo_submit"
+        frappe.db.savepoint(save_point)
+        messages_before = len(frappe.local.message_log)
+        try:
+            wo_doc.submit()
+        except frappe.ValidationError as e:
+            frappe.db.rollback(save_point=save_point)
+            # The form shows one clear message for all failures instead of ERPNext's red pop-up.
+            del frappe.local.message_log[messages_before:]
+            failed.append({
+                "work_order": wo.name,
+                "error": frappe.utils.strip_html(str(e)) or _("Could not be submitted"),
+            })
+            continue
 
         updated += 1
 
     return {
-        "status": "ok",
-        "updated_wo": updated
+        "status": "partial" if failed else "ok",
+        "updated_wo": updated,
+        "failed": failed,
     }
 
 
