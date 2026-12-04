@@ -418,7 +418,10 @@ class TestRowBeyondTheOrderLine(FrappeTestCase):
 		if self.limit < self.line.open_qty + 0.5:
 			self.skipTest("the order's 20 % is used up")
 		within = flt(self.line.open_qty + 0.5, 3)  # over the line, inside the order's 20 %
-		d = new_upload([line_row(self.line, within), line_row(self.line, 4)])
+		# The second row must end past the order's 20 % whatever the line's data
+		# (4 t was not enough on 4 Dec data: that line's allowance had room left).
+		past = max(4, flt(self.limit - within + 1, 3))
+		d = new_upload([line_row(self.line, within), line_row(self.line, past)])
 		d.plan_rows()
 		a, b = d.items
 		self.assertIn("over what the line still needs", a.result)
