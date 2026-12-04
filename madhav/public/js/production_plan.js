@@ -132,9 +132,25 @@ function update_latest_work_order(frm) {
             production_plan: frm.doc.name
         },
         freeze: true,
-        callback: function () {
+        callback: function (r) {
             frm.reload_doc();
-            frappe.msgprint("✅ Work Order updated from Production Plan!");
+            const failed = (r.message && r.message.failed) || [];
+            if (!failed.length) {
+                frappe.msgprint("✅ Work Order updated from Production Plan!");
+                return;
+            }
+            // Team feedback 8: a Work Order that could not be submitted stays a draft
+            // with the plan's details; say which one and what to do.
+            const rows = failed.map(f =>
+                `<li><a href="/app/work-order/${encodeURIComponent(f.work_order)}">${frappe.utils.escape_html(f.work_order)}</a>: ${frappe.utils.escape_html(f.error)}</li>`
+            ).join("");
+            frappe.msgprint({
+                title: __("Work Order not submitted"),
+                indicator: "orange",
+                message: `<p>${__("These Work Orders were created with the plan's details but are still drafts:")}</p>
+                    <ul>${rows}</ul>
+                    <p>${__("Open each one, fill in the missing value (for example the Source Warehouse of the raw material), and submit it. Do not use Create > Work Order again: that would make a second Work Order.")}</p>`,
+            });
         }
     });
 }
