@@ -15,6 +15,7 @@ its own logic and asks this class instead of the database.
 from collections import defaultdict
 
 import frappe
+from frappe.utils import flt
 
 CHUNK = 5000
 
@@ -41,6 +42,51 @@ def _get_all(doctype, in_field, values, filters=None, fields=None, order_by=None
 			kwargs["filters"][in_field] = ["in", part]
 		out += frappe.get_all(doctype, **kwargs)
 	return out
+
+
+def posted_ready_qty(pwo):
+	"""Ready weight of a Finish Work Order row as posted to stock.
+
+	Team feedback 9 (4 Dec 2026), point 5: a Sales Order row with Deliver as
+	Qty off posts Calculated Qty (the section weight), not the scale weight
+	typed in Actual Ready Qty; Ready Qty showed 14.220 where 14.150 was posted
+	and accepted. Same rule as the posting (finish_work_order._pwo_basis_qty)."""
+	from madhav.madhav.doctype.finish_work_order.finish_work_order import _pwo_basis_qty
+
+	posted = _pwo_basis_qty(pwo)
+	return posted if flt(posted) > 0 else flt(pwo.ready_qty)
+
+
+def written_off_qty(batches):
+	"""{batch: weight issued out by submitted Material Issues}, from any warehouse.
+
+	Team feedback 9 (4 Dec 2026), point 3: on 20 Sep the whole stock was
+	issued out (RDST26-00234 ...) and received again on 25 Sep under new batch
+	numbers, linked to no order. The PO Sheet still counted the old batches as
+	made for the order and ready to dispatch (18 orders, 255 bars, 1,450 t)."""
+	out = defaultdict(float)
+	batches = sorted(b for b in set(batches or ()) if b)
+	for part in _chunks(batches):
+		# v15: batches through the bundle; older rows carry batch_no on the line.
+		for r in frappe.db.sql(
+			"""select sbe.batch_no, sum(abs(sbe.qty)) as qty
+			from `tabStock Entry` se
+			join `tabStock Entry Detail` sed on sed.parent = se.name
+			join `tabSerial and Batch Entry` sbe on sbe.parent = sed.serial_and_batch_bundle
+			where se.docstatus = 1 and se.purpose = 'Material Issue' and sbe.batch_no in %(b)s
+			group by sbe.batch_no
+			union all
+			select sed.batch_no, sum(sed.transfer_qty) as qty
+			from `tabStock Entry` se
+			join `tabStock Entry Detail` sed on sed.parent = se.name
+			where se.docstatus = 1 and se.purpose = 'Material Issue' and sed.batch_no in %(b)s
+				and ifnull(sed.serial_and_batch_bundle, '') = ''
+			group by sed.batch_no""",
+			{"b": tuple(part)},
+			as_dict=True,
+		):
+			out[r.batch_no] += flt(r.qty)
+	return dict(out)
 
 
 class PoSheetBulk:
@@ -87,9 +133,10 @@ class PoSheetBulk:
 				{"docstatus": 1, "item": ["in", list(items) or [""]]},
 				["name", "ready_pieces", "ready_qty", "sales_order", "item", "item_name", "length_size",
 					"pieces", "qty", "target_warehouse", "stock_entry_reference", "work_order", "variation",
-					"old_sales_order"],
+					"old_sales_order", "calculated_qty", "deliver_as_qty", "make_it_unplanned"],
 				order_by="`tabPending Work Orders`.`modified` DESC",
 				or_in_fields=["sales_order", "old_sales_order"]):
+			r.ready_qty = posted_ready_qty(r)
 			for so in {r.sales_order, r.old_sales_order}:
 				if so and r.name not in seen[(so, r.item)]:
 					seen[(so, r.item)].add(r.name)
@@ -140,6 +187,7 @@ class PoSheetBulk:
 			for r in _get_all("Batch", "name", batches, None, ["name", "average_length"])
 		}
 		self._load_batch_ledger(batches, items)
+		self._written_off = written_off_qty({r.batch_no for r in self._se_detail.values() if r.batch_no})
 
 		# Reservations of each line.
 		self._sre = defaultdict(list)
@@ -230,6 +278,10 @@ class PoSheetBulk:
 
 	def given_away(self, line):
 		return self._given.get(line, [])
+
+	def written_off(self, batch_no):
+		"""Weight of an own-production batch issued out by Material Issue."""
+		return self._written_off.get(batch_no, 0)
 
 	def _load_batch_ledger(self, batches, items):
 		"""Stock ledger rows of each batch: through its bundles (v15), else by batch_no."""

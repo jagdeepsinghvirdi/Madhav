@@ -256,13 +256,22 @@ def release_and_move_on_close(so):
 	if plan.moves and not plan.target:
 		frappe.throw(_("Warehouse {0} not found for {1}.").format(frappe.bold(FOR_MILL), so.company))
 
+	from madhav.madhav.utils.reservation_release_log import (
+		ORDER_CLOSED,
+		cancelled_reservation_record,
+		log_releases,
+	)
+
+	released = []
 	for r in plan.reservations:
 		if flt(r.delivered_qty) <= QTY_EPSILON:
+			released.append(cancelled_reservation_record(r.name))
 			sre = frappe.get_doc("Stock Reservation Entry", r.name)
 			sre.flags.ignore_permissions = True
 			sre.cancel()
 		else:
-			_release_leftover_on_sre(r.name)
+			released.append(_release_leftover_on_sre(r.name))
+	log_releases(released, "Sales Order", so.name, ORDER_CLOSED)
 
 	se_name = _move_to_for_mill(so, plan) if plan.moves else None
 

@@ -353,6 +353,9 @@ class FakeBulk:
 	def given_away(self, line):
 		return self._given.get(line, [])
 
+	def written_off(self, batch_no):
+		return getattr(self, "_written_off", {}).get(batch_no, 0)
+
 	def so_items(self, so):
 		return [l for l in self._lines if l.parent == so]
 

@@ -7,7 +7,16 @@ frappe.query_reports["Leftover Weight Audit"] = {
 			fieldname: "event",
 			label: __("Event"),
 			fieldtype: "Select",
-			options: ["", "Weight added by Delivery Note", "Reservation released", "Reservation restored (note cancelled)", "Leftover pending"].join("\n"),
+			options: [
+				"",
+				"Weight added by Delivery Note",
+				"Leftover weight removed",
+				"Leftover removal cancelled (note cancelled)",
+				"Reservation released",
+				"Reservation released (order closed)",
+				"Reservation restored (note cancelled)",
+				"Leftover pending",
+			].join("\n"),
 		},
 		{
 			fieldname: "from_date",

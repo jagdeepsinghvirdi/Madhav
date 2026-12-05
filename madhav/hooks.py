@@ -282,6 +282,7 @@ doc_events = {
             "madhav.madhav.utils.qc_line.validate_delivery_not_under_inspection",
         ],
         "before_submit":"madhav.doc_events.delivery_note.before_submit",
+        "before_cancel": "madhav.doc_events.delivery_note.before_cancel",
         "on_cancel": "madhav.doc_events.delivery_note.on_cancel",
     },
 

@@ -27,11 +27,35 @@ def execute(filters=None):
         return (*result[:5], True)
     columns = get_columns(filters)
     data = get_data(filters)
+    lengths_as_text(data)
     if data and in_report_export():
         # Excel / CSV export: the Total row as the screen shows it (see
         # export_total_row); Frappe's own sum is skipped.
         return columns, data + [export_total_row(columns, data)], None, None, None, True
     return columns, data
+
+
+# Team feedback 9 (4 Dec 2026), point 4: the SO Len / New Length columns are
+# Data columns, and the datatable's filter breaks on a number (it strips HTML
+# from the value, which only works on text), so typing 5.62 filtered nothing.
+LENGTH_TEXT_FIELDS = ("length", "new_length")
+
+
+def length_text(value):
+    """A length as the filter needs it: text, shown as before (5.62, 6)."""
+    if value is None or isinstance(value, str):
+        return value
+    return ("%.4f" % flt(value)).rstrip("0").rstrip(".")
+
+
+def lengths_as_text(rows):
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        for field in LENGTH_TEXT_FIELDS:
+            if field in row:
+                row[field] = length_text(row[field])
+    return rows
 
 
 # The Total row, the same rules as po_sheet.js (madhav_po_sheet_column_total);
@@ -1076,7 +1100,9 @@ def _build_rows(sales_orders, filters, bulk):
             hold_rejected = transfer_split(
                 bulk.hold_transfers(soi.name), bulk.qc_warehouses, bulk.rejected_warehouses
             )[1]
-            given_rows = bulk.given_away(soi.name)
+            given_rows = list(bulk.given_away(soi.name)) + written_off_rows(
+                matching_pwo_rows, pwo_batch_map, bulk, bulk.given_away(soi.name)
+            ) if soi.is_manufacture else bulk.given_away(soi.name)
             # Customer returns of the line (team feedback 7, Q6): not delivered,
             # and not ready to dispatch either (see qc_figures).
             returned = PcQty(*bulk.returned(soi.name))
@@ -1226,6 +1252,39 @@ def clear_pending_production_of_finished_order(row):
         row["pending_ready_weight"] = 0
         row["after_mfg"] = 0
     return row
+
+
+def written_off_rows(pwo_rows, pwo_batch_map, bulk, party_given=()):
+    """Own production written off by a Material Issue, as rows given away.
+
+    Team feedback 9 (4 Dec 2026), point 3: a bar made for the order and then
+    issued out (the 20 Sep write-off, from any warehouse) is no longer the
+    order's: like stock given away, it comes off Ready and RFD, and Pending To
+    Ready asks for it again. Pieces: the batch's share of the Finish row's
+    pieces (the issue entries carry no pieces). Never more than the batch made,
+    less what a Party Transfer already gave away."""
+    made = {}
+    for pwo in pwo_rows or []:
+        batch = pwo_batch_map.get(pwo.name)
+        if batch:
+            pcs, qty = made.get(batch, (0, 0))
+            made[batch] = (pcs + flt(pwo.ready_pieces), qty + flt(pwo.ready_qty))
+    given_before = {}
+    for g in party_given or ():
+        if g.batch_no:
+            given_before[g.batch_no] = given_before.get(g.batch_no, 0) + flt(g.transfer_qty)
+    rows = []
+    for batch, (pcs, qty) in made.items():
+        issued = min(flt(bulk.written_off(batch)), max(0, qty - given_before.get(batch, 0)))
+        if issued <= 0.0005 or qty <= 0:
+            continue
+        rows.append(frappe._dict(
+            batch_no=batch,
+            transfer_qty=issued,
+            transfer_pieces=min(pcs, round(pcs * issued / qty)),
+            source="Material Issue",
+        ))
+    return rows
 
 
 def get_grade_and_section(item_code, item_name, grade=None):

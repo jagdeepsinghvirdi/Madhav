@@ -205,13 +205,38 @@ def get_consumed_tolerance_qty(sales_order, exclude_sre=None):
 	# reservation - which made an exactly-reserved line look over-reserved by
 	# the delivered amount and wrongly burned that much tolerance a second
 	# time.  Ordered qty vs gross base reservation is delivery-independent.
+	#
+	# Team feedback 9 (4 Dec 2026), point 6 / Q9-4: a line is also over its
+	# order by what was DELIVERED above it.  QC lines are not reserved at
+	# production and ship straight from accepted stock, so an over-delivery
+	# there never used the 20 % (MU-SO26-00498 line 13: 18.879 delivered
+	# against 18.105 ordered, no reservation; 117 lines on 37 open orders).
+	# So the line's overflow is the larger of base reserved and delivered,
+	# above the ordered qty.  Delivered is net of returns; what shipped
+	# against a tolerance reservation is left out, because that reservation
+	# is already counted above.
 	lines = frappe.db.sql(
 		"""
-		select name, stock_qty as ordered
+		select name, stock_qty as ordered,
+			ifnull(delivered_qty, 0) * ifnull(nullif(conversion_factor, 0), 1) as delivered
 		from `tabSales Order Item` where parent=%s and docstatus=1
 		""",
 		sales_order,
 		as_dict=True,
+	)
+	delivered_on_tolerance = dict(
+		frappe.db.sql(
+			"""
+			select voucher_detail_no, sum(delivered_qty)
+			from `tabStock Reservation Entry`
+			where voucher_type='Sales Order' and voucher_no=%(so)s
+				and docstatus=1 and ifnull(custom_is_tolerance,0)=1
+			group by voucher_detail_no
+			""",
+			{"so": sales_order},
+		)
+		if frappe.db.has_column("Stock Reservation Entry", "custom_is_tolerance")
+		else []
 	)
 	reserved_by_line = dict(
 		frappe.db.sql(
@@ -229,7 +254,8 @@ def get_consumed_tolerance_qty(sales_order, exclude_sre=None):
 		or []
 	)
 	for line in lines:
-		overflow = flt(reserved_by_line.get(line.name)) - flt(line.ordered)
+		delivered = flt(line.delivered) - flt(delivered_on_tolerance.get(line.name))
+		overflow = max(flt(reserved_by_line.get(line.name)), delivered) - flt(line.ordered)
 		if overflow > 0:
 			used += overflow
 
@@ -530,6 +556,31 @@ def get_so_length_window(sales_order_item):
 	)
 
 
+def get_auto_reserve_length_window(sales_order_item):
+	"""(min_length, max_length, so_length) for the automatic reservation of the
+	order's own production (Finish Work Order / Stock Transfer).
+
+	Team feedback 9 (4 Dec 2026), Q9-1b: the exact ordered length, like the
+	Reserve button; any length on an F/L or T/L line (min/max None). Since
+	1 Oct every own-production reservation with a single length was exact.
+	Party Transfer keeps get_so_length_window (± 2 m).
+	"""
+	from madhav.madhav.monkey_patch.stock_reservation_entry import (
+		EXACT_LENGTH_TOLERANCE,
+		line_takes_any_length,
+	)
+
+	if not sales_order_item or not frappe.db.has_column("Sales Order Item", "length_size"):
+		return None, None, 0
+	line = frappe.db.get_value(
+		"Sales Order Item", sales_order_item, ["length_size", "assorted_length"], as_dict=True
+	) or frappe._dict()
+	so_length = flt(line.get("length_size"))
+	if so_length <= 0 or line_takes_any_length(line.get("assorted_length")):
+		return None, None, so_length
+	return so_length - EXACT_LENGTH_TOLERANCE, so_length + EXACT_LENGTH_TOLERANCE, so_length
+
+
 def resolve_reservation_length(length=None, batch_no=None):
 	"""Prefer the explicit row length, else Batch.average_length."""
 	resolved = flt(length)
@@ -547,12 +598,13 @@ def validate_length_for_so_reservation(
 	item_code=None,
 	batch_no=None,
 ):
-	"""Block SO reservation when length is outside Sales Order length ±2.
+	"""Block SO reservation when the length is not the Sales Order line's
+	(exact; any length on F/L / T/L lines; team feedback 9, Q9-1b).
 
 	Throws a clear ValidationError so Stock Transfer / FWO submit cannot
 	silently reserve the wrong length against the Sales Order.
 	"""
-	min_length, max_length, so_length = get_so_length_window(sales_order_item)
+	min_length, max_length, so_length = get_auto_reserve_length_window(sales_order_item)
 	if min_length is None:
 		return
 
@@ -561,13 +613,11 @@ def validate_length_for_so_reservation(
 		frappe.throw(
 			frappe._(
 				"Cannot reserve against Sales Order {0}: length is missing for item {1}. "
-				"Sales Order length is {2} (allowed {3} to {4})."
+				"Sales Order length is {2}."
 			).format(
 				frappe.bold(sales_order or ""),
 				frappe.bold(item_code or ""),
 				frappe.bold(so_length),
-				frappe.bold(min_length),
-				frappe.bold(max_length),
 			)
 		)
 
@@ -575,16 +625,13 @@ def validate_length_for_so_reservation(
 		frappe.throw(
 			frappe._(
 				"Cannot reserve against Sales Order {0}: length {1} for item {2} "
-				"is outside the allowed range {3} to {4} "
-				"(Sales Order length {5} ± {6})."
+				"is not the Sales Order length {3}. Make the row unplanned (variation) "
+				"if another length was rolled."
 			).format(
 				frappe.bold(sales_order or ""),
 				frappe.bold(resolved_length),
 				frappe.bold(item_code or ""),
-				frappe.bold(min_length),
-				frappe.bold(max_length),
 				frappe.bold(so_length),
-				frappe.bold(SO_LENGTH_TOLERANCE),
 			)
 		)
 

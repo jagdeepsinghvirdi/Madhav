@@ -1,20 +1,20 @@
 # Copyright (c) 2026, Finbyz pvt. ltd. and Contributors
 # See license.txt
 
-"""Sales Order "Reserve Stock", team feedback 7 Q2 (3 Dec 2026).
+"""Sales Order "Reserve Stock": team feedback 7 Q2 (3 Dec 2026) and team
+feedback 9, point 1 (4 Dec 2026).
 
-Team: "The system should first show a message that the length is outside
-±2 m, and allow the reservation after the user accepts it. Further it should
-reserve on FIFO basis."
+Team, feedback 9: "Selection of length to be done manually by the user while
+reserving the stock. No auto-selection of ±2 m." On demo, MU-SO26-00668 (5.62 m)
+got 5.15 m and 10.5 m bars.
 
-- Batches inside the line's length window are taken oldest first (production
-  date, then creation), as the Delivery Note's reserved pool does. Before:
-  shortest first.
-- When they don't cover the line, the preview lists the other lengths that
-  would cover the rest, oldest first, and nothing is written.
-- Stock at other lengths is reserved only with ``allow_outside_window`` on the
-  row (the user accepted). Before: a default window that missed every batch
-  was silently widened to all lengths.
+- Reserve takes only batches of the exact ordered length, oldest first
+  (production date, then creation). F/L and T/L lines take any length,
+  oldest first (Q9-1a).
+- When that doesn't cover the line, the preview lists every free batch of the
+  item at other lengths; the user ticks some and can change the pieces
+  (``picked_batches`` on the row). Nothing else is taken.
+- Batches with no whole bar free ("crumbs") are never offered or taken.
 
 Fake batches are inserted straight into tabBatch (rolled back); ERPNext's
 free-stock lookup is mocked to return only them.
@@ -40,12 +40,21 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 			"""select soi.name, soi.parent, soi.item_code, soi.warehouse, soi.idx
 			from `tabSales Order Item` soi join tabItem i on i.name = soi.item_code
 			where soi.docstatus = 1 and soi.length_size = 12 and i.has_batch_no = 1
+				and ifnull(soi.assorted_length, '') = ''
 			order by soi.creation desc limit 1""",
 			as_dict=True,
 		)
 		if not line:
 			raise cls.skipTest(cls, "no submitted 12 m batch line on this site")
 		cls.line = line[0]
+		fl = frappe.db.sql(
+			"""select soi.name, soi.parent, soi.item_code, soi.warehouse, soi.idx
+			from `tabSales Order Item` soi join tabItem i on i.name = soi.item_code
+			where soi.docstatus = 1 and soi.assorted_length = 'F/L' and i.has_batch_no = 1
+			order by soi.creation desc limit 1""",
+			as_dict=True,
+		)
+		cls.fl_line = fl[0] if fl else None
 
 	def setUp(self):
 		self.free = {}  # batch_no -> free qty, what the mocked ERPNext lookup returns
@@ -57,13 +66,14 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 
 	# -- helpers ---------------------------------------------------------------
 
-	def batch(self, suffix, length, made, qty, assorted=None):
+	def batch(self, suffix, length, made, qty, assorted=None, pieces=1000, batch_qty=0, item=None):
 		name = PFX + suffix
 		frappe.db.sql(
 			"""insert into tabBatch (name, batch_id, item, average_length, assorted_length,
-				manufacturing_date, creation, modified, section_weight, pieces)
-			values (%s, %s, %s, %s, %s, %s, %s, %s, 20, 1000)""",
-			(name, name, self.line.item_code, length, assorted, made, made + " 10:00:00", made + " 10:00:00"),
+				manufacturing_date, creation, modified, section_weight, pieces, batch_qty)
+			values (%s, %s, %s, %s, %s, %s, %s, %s, 20, %s, %s)""",
+			(name, name, item or self.line.item_code, length, assorted, made, made + " 10:00:00",
+				made + " 10:00:00", pieces, batch_qty),
 		)
 		self.free[name] = qty
 		return name
@@ -78,23 +88,21 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 	def mocked(self):
 		return patch.object(sabb, "get_auto_batch_nos", side_effect=self.auto_batch_nos)
 
-	def row(self, qty, **extra):
+	def row(self, qty, line=None, **extra):
+		line = line or self.line
 		row = dict(
-			sales_order_item=self.line.name,
-			item_code=self.line.item_code,
-			warehouse=self.line.warehouse,
-			min_length=10,
-			max_length=14,
+			sales_order_item=line.name,
+			item_code=line.item_code,
+			warehouse=line.warehouse,
 			qty_to_reserve=qty,
 		)
 		row.update(extra)
 		return row
 
-	def picked_order(self, qty, allow=0):
+	def picked_order(self, qty, picked=None, line=None):
 		"""Batches auto_reserve_serial_and_batch hands ERPNext, in order."""
-		frappe.flags.stock_reservation_item_ranges = {
-			self.line.name: {"min_length": 10, "max_length": 14, "allow_outside_window": allow}
-		}
+		line = line or self.line
+		frappe.flags.stock_reservation_item_ranges = {line.name: {"picked_batches": picked or {}}}
 		seen = []
 
 		def fake_original(doc, based_on=None):
@@ -107,9 +115,9 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 
 		doc = frappe._dict(
 			voucher_type="Sales Order",
-			voucher_detail_no=self.line.name,
-			item_code=self.line.item_code,
-			warehouse=self.line.warehouse,
+			voucher_detail_no=line.name,
+			item_code=line.item_code,
+			warehouse=line.warehouse,
 			from_voucher_type=None,
 			sb_entries=[],
 		)
@@ -137,13 +145,13 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 			result = sre_patch.create_stock_reservation_entries_for_so_items(so, items_details=rows, notify=False)
 		return result, calls
 
-	# -- FIFO ------------------------------------------------------------------
+	# -- exact length, oldest first ---------------------------------------------
 
-	def test_inside_window_oldest_first_not_shortest_first(self):
-		new_short = self.batch("A", 11.0, "2026-11-20", 2.0)
-		old_long = self.batch("B", 13.5, "2026-10-01", 2.0)
-		self.assertEqual(sre_patch._get_eligible_batches_ordered([new_short, old_long], 10, 14), [old_long, new_short])
-		self.assertEqual(self.picked_order(3.0), [(old_long, 2.0), (new_short, 1.0)])
+	def test_exact_length_oldest_first(self):
+		new = self.batch("A", 12.0, "2026-11-20", 2.0)
+		old = self.batch("B", 12.0, "2026-10-01", 2.0)
+		self.batch("C", 11.0, "2026-09-01", 5.0)  # inside the old ±2 m
+		self.assertEqual(self.picked_order(3.0), [(old, 2.0), (new, 1.0)])
 
 	def test_same_production_date_goes_by_creation(self):
 		a = self.batch("A", 11.0, "2026-11-01", 1.0)
@@ -151,73 +159,94 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		frappe.db.set_value("Batch", b, "creation", "2026-11-01 08:00:00", update_modified=False)
 		self.assertEqual(sre_patch._get_eligible_batches_ordered([a, b], 10, 14), [b, a])
 
-	# -- no outside stock without the user's accept -------------------------------
+	def test_never_other_lengths_without_a_tick(self):
+		# MU-SO26-00668: a 5.62 m line got 5.15 m (inside ±2 m) and 10.5 m bars.
+		exact = self.batch("A", 12.0, "2026-11-20", 1.0)
+		self.batch("B", 11.5, "2026-09-01", 5.0)
+		self.batch("C", 7.0, "2026-09-01", 5.0)
+		self.assertEqual(self.picked_order(3.0), [(exact, 1.0)])
 
-	def test_auto_pick_never_takes_other_lengths_without_the_flag(self):
-		inside = self.batch("A", 12.0, "2026-11-20", 1.0)
-		self.batch("B", 7.0, "2026-09-01", 5.0)
-		self.assertEqual(self.picked_order(3.0), [(inside, 1.0)])
+	def test_ticked_batches_come_after_the_exact_length(self):
+		exact = self.batch("A", 12.0, "2026-11-20", 1.0)
+		ticked = self.batch("B", 7.0, "2026-11-01", 5.0)
+		self.batch("C", 16.0, "2026-09-01", 1.5)  # older, not ticked
+		self.assertEqual(self.picked_order(3.0, picked={ticked: 1.5}), [(exact, 1.0), (ticked, 1.5)])
 
-	def test_auto_pick_takes_window_first_then_other_lengths_oldest_first(self):
-		inside = self.batch("A", 12.0, "2026-11-20", 1.0)
-		out_new = self.batch("B", 7.0, "2026-11-01", 5.0)
-		out_old = self.batch("C", 16.0, "2026-09-01", 1.5)
-		no_len = self.batch("D", 0, "2026-08-01", 1.0)
-		self.assertEqual(
-			self.picked_order(3.0, allow=1), [(inside, 1.0), (no_len, 1.0), (out_old, 1.0)]
-		)
-		self.assertNotIn(out_new, [b for b, _q in self.picked_order(3.0, allow=1)])
+	def test_crumbs_are_never_taken(self):
+		# 0.002 t left on a 10-bar, 10 t batch: no whole bar.
+		self.batch("A", 12.0, "2026-09-01", 0.002, pieces=10, batch_qty=10)
+		real = self.batch("B", 12.0, "2026-11-20", 2.0)
+		self.assertEqual(self.picked_order(3.0), [(real, 2.0)])
 
-	def test_only_other_lengths_and_no_accept_reserves_nothing(self):
+	def test_assorted_line_takes_any_length_oldest_first(self):
+		if not self.fl_line:
+			self.skipTest("no F/L batch line on this site")
+		old = self.batch("A", 7.0, "2026-09-01", 1.0, item=self.fl_line.item_code)
+		new = self.batch("B", 12.0, "2026-11-01", 1.0, item=self.fl_line.item_code)
+		self.assertEqual(self.picked_order(1.5, line=self.fl_line), [(old, 1.0), (new, 0.5)])
+
+	# -- the Reserve button --------------------------------------------------------
+
+	def test_only_other_lengths_and_no_tick_reserves_nothing(self):
 		self.batch("A", 7.0, "2026-09-01", 5.0)
-		for row in (self.row(3.0), self.row(3.0, min_length=None, max_length=None)):
-			result, calls = self.create([row])
-			self.assertEqual(calls, [], "nothing may reach ERPNext's create")
-			self.assertEqual(result.get("status"), "no_eligible_items")
+		result, calls = self.create([self.row(3.0)])
+		self.assertEqual(calls, [], "nothing may reach ERPNext's create")
+		self.assertEqual(result.get("status"), "no_eligible_items")
 
-	def test_decline_caps_the_row_to_the_window(self):
+	def test_no_tick_caps_the_row_to_the_exact_length(self):
 		self.batch("A", 12.0, "2026-11-20", 1.0)
 		self.batch("B", 7.0, "2026-09-01", 5.0)
 		_result, calls = self.create([self.row(3.0)])
-		self.assertEqual(len(calls), 1)
 		rows, ranges = calls[0]
 		self.assertAlmostEqual(flt(rows[0]["qty_to_reserve"]), 1.0, places=3)
-		self.assertFalse(ranges[self.line.name].get("allow_outside_window"))
+		self.assertEqual(ranges[self.line.name]["picked_batches"], {})
 
-	def test_accept_reserves_the_rest_from_other_lengths(self):
+	def test_range_typed_in_the_dialog_takes_nothing_more(self):
+		# The old dialog sent min/max (±2 m); they are ignored now.
+		self.batch("A", 11.0, "2026-09-01", 5.0)
+		result, calls = self.create([self.row(3.0, min_length=10, max_length=14)])
+		self.assertEqual((calls, result.get("status")), ([], "no_eligible_items"))
+
+	def test_ticked_pieces_reserve_whole_bars(self):
 		self.batch("A", 12.0, "2026-11-20", 1.0)
-		self.batch("B", 7.0, "2026-09-01", 5.0)
-		_result, calls = self.create([self.row(3.0, allow_outside_window=1)])
+		b = self.batch("B", 7.0, "2026-09-01", 5.0, pieces=10, batch_qty=5.0)
+		_result, calls = self.create([self.row(3.0, picked_batches=[{"batch_no": b, "pieces": 4}])])
 		rows, ranges = calls[0]
 		self.assertAlmostEqual(flt(rows[0]["qty_to_reserve"]), 3.0, places=3)
-		self.assertEqual(ranges[self.line.name]["allow_outside_window"], 1)
-		c = sre_patch._get_batch_constraints("Sales Order", self.line.name)
-		self.assertEqual((c.min_length, c.max_length), (10.0, 14.0))
+		self.assertEqual(ranges[self.line.name]["picked_batches"], {b: 2.0})
 
-	def test_constraints_carry_the_flag_only_when_set(self):
-		frappe.flags.stock_reservation_item_ranges = {self.line.name: {"min_length": 10, "max_length": 14}}
-		self.assertNotIn("allow_outside_window", sre_patch._get_batch_constraints("Sales Order", self.line.name))
-		frappe.flags.stock_reservation_item_ranges[self.line.name]["allow_outside_window"] = 1
-		self.assertEqual(sre_patch._get_batch_constraints("Sales Order", self.line.name).allow_outside_window, 1)
+	def test_more_ticked_than_needed_is_refused(self):
+		self.batch("A", 12.0, "2026-11-20", 1.0)
+		b = self.batch("B", 7.0, "2026-09-01", 5.0, pieces=10, batch_qty=5.0)
+		with self.assertRaises(frappe.ValidationError):
+			self.create([self.row(3.0, picked_batches=[{"batch_no": b, "pieces": 10}])])
 
-	# -- the preview the pop-up shows -------------------------------------------
+	def test_a_batch_not_offered_cannot_be_ticked(self):
+		exact = self.batch("A", 12.0, "2026-11-20", 1.0)
+		crumb = self.batch("B", 7.0, "2026-09-01", 0.002, pieces=10, batch_qty=10)
+		for b in (exact, crumb, "NOT-A-BATCH"):
+			with self.assertRaises(frappe.ValidationError):
+				self.create([self.row(3.0, picked_batches=[{"batch_no": b, "qty": 0.5}])])
+
+	# -- the preview the tick list shows ------------------------------------------
 
 	def preview(self, *rows):
 		with self.mocked():
 			return sre_patch.preview_reservation_rows(frappe._dict(name=self.line.parent), list(rows))
 
-	def test_preview_lists_other_lengths_that_cover_the_rest_oldest_first(self):
+	def test_preview_lists_every_other_length_oldest_first(self):
 		self.batch("A", 12.0, "2026-11-20", 1.0)
 		self.batch("B", 7.0, "2026-11-01", 5.0)
 		self.batch("C", 16.0, "2026-09-01", 1.5)
 		self.batch("D", 16.0, "2026-09-02", 4.0)
 		(p,) = self.preview(self.row(4.0))
-		self.assertEqual(p.needs_confirm, 1)
-		self.assertEqual((p.requested_qty, p.inside_qty, p.shortfall, p.outside_qty), (4.0, 1.0, 3.0, 3.0))
-		self.assertEqual([(g.length, g.qty) for g in p.outside_lengths], [(16.0, 3.0)])
-		self.assertEqual(p.outside_lengths[0].batches, [PFX + "C", PFX + "D"])
-		# 3 t of 16 m bars at 20 kg/m: 1.5 t → 5 bars (4.69 ceil) + 1.5 t → 5 bars
-		self.assertEqual(p.outside_lengths[0].pieces, 10)
+		self.assertEqual(p.needs_pick, 1)
+		self.assertEqual((p.requested_qty, p.inside_qty, p.shortfall), (4.0, 1.0, 3.0))
+		self.assertEqual(
+			[(b.batch_no, b.length, b.qty) for b in p.other_batches],
+			[(PFX + "C", 16.0, 1.5), (PFX + "D", 16.0, 4.0), (PFX + "B", 7.0, 5.0)],
+		)
+		self.assertTrue(all(b.pieces and b.warehouse and b.batch_date for b in p.other_batches))
 
 	def test_preview_writes_nothing(self):
 		self.batch("A", 7.0, "2026-09-01", 5.0)
@@ -225,39 +254,69 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		self.preview(self.row(3.0))
 		self.assertEqual(frappe.db.count("Stock Reservation Entry"), before)
 
-	def test_preview_no_question_when_window_covers_the_line(self):
+	def test_preview_no_list_when_exact_covers_the_line(self):
 		self.batch("A", 12.0, "2026-11-20", 5.0)
 		self.batch("B", 7.0, "2026-09-01", 5.0)
 		(p,) = self.preview(self.row(3.0))
-		self.assertEqual((p.needs_confirm, p.inside_qty, p.outside_qty), (0, 3.0, 0.0))
+		self.assertEqual((p.needs_pick, p.inside_qty, p.other_batches), (0, 3.0, []))
 
 	def test_preview_no_stock_at_all(self):
 		(p,) = self.preview(self.row(3.0))
-		self.assertEqual((p.needs_confirm, p.inside_qty, p.shortfall, p.outside_lengths), (0, 0.0, 3.0, []))
+		self.assertEqual((p.needs_pick, p.inside_qty, p.shortfall, p.other_batches), (0, 0.0, 3.0, []))
 
-	def test_preview_only_other_lengths(self):
-		self.batch("A", 7.0, "2026-09-01", 1.0, assorted="R/L")
-		self.batch("B", 0, "2026-09-02", 1.0)
+	def test_preview_no_list_for_weighing_dust(self):
+		# Less than half a bar short (MU-SO26-00509 row 45: 0.002 t on 8 m bars).
+		self.batch("A", 12.0, "2026-11-20", 2.998)
+		self.batch("B", 7.0, "2026-09-01", 5.0)
+		with patch.object(sre_patch.frappe, "get_cached_value", side_effect=lambda dt, n, f: 1 if f == "has_batch_no" else 20):
+			(p,) = self.preview(self.row(3.0))
+		self.assertEqual((p.needs_pick, p.other_batches), (0, []))
+
+	def test_preview_leaves_out_crumbs(self):
+		self.batch("A", 7.0, "2026-09-01", 0.002, pieces=10, batch_qty=10)
+		self.batch("B", 12.0, "2026-09-01", 0.001, pieces=10, batch_qty=10)
 		(p,) = self.preview(self.row(3.0))
-		self.assertEqual(p.needs_confirm, 1)
-		self.assertEqual((p.inside_qty, p.outside_qty), (0.0, 2.0))
-		self.assertEqual(
-			[(g.length, g.assorted_length) for g in p.outside_lengths], [(7.0, "R/L"), (0.0, None)]
-		)
+		self.assertEqual((p.needs_pick, p.inside_qty, p.other_batches), (0, 0.0, []))
 
 	def test_preview_leaves_out_stock_held_by_other_orders(self):
 		# ERPNext's lookup already takes other reservations off (free qty 0 here).
 		self.batch("A", 7.0, "2026-09-01", 0)
 		(p,) = self.preview(self.row(3.0))
-		self.assertEqual((p.needs_confirm, p.outside_available_qty), (0, 0.0))
+		self.assertEqual((p.needs_pick, p.other_batches), (0, []))
 
-	def test_preview_default_window_is_two_metres(self):
-		self.batch("A", 14.0, "2026-09-01", 1.0)
-		self.batch("B", 14.01, "2026-09-01", 1.0)
-		(p,) = self.preview(self.row(2.0, min_length=None, max_length=None))
-		self.assertEqual((p.min_length, p.max_length, p.inside_qty, p.outside_qty), (10.0, 14.0, 1.0, 1.0))
+	def test_preview_assorted_line_needs_no_ticks(self):
+		if not self.fl_line:
+			self.skipTest("no F/L batch line on this site")
+		self.batch("A", 7.0, "2026-09-01", 1.0, item=self.fl_line.item_code)
+		self.batch("B", 12.0, "2026-11-01", 1.0, item=self.fl_line.item_code)
+		with self.mocked():
+			(p,) = sre_patch.preview_reservation_rows(
+				frappe._dict(name=self.fl_line.parent), [self.row(3.0, line=self.fl_line)]
+			)
+		self.assertEqual((p.any_length, p.inside_qty, p.needs_pick), (1, 2.0, 0))
 
 	def test_preview_refuses_a_line_of_another_order(self):
 		with self.assertRaises(frappe.ValidationError):
 			with self.mocked():
 				sre_patch.preview_reservation_rows(frappe._dict(name="NOT-THIS-SO"), [self.row(1.0)])
+
+
+class TestSkippedRowsSayWhy(FrappeTestCase):
+	"""Browser check 5 Dec: closing the tick list on a line with nothing at the
+	exact length showed "Please adjust the length". The summary now shows the
+	row's own reason: tick batches of other lengths."""
+
+	def test_summary_shows_each_reason(self):
+		html = sre_patch._build_stock_reservation_summary(
+			[],
+			[
+				{"item_code": "FG000531", "message": "Row #3: No free stock of Item FG000531 at 10.0 m. Tick batches of other lengths in the Reserve dialog if the customer accepts them."},
+				{"item_code": "FG000531", "message": "Row #3: No free stock of Item FG000531 at 10.0 m. Tick batches of other lengths in the Reserve dialog if the customer accepts them."},
+				{"item_code": "FG000999"},
+			],
+			[],
+		)
+		self.assertIn("at 10.0 m. Tick batches of other lengths", html)
+		self.assertEqual(html.count("Row #3"), 1)
+		self.assertIn("FG000999: no free stock.", html)
+		self.assertNotIn("adjust the length", html)

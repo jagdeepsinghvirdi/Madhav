@@ -104,3 +104,24 @@ class TestMadeForOrdersOnRealData(FrappeTestCase):
 		total = sum(r.qty for r in data)
 		stock = sum(srs.batch_stock().values())
 		self.assertAlmostEqual(total, stock, delta=0.01)
+
+
+class TestVariationBarShowsItsOrder(FrappeTestCase):
+	"""Team feedback 9 (4 Dec 2026), point 2: MUBT-14717, one 8.6 m bar made for
+	MU-SO26-00498 on PEN-WO-00472 (row made unplanned: the order is in Old Sales
+	Order). The PO Sheet counted it for the order; Stock Report-Sales showed it as
+	free stock (528 pcs against the PO Sheet's 529)."""
+
+	def test_old_sales_order_links_the_bar(self):
+		if not frappe.db.exists("Batch", "MUBT-14717"):
+			self.skipTest("needs production data")
+		self.assertEqual(srs.made_for_orders(["MUBT-14717"]).get("MUBT-14717", (None,))[0], "MU-SO26-00498")
+
+	def test_report_lists_it_under_the_order(self):
+		if not frappe.db.exists("Batch", "MUBT-14717"):
+			self.skipTest("needs production data")
+		data = srs.execute({"sales_order": "MU-SO26-00498", "show_batch_no": 1})[1]
+		rows = [r for r in data if r.get("batch_no") == "MUBT-14717"]
+		self.assertEqual(len(rows), 1)
+		self.assertEqual(rows[0]["sales_order"], "MU-SO26-00498")
+		self.assertFalse(rows[0]["reserved"])

@@ -3,12 +3,28 @@ import frappe
 from frappe import _
 from frappe.utils import flt, cint
 
+# Team feedback 9 (4 Dec 2026), point 1 / Q9-1: Reserve takes only stock of
+# the exact ordered length, oldest first. Other lengths are reserved only when
+# the user ticks the batches in the Reserve dialog (picked_batches). Lines with
+# an assorted length (F/L, T/L) take any length, oldest first (Q9-1a). Before,
+# a ±2 m window was taken without asking (MU-SO26-00668: 5.15 m and 10.5 m
+# bars for a 5.62 m line).
+EXACT_LENGTH_TOLERANCE = 0.005
+ANY_LENGTH_ASSORTED = ("F/L", "T/L")
+
+
+def line_takes_any_length(assorted_length):
+    """F/L and T/L lines take any length (team feedback 9, Q9-1a)."""
+    return (assorted_length or "").strip().upper() in ANY_LENGTH_ASSORTED
+
+
 def _get_batch_constraints(voucher_type, voucher_detail_no, item_code=None,from_voucher_type=None):
-    """
-    Read length_size from SO Item and return min/max length constraints.
-    min_length = length_size
-    max_length = length_size + 1.5
-    These can be overridden per-item via frappe.flags.stock_reservation_item_ranges
+    """Length rule of a Sales Order line for automatic batch picking.
+
+    ``min_length`` / ``max_length``: the exact ordered length (± 5 mm).
+    ``any_length``: F/L and T/L lines, every length, oldest first.
+    ``picked_batches``: {batch_no: qty} the user ticked in the Reserve dialog
+    (frappe.flags.stock_reservation_item_ranges); nothing else is taken.
     """
     # For Batch Wise Reservation Tool, don't apply length constraints
     # Let auto batch selection work without length filtering
@@ -23,54 +39,31 @@ def _get_batch_constraints(voucher_type, voucher_detail_no, item_code=None,from_
     if not frappe.db.has_column("Sales Order Item", "length_size"):
         return constraints
 
-    length_size = flt(
-        frappe.db.get_value("Sales Order Item", voucher_detail_no, "length_size")
-    )
+    line = frappe.db.get_value(
+        "Sales Order Item", voucher_detail_no, ["length_size", "assorted_length"], as_dict=True
+    ) or frappe._dict()
 
-    if length_size <= 0:
-        return constraints
-
-    default_min, default_max = _default_length_window(length_size)
-
-    # Check if dialog passed a custom max_length for this item
     flag_ranges = getattr(frappe.flags, "stock_reservation_item_ranges", {}) or {}
     flag_data = flag_ranges.get(voucher_detail_no) or {}
+    constraints["picked_batches"] = dict(flag_data.get("picked_batches") or {})
 
-    raw_max = flag_data.get("max_length")
-    raw_min = flag_data.get("min_length")
+    if line_takes_any_length(line.get("assorted_length")):
+        constraints["any_length"] = 1
+        return constraints
 
-    max_length = flt(raw_max) if raw_max not in (None, "") else default_max
-    min_length = flt(raw_min) if raw_min not in (None, "") else default_min
-
-    # REMOVED: previously "min_length = flt(min_length) or default_min" -
-    # `or` treats 0 as falsy, so an explicit min_length of 0 was silently
-    # replaced with default_min. Only fall back when genuinely unset.
+    min_length, max_length = _default_length_window(line.get("length_size"))
     if min_length is None:
-        min_length = default_min
-    if max_length is None:
-        max_length = default_max
-
-    # Restored (team feedback 4 usage review, 26 Nov 2026): the 10 Sep change
-    # (2dea563) dropped these lines, so the function returned None for every
-    # Sales Order line with a length and "Reserve Stock" on the Sales Order
-    # crashed ("'NoneType' object has no attribute 'get'", demo 25 Nov).
-    if min_length > max_length:
-        min_length, max_length = max_length, min_length
-
+        return constraints
     constraints.update({"min_length": min_length, "max_length": max_length})
-    # Team feedback 7 Q2: stock outside the window only after the user
-    # accepted it in the Reserve Stock dialog (madhav.api.preview_stock_reservation).
-    if cint(flag_data.get("allow_outside_window")):
-        constraints["allow_outside_window"] = 1
     return constraints
 
 
 def _default_length_window(length_size):
-    """Return (min_length, max_length) for batch filtering; never None when length_size > 0."""
+    """(min_length, max_length) of the exact length; (None, None) without a length."""
     length_size = flt(length_size)
     if length_size <= 0:
         return None, None
-    return length_size - 2, length_size + 2
+    return length_size - EXACT_LENGTH_TOLERANCE, length_size + EXACT_LENGTH_TOLERANCE
 
 
 def _batch_in_window(length, min_length=None, max_length=None):
@@ -113,6 +106,9 @@ def _split_batches_by_window(batch_nos, min_length=None, max_length=None):
             "assorted_length",
             "manufacturing_date as batch_date",
             "creation",
+            "pieces as batch_pieces",
+            "batch_qty",
+            "section_weight",
         ],
     )
     rows.sort(key=fifo_sort_key)
@@ -163,23 +159,90 @@ def _free_batch_qty(item_code, warehouse):
     return out
 
 
-def get_reservation_plan(item_code, warehouse, min_length=None, max_length=None):
-    """Free batch stock for a Sales Order line, split by the length window.
+def free_pieces(row, free_qty, item_code=None):
+    """Whole bars still free on a batch row of ``_split_batches_by_window``.
 
-    Returns ``inside`` and ``outside`` (each oldest first, rows carry ``qty``)
-    with their totals. The Reserve Stock button takes ``inside`` first and,
-    only when the user accepts, ``outside`` after it (team feedback 7 Q2).
+    From the batch's piece count, scaled to the free qty (as the Batch-Wise
+    Reservation Tool does); from weight when the batch has no piece count.
+    None when it can't be told (no length or weight)."""
+    free_qty = flt(free_qty)
+    if free_qty <= 0:
+        return 0
+    physical = cint(row.get("batch_pieces"))
+    basis = flt(row.get("batch_qty"))
+    if physical > 0:
+        if basis <= 0:
+            return physical
+        return max(0, min(physical, int(round(physical * free_qty / basis))))
+    section_weight = flt(row.get("section_weight")) or (
+        flt(frappe.get_cached_value("Item", item_code, "weight_per_meter")) if item_code else 0
+    )
+    length = flt(row.get("length"))
+    if length <= 0 or section_weight <= 0:
+        return None
+    return int(round(free_qty * 1000 / (length * section_weight)))
+
+
+def get_reservation_plan(item_code, warehouse, min_length=None, max_length=None, any_length=False):
+    """Free batch stock for a Sales Order line, split by its length rule.
+
+    ``inside``: the exact ordered length (every length on an F/L / T/L line),
+    oldest first. ``outside``: the other lengths, oldest first, offered for
+    ticking in the Reserve dialog. Rows carry ``qty`` and ``pieces`` (free).
+    Batches with no whole bar free ("crumbs", e.g. 0.002 t left on an empty
+    batch) are never offered or taken (team feedback 9, point 1).
     """
     free = _free_batch_qty(item_code, warehouse)
+    if any_length:
+        min_length = max_length = None
     inside, outside = _split_batches_by_window(list(free), min_length, max_length)
-    for row in inside + outside:
-        row.qty = free.get(row.batch_no, 0)
+    if any_length:
+        inside, outside = inside + outside, []
+    crumbs = []
+    kept_inside, kept_outside = [], []
+    for rows, kept in ((inside, kept_inside), (outside, kept_outside)):
+        for row in rows:
+            row.qty = free.get(row.batch_no, 0)
+            row.pieces = free_pieces(row, row.qty, item_code)
+            (crumbs if row.pieces == 0 else kept).append(row)
     return frappe._dict(
-        inside=inside,
-        outside=outside,
-        inside_qty=sum(r.qty for r in inside),
-        outside_qty=sum(r.qty for r in outside),
+        inside=kept_inside,
+        outside=kept_outside,
+        crumbs=crumbs,
+        inside_qty=sum(r.qty for r in kept_inside),
+        outside_qty=sum(r.qty for r in kept_outside),
     )
+
+
+def picked_qty_by_batch(plan, picked):
+    """{batch_no: qty} of the ticked batches, checked against the plan.
+
+    ``picked``: rows ``{batch_no, pieces}`` (or ``qty``) from the dialog. Only
+    free batches at other lengths can be ticked; pieces give whole bars at the
+    batch's own weight per bar, all pieces the whole free qty."""
+    from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
+        qty_for_pieces,
+    )
+
+    offered = {r.batch_no: r for r in plan.outside}
+    out = {}
+    for p in picked or []:
+        p = frappe._dict(p)
+        row = offered.get(p.batch_no)
+        if not row:
+            frappe.throw(
+                _("Batch {0} can't be reserved here: it is not free stock of this item at another length.").format(
+                    frappe.bold(p.batch_no)
+                ),
+                title=_("Ticked Batches"),
+            )
+        if row.pieces and p.get("pieces") not in (None, ""):
+            qty = qty_for_pieces(p.pieces, row.qty, row.pieces)
+        else:
+            qty = min(flt(p.get("qty")) or flt(row.qty), flt(row.qty))
+        if qty > 0:
+            out[row.batch_no] = flt(out.get(row.batch_no)) + qty
+    return out
 
 
 def _get_filtered_available_qty(item_code, warehouse, constraints):
@@ -192,10 +255,11 @@ def _get_filtered_available_qty(item_code, warehouse, constraints):
         warehouse,
         constraints.get("min_length"),
         constraints.get("max_length"),
+        any_length=cint(constraints.get("any_length")),
     )
-    if cint(constraints.get("allow_outside_window")):
-        return plan.inside_qty + plan.outside_qty
-    return plan.inside_qty
+    return plan.inside_qty + sum(picked_qty_by_batch(
+        plan, [{"batch_no": b, "qty": q} for b, q in (constraints.get("picked_batches") or {}).items()]
+    ).values())
 
 
 def _get_batch_debug_details(item_code, warehouse, constraints):
@@ -314,26 +378,21 @@ def _build_stock_reservation_summary(prep_items, filtered_out, reservation_resul
 
     # --- Section 2: Filtered-Out Items ---
     if filtered_out:
-        # Deduplicate
+        # Each skipped row says why (feedback 9: "no free stock at 10 m, tick
+        # batches of other lengths"); the old text asked to change the length.
         seen = set()
-        unique_filtered = []
+        lines = []
         for entry in filtered_out:
-            code = entry.get("item_code")
-            if code not in seen:
-                seen.add(code)
-                unique_filtered.append(code)
+            text = entry.get("message") or _("{0}: no free stock.").format(entry.get("item_code"))
+            if text not in seen:
+                seen.add(text)
+                lines.append(f"• {text}")
 
-        items_str = "<br>".join(f"• {item}" for item in unique_filtered)
         parts.append(
             "<br><p><b>{title}</b></p>"
-            "<p>{items}</p>"
-            "<p><i>{reason}</i></p>".format(
+            "<p>{items}</p>".format(
                 title=_("⚠️ Items Skipped (No Eligible Batches)"),
-                items=items_str,
-                reason=_(
-                    "Required length is not available in stock. "
-                    "Please adjust the length or check available inventory."
-                ),
+                items="<br>".join(lines),
             )
         )
 
@@ -438,11 +497,12 @@ def _update_sb_entries_custom_fields(doc):
 
 def auto_reserve_serial_and_batch(self, based_on=None):
     """
-    Intercept ERPNext's auto batch picking.
-    Instead of picking any available batch, pick batches whose
-    average_length is within the line's length window (length ± 2 m or the
-    range typed in the dialog), oldest first; then, only when the user
-    accepted it, batches at other lengths, oldest first.
+    Intercept ERPNext's auto batch picking for a Sales Order line.
+
+    Takes the batches of the exact ordered length (any length on an F/L or
+    T/L line), oldest first, then only the batches the user ticked in the
+    Reserve dialog, each up to the qty ticked. Batches with no whole bar free
+    are never taken (team feedback 9, point 1).
     """
     import erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle as _sabb
 
@@ -450,8 +510,12 @@ def auto_reserve_serial_and_batch(self, based_on=None):
         self.voucher_type, self.voucher_detail_no, self.item_code ,self.from_voucher_type
     )
 
-    # No length constraints on this item — run original unchanged
-    if constraints.get("min_length") is None and constraints.get("max_length") is None:
+    # No length rule on this item — run original unchanged
+    if (
+        constraints.get("min_length") is None
+        and constraints.get("max_length") is None
+        and not cint(constraints.get("any_length"))
+    ):
         _ORIGINAL_AUTO_RESERVE_SERIAL_AND_BATCH(self, based_on=based_on)
         _update_sb_entries_custom_fields(self)
         return
@@ -477,18 +541,19 @@ def auto_reserve_serial_and_batch(self, based_on=None):
         _update_sb_entries_custom_fields(self)
         return
 
-    # Step 2: batches inside the length window, oldest first (FIFO). Batches
-    # at other lengths follow, oldest first, only when the user accepted them
-    # in the Reserve Stock dialog (team feedback 7 Q2).
-    all_batch_nos = [b.batch_no for b in available_batches if b.batch_no]
-    inside, outside = _split_batches_by_window(
-        all_batch_nos,
-        min_length=constraints.get("min_length"),
-        max_length=constraints.get("max_length"),
+    # Step 2: exact length (or any length), oldest first; then the ticked batches.
+    plan = get_reservation_plan(
+        self.item_code,
+        self.warehouse,
+        constraints.get("min_length"),
+        constraints.get("max_length"),
+        any_length=cint(constraints.get("any_length")),
     )
-    eligible_ordered = [r.batch_no for r in inside]
-    if cint(constraints.get("allow_outside_window")):
-        eligible_ordered += [r.batch_no for r in outside]
+    picked = picked_qty_by_batch(
+        plan, [{"batch_no": b, "qty": q} for b, q in (constraints.get("picked_batches") or {}).items()]
+    )
+    eligible_ordered = [r.batch_no for r in plan.inside] + [b for b in picked if b]
+    take_cap = dict(picked)
 
     if not eligible_ordered:
         results = frappe.flags.setdefault("stock_reservation_results", [])
@@ -516,7 +581,13 @@ def auto_reserve_serial_and_batch(self, based_on=None):
             else:
                 batch_qty_map[b.batch_no] = frappe._dict(b)
 
-    ordered_batches = [batch_qty_map[bn] for bn in eligible_ordered if bn in batch_qty_map]
+    ordered_batches = []
+    for bn in eligible_ordered:
+        if bn in batch_qty_map:
+            batch = frappe._dict(batch_qty_map[bn])
+            if bn in take_cap:
+                batch.qty = min(flt(batch.qty), flt(take_cap[bn]))
+            ordered_batches.append(batch)
 
     # Debug: Log how many eligible batches we found
     frappe.logger("madhav.reservation").debug(
@@ -645,24 +716,10 @@ def create_stock_reservation_entries_for_so_items(
                     "Item", so_item.item_code, "has_batch_no"
                 )
 
-                # Length window for batch filter — never store None when length_size exists
-                dialog_min_length = row.get("min_length")
-                dialog_max_length = row.get("max_length")
-                if dialog_min_length in (None, "", 0) or dialog_max_length in (None, "", 0):
-                    default_min, default_max = _default_length_window(so_item.length_size)
-                    if dialog_min_length in (None, "", 0):
-                        dialog_min_length = default_min
-                    if dialog_max_length in (None, "", 0):
-                        dialog_max_length = default_max
-
-                # Store in flags so auto_reserve_serial_and_batch reads it.
-                # allow_outside_window: the user accepted stock at other
-                # lengths in the Reserve Stock dialog (team feedback 7 Q2).
-                frappe.flags.stock_reservation_item_ranges[so_item.name] = {
-                    "min_length": dialog_min_length,
-                    "max_length": dialog_max_length,
-                    "allow_outside_window": cint(row.get("allow_outside_window")),
-                }
+                # Team feedback 9, point 1: the line's own length rule (exact
+                # length, or any length on F/L / T/L); other lengths only as
+                # the batches the user ticked (picked_batches on the row).
+                frappe.flags.stock_reservation_item_ranges[so_item.name] = {"picked_batches": {}}
 
                 constraints = _get_batch_constraints(
                     "Sales Order", so_item.name, so_item.item_code, from_voucher_type
@@ -674,62 +731,55 @@ def create_stock_reservation_entries_for_so_items(
                         warehouse,
                         constraints.get("min_length"),
                         constraints.get("max_length"),
+                        any_length=cint(constraints.get("any_length")),
                     )
-                    allow_outside = cint(constraints.get("allow_outside_window"))
-                    eligible_stock_qty = plan.inside_qty + (
-                        plan.outside_qty if allow_outside else 0
-                    )
+                    picked = picked_qty_by_batch(plan, row.get("picked_batches"))
+                    frappe.flags.stock_reservation_item_ranges[so_item.name]["picked_batches"] = picked
 
-                    # No silent widening (team feedback 7 Q2): stock at other
-                    # lengths is reserved only when the user accepted it
-                    # (allow_outside_window on the row). Before, a default
-                    # window that missed every batch was widened to all
-                    # lengths without asking.
-
-                    # Get batch details for debugging
-                    debug = _get_batch_debug_details(
-                        so_item.item_code, warehouse, constraints
-                    )
-
-                    if eligible_stock_qty <= 0:
-                        filtered_out_items.append(
-                            {
-                                "item_code": so_item.item_code,
-                                "message": _(
-                                    "Row #{0}: No eligible batch for Item {1}. "
-                                    "Length range: {2}m – {3}m. "
-                                    "Available batches: [{4}]. "
-                                    "Eligible batches: [{5}]."
-                                ).format(
-                                    so_item.idx,
-                                    frappe.bold(so_item.item_code),
-                                    frappe.bold(constraints.get("min_length", "-")),
-                                    frappe.bold(constraints.get("max_length", "-")),
-                                    frappe.bold(
-                                        ", ".join(debug.available_batches) or "None"
-                                    ),
-                                    frappe.bold(
-                                        ", ".join(debug.eligible_batches) or "None"
-                                    ),
-                                ),
-                            }
-                        )
-                        continue
-
-                    # Log eligible batches count
-                    frappe.logger("madhav.reservation").debug(
-                        f"Item {so_item.item_code}: Found {len(debug.eligible_batches)} eligible batches with total qty {eligible_stock_qty}"
-                    )
-
-                    # Cap qty to what's actually available in eligible batches
                     conversion_factor = (
                         flt(row.get("conversion_factor"))
                         or flt(so_item.conversion_factor)
                         or 1
                     )
-                    requested_qty = flt(row.get("qty_to_reserve"))
+                    requested_qty = flt(row.get("qty_to_reserve")) * conversion_factor
+                    picked_qty = sum(picked.values())
+                    exact_taken = min(plan.inside_qty, requested_qty)
+                    if picked_qty > requested_qty - exact_taken + QTY_EPSILON:
+                        frappe.throw(
+                            _(
+                                "Row #{0}: the ticked batches ({1}) are more than Item {2} still needs "
+                                "after the exact length ({3}). Reduce the pieces."
+                            ).format(
+                                so_item.idx,
+                                flt(picked_qty, 3),
+                                frappe.bold(so_item.item_code),
+                                flt(max(0, requested_qty - exact_taken), 3),
+                            ),
+                            title=_("Ticked Batches"),
+                        )
+                    eligible_stock_qty = plan.inside_qty + picked_qty
 
-                    requested_qty = requested_qty * conversion_factor
+                    if eligible_stock_qty <= 0:
+                        filtered_out_items.append(
+                            {
+                                "item_code": so_item.item_code,
+                                "message": (
+                                    _("Row #{0}: No free stock of Item {1}.").format(
+                                        so_item.idx, frappe.bold(so_item.item_code)
+                                    )
+                                    if cint(constraints.get("any_length"))
+                                    else _(
+                                        "Row #{0}: No free stock of Item {1} at {2} m. "
+                                        "Tick batches of other lengths in the Reserve dialog if the customer accepts them."
+                                    ).format(
+                                        so_item.idx,
+                                        frappe.bold(so_item.item_code),
+                                        frappe.bold(flt(so_item.length_size)),
+                                    )
+                                ),
+                            }
+                        )
+                        continue
 
                     requested_qty = min(requested_qty, eligible_stock_qty)
 
@@ -749,14 +799,10 @@ def create_stock_reservation_entries_for_so_items(
                     successful_items.append(
                         {
                             "item_code": so_item.item_code,
-                            "eligible_batches": len(plan.inside) + (len(plan.outside) if allow_outside else 0),
+                            "eligible_batches": len(plan.inside) + len(picked),
                             "total_eligible_qty": eligible_stock_qty,
                             "requested_qty": requested_qty,
-                            "other_lengths_qty": (
-                                max(0.0, requested_qty - plan.inside_qty)
-                                if allow_outside
-                                else 0.0
-                            ),
+                            "other_lengths_qty": picked_qty,
                         }
                     )
 
@@ -795,13 +841,6 @@ def create_stock_reservation_entries_for_so_items(
             for so_item in sales_order.get("items") or []:
                 if not so_item.get("reserve_stock"):
                     continue
-
-                default_min, default_max = _default_length_window(so_item.length_size)
-                if default_min is not None:
-                    frappe.flags.stock_reservation_item_ranges[so_item.name] = {
-                        "min_length": default_min,
-                        "max_length": default_max,
-                    }
 
                 has_batch_no = frappe.get_cached_value(
                     "Item", so_item.item_code, "has_batch_no"
@@ -862,19 +901,13 @@ QTY_EPSILON = 0.0005
 def preview_reservation_rows(sales_order, items_details):
     """What the Reserve Stock dialog would reserve, before anything is written.
 
-    For each dialog row of a batch item with a length window: the stock inside
-    the window (oldest first) and, when that does not cover the row, the
-    batches at other lengths that would cover the rest (oldest first, grouped
-    by length). Rows with ``needs_confirm`` are shown to the user; only after
-    the user accepts does the client send ``allow_outside_window`` on them.
+    Team feedback 9, point 1: for each dialog row of a batch item, the stock
+    of the exact ordered length (any length on F/L / T/L) that Reserve takes
+    by itself, oldest first; and when that doesn't cover the row, every free
+    batch of the item at other lengths (length, free pieces, weight,
+    warehouse, date), for the user to tick. Batches with no whole bar free are
+    left out. Rows with ``needs_pick`` open the tick list.
     """
-    from madhav.madhav.utils.stock_piece_utils import (
-        cap_resolved_pieces_for_batch,
-        int_pieces_from_qty,
-        resolve_entry_length,
-        resolve_entry_section_weight,
-    )
-
     out = []
     for row in items_details or []:
         row = frappe._dict(row)
@@ -888,17 +921,10 @@ def preview_reservation_rows(sales_order, items_details):
         if not frappe.get_cached_value("Item", so_item.item_code, "has_batch_no"):
             continue
 
-        min_length, max_length = row.get("min_length"), row.get("max_length")
-        if min_length in (None, "", 0) or max_length in (None, "", 0):
-            default_min, default_max = _default_length_window(so_item.length_size)
-            if min_length in (None, "", 0):
-                min_length = default_min
-            if max_length in (None, "", 0):
-                max_length = default_max
-        if min_length is None and max_length is None:
+        constraints = _get_batch_constraints("Sales Order", so_item.name, so_item.item_code)
+        any_length = cint(constraints.get("any_length"))
+        if constraints.get("min_length") is None and not any_length:
             continue  # line without a length: ERPNext picks as before
-        if min_length is not None and max_length is not None and flt(min_length) > flt(max_length):
-            min_length, max_length = max_length, min_length
 
         warehouse = row.get("warehouse") or so_item.warehouse
         conversion_factor = (
@@ -906,63 +932,49 @@ def preview_reservation_rows(sales_order, items_details):
         )
         requested = flt(row.get("qty_to_reserve")) * conversion_factor
 
-        plan = get_reservation_plan(so_item.item_code, warehouse, min_length, max_length)
+        plan = get_reservation_plan(
+            so_item.item_code,
+            warehouse,
+            constraints.get("min_length"),
+            constraints.get("max_length"),
+            any_length=any_length,
+        )
         shortfall = max(0.0, requested - plan.inside_qty)
-
-        groups, take_total, left = {}, 0.0, shortfall
-        for batch in plan.outside:
-            if left <= QTY_EPSILON:
-                break
-            take = min(flt(batch.qty), left)
-            left -= take
-            take_total += take
-            length = flt(batch.length)
-            # Bars as the reservation will stamp them (_update_sb_entries_custom_fields):
-            # a batch without a length is counted at the line's length.
-            piece_length = resolve_entry_length(
-                {"batch_no": batch.batch_no}, batch.batch_no, so_item.name
+        # Less than half a bar short is weighing dust (MU-SO26-00509 row 45:
+        # 0.002 t on 8 m bars): no tick list for it.
+        bar_weight = flt(so_item.length_size) * flt(
+            frappe.get_cached_value("Item", so_item.item_code, "weight_per_meter")
+        ) / 1000
+        needs_more = shortfall > QTY_EPSILON and not (0 < shortfall < bar_weight / 2)
+        other = [
+            frappe._dict(
+                batch_no=b.batch_no,
+                length=flt(b.length),
+                assorted_length=(b.assorted_length or "").strip() or None,
+                pieces=b.pieces,
+                qty=flt(b.qty, 3),
+                warehouse=warehouse,
+                batch_date=b.batch_date or (str(b.creation)[:10] if b.creation else None),
             )
-            section_weight = resolve_entry_section_weight(
-                {"batch_no": batch.batch_no}, so_item.item_code, piece_length, batch.batch_no
-            )
-            pieces = (
-                cap_resolved_pieces_for_batch(
-                    int_pieces_from_qty(take, piece_length, section_weight), batch.batch_no
-                )
-                if piece_length and section_weight
-                else 0
-            )
-            key = (round(length, 2), (batch.assorted_length or "").strip())
-            g = groups.setdefault(
-                key,
-                frappe._dict(
-                    length=key[0], assorted_length=key[1] or None, qty=0.0, pieces=0, batches=[]
-                ),
-            )
-            g.qty += take
-            g.pieces += cint(pieces)
-            g.batches.append(batch.batch_no)
-
-        for g in groups.values():
-            g.qty = flt(g.qty, 3)
+            for b in plan.outside
+        ] if needs_more else []
 
         out.append(
             frappe._dict(
                 sales_order_item=so_item.name,
                 idx=so_item.idx,
                 item_code=so_item.item_code,
+                item_name=so_item.item_name,
                 warehouse=warehouse,
                 length_size=flt(so_item.length_size),
-                min_length=flt(min_length) if min_length is not None else None,
-                max_length=flt(max_length) if max_length is not None else None,
+                assorted_length=so_item.get("assorted_length") or None,
+                any_length=any_length,
                 stock_uom=so_item.stock_uom,
                 requested_qty=flt(requested, 3),
                 inside_qty=flt(min(plan.inside_qty, requested), 3),
                 shortfall=flt(shortfall, 3),
-                outside_available_qty=flt(plan.outside_qty, 3),
-                outside_qty=flt(take_total, 3),
-                outside_lengths=list(groups.values()),
-                needs_confirm=1 if shortfall > QTY_EPSILON and take_total > QTY_EPSILON else 0,
+                other_batches=other,
+                needs_pick=1 if other else 0,
             )
         )
     return out

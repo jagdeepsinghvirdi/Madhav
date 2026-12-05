@@ -1182,6 +1182,7 @@ def populate_pending_work_orders(filters=None):
             wo.qty,
             wo.sales_order,
             wo.produced_qty,
+            so.deliver_as_qty,
             i.weight_per_meter
 
         FROM `tabWork Order` wo

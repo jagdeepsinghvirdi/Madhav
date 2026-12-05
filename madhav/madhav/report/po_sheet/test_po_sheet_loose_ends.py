@@ -296,10 +296,14 @@ class TestReadyMatchedByOrderLine(FrappeTestCase):
 			self.skipTest("no order with one item and length on two lines made by their own Work Orders")
 		c = case[0]
 		finish = frappe.db.sql(
-			"""select wo.sales_order_item line, wo.sales_order wo_so, pwo.ready_qty from `tabPending Work Orders` pwo
+			"""select wo.sales_order_item line, wo.sales_order wo_so, pwo.ready_qty, pwo.calculated_qty,
+				pwo.deliver_as_qty, pwo.make_it_unplanned, pwo.sales_order from `tabPending Work Orders` pwo
 			left join `tabWork Order` wo on wo.name = pwo.work_order
 			where pwo.docstatus = 1 and pwo.sales_order = %s and pwo.item = %s and ifnull(pwo.variation, 0) = 0
 				and pwo.length_size = %s""", (c.so, c.item_code, c.length_size), as_dict=True)
+		for f in finish:
+			# Ready is the weight posted to stock (team feedback 9, point 5).
+			f.ready_qty = po_bulk.posted_ready_qty(f)
 		rows = [r for r in po_sheet.get_data(frappe._dict(sales_order=c.so, type="Manufacturing",
 			item_code=[c.item_code])) if flt(r["length"]) == flt(c.length_size)]
 		self.assertGreater(len(rows), 1)
