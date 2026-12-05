@@ -24,11 +24,13 @@ frappe.ui.form.on("Party Transfer", {
 		if (length_df) length_df.formatter = party_transfer_length_formatter;
 		// Cancelling the transfer cancels its reservations and gives A's back
 		// in one step; the form must not cancel the reservations on their own.
-		frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry"];
+		frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"];
 		frm.set_query("to_sales_order", () => ({
 			filters: {
 				docstatus: 1,
-				status: ["not in", ["Closed", "Completed", "On Hold"]],
+				// A fully delivered order (To Bill / Completed) can take stock
+				// within its 20 % (team feedback 7, BWRT 4).
+				status: ["not in", ["Closed", "On Hold"]],
 			},
 		}));
 	},
@@ -90,9 +92,32 @@ frappe.ui.form.on("Party Transfer", {
 	},
 });
 
+// BWRT 3 (team feedback 7): pieces -> qty at the reservation's own weight
+// per piece; all pieces move all the qty. Same sum as qty_for_moved_pieces.
+function party_transfer_qty_for_pieces(pieces, open_qty, open_pieces) {
+	pieces = cint(pieces);
+	open_pieces = cint(open_pieces);
+	open_qty = flt(open_qty);
+	if (pieces <= 0 || open_pieces <= 0 || open_qty <= 0) return 0;
+	if (pieces >= open_pieces) return flt(open_qty, 3);
+	return Math.floor(((open_qty * pieces) / open_pieces) * 1000 + 1e-6) / 1000;
+}
+
+// Set a field without running the other direction's handler back.
+function party_transfer_set_quietly(row, cdt, cdn, field, value) {
+	row.__pt_sync = (row.__pt_sync || 0) + 1;
+	return Promise.resolve(frappe.model.set_value(cdt, cdn, field, value)).finally(() => {
+		row.__pt_sync -= 1;
+	});
+}
+
 frappe.ui.form.on("Party Transfer Item", {
 	transfer_qty(frm, cdt, cdn) {
 		const row = locals[cdt][cdn];
+		if (row.__pt_sync) {
+			party_transfer_set_totals(frm);
+			return;
+		}
 		const qty = flt(row.transfer_qty);
 		if (qty > flt(row.available_qty) + 0.0005) {
 			frappe.msgprint(
@@ -113,11 +138,34 @@ frappe.ui.form.on("Party Transfer Item", {
 				pieces = open > 1 ? Math.max(1, Math.min(pieces, open - 1)) : 1;
 			}
 		}
-		frappe.model.set_value(cdt, cdn, "transfer_pieces", pieces);
-		party_transfer_set_totals(frm);
+		party_transfer_set_quietly(row, cdt, cdn, "transfer_pieces", pieces).then(() =>
+			party_transfer_set_totals(frm)
+		);
 	},
-	transfer_pieces(frm) {
-		party_transfer_set_totals(frm);
+	transfer_pieces(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		if (row.__pt_sync) {
+			party_transfer_set_totals(frm);
+			return;
+		}
+		const open = cint(row.available_pieces);
+		if (open <= 0) {
+			// The reservation has no piece count: pieces don't drive the qty.
+			party_transfer_set_totals(frm);
+			return;
+		}
+		let pieces = cint(row.transfer_pieces);
+		if (pieces > open) {
+			frappe.msgprint(
+				__("Row {0}: only {1} pieces are reserved on {2}.", [row.idx, open, row.from_sales_order])
+			);
+			pieces = open;
+			party_transfer_set_quietly(row, cdt, cdn, "transfer_pieces", pieces);
+		}
+		const qty = party_transfer_qty_for_pieces(pieces, row.available_qty, open);
+		party_transfer_set_quietly(row, cdt, cdn, "transfer_qty", qty).then(() =>
+			party_transfer_set_totals(frm)
+		);
 	},
 });
 
@@ -144,7 +192,7 @@ function party_transfer_load_lines(frm, auto_pick) {
 			const map = {};
 			const options = [""];
 			lines.forEach((l) => {
-				const pending = flt(l.stock_qty) - flt(l.delivered_qty) * (flt(l.conversion_factor) || 1);
+				const pending = Math.max(0, flt(l.stock_qty) - flt(l.delivered_qty) * (flt(l.conversion_factor) || 1));
 				// Stored in a Select (max 140 chars), so keep it short.
 				const label = __("#{0} {1} | pending {2} | reserved {3}{4}", [
 					l.idx,

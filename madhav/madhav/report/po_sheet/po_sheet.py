@@ -1,11 +1,331 @@
 import frappe
-from frappe.utils import flt
+from frappe.utils import cint, flt
+
+from madhav.madhav.report.po_sheet.bulk import LineDispatch, PoSheetBulk, dispatched_pieces, order_lines
+from madhav.madhav.report.po_sheet.qc_columns import (
+    ZERO,
+    PcQty,
+    qc_figures,
+    reservation_split,
+    transfer_split,
+)
+
+
+VIEW_LINES = "Lines"
+VIEW_FG_PENDING_TO_ROLL = "FG Pending To Roll"
 
 
 def execute(filters=None):
+    # Team feedback 6 (2 Dec 2026): FG Pending To Roll as a view of the PO
+    # Sheet, not only a separate report.
+    if (filters or {}).get("view") == VIEW_FG_PENDING_TO_ROLL:
+        from madhav.madhav.report.fg_pending_to_roll import fg_pending_to_roll
+
+        # The view has its own Total row (feedback 7 layout): no report total.
+        result = list(fg_pending_to_roll.execute(filters))
+        result += [None] * (5 - len(result))
+        return (*result[:5], True)
     columns = get_columns(filters)
     data = get_data(filters)
+    if data and in_report_export():
+        # Excel / CSV export: the Total row as the screen shows it (see
+        # export_total_row); Frappe's own sum is skipped.
+        return columns, data + [export_total_row(columns, data)], None, None, None, True
     return columns, data
+
+
+# The Total row, the same rules as po_sheet.js (madhav_po_sheet_column_total);
+# keep the two in step.
+# Figures of the order line, repeated on every batch row of the line: once per line.
+TOTAL_ONCE_PER_LINE = ("pcs", "total_weight", "dispatch_pcs", "dispatch_weight", "balance_pcs", "balance_weight")
+# Worked out per batch row against the line's figures: no total when a line has several rows.
+TOTAL_MIXED = ("pending_ready_pc", "pending_ready_weight", "rfd_pc", "rfd")
+# Lengths and rates don't add up.
+TOTAL_NONE = ("length", "new_length", "assorted_length", "rate")
+TOTAL_FIELDTYPES = ("Currency", "Int", "Float", "Percent")
+
+
+def in_report_export():
+    """True while Frappe exports a report to Excel / CSV (foreground or background)."""
+    import sys
+
+    frame = sys._getframe(1)
+    while frame:
+        if frame.f_code.co_name == "_export_query" and frame.f_globals.get("__name__") == "frappe.desk.query_report":
+            return True
+        frame = frame.f_back
+    return False
+
+
+def export_total_row(columns, rows):
+    """The Total row of an export, as the PO Sheet shows it on screen.
+
+    Frappe's export added its own server sum: it totalled Rate and, with Show
+    Batch Wise, counted a line's order figures once per batch row (team
+    feedback 7, PO 10, open point 4).
+    """
+    total = {}
+    for col in columns:
+        field = col.get("fieldname")
+        if field in TOTAL_NONE or col.get("disable_total") or col.get("fieldtype") not in TOTAL_FIELDTYPES:
+            continue
+        if field in TOTAL_ONCE_PER_LINE or field in TOTAL_MIXED:
+            seen, repeated, value = set(), False, 0
+            for i, row in enumerate(rows):
+                key = row.get("sales_order_item") or ("row", i)
+                if key in seen:
+                    repeated = True
+                    continue
+                seen.add(key)
+                value += flt(row.get(field))
+            if field in TOTAL_MIXED and repeated:
+                continue
+            total[field] = value
+        elif col.get("fieldtype") == "Percent":
+            total[field] = sum(flt(r.get(field)) for r in rows) / len(rows)
+        else:
+            total[field] = sum(flt(r.get(field)) for r in rows)
+    if columns:
+        total[columns[0]["fieldname"]] = "Total"
+    return total
+
+
+# Team's approved PO Sheet format (Reports-Sales_NEW.xlsx, sheet PO SHEET;
+# feedback 6, 2 Dec 2026): its column order and headings; columns the format
+# does not have come last. The QC columns follow the team's plan (feedback 7,
+# answer Q5): Clearance is QC Accepted, Pending CLR is Under Inspection and
+# After CLR (Rejected) is QC Rejected, each with its pieces (see qc_columns).
+# Team feedback 7 (3 Dec 2026): Customer Code before Customer Name, Assorted
+# Length after SO Length, Sales Order No. before Customer PO No.; After MFG,
+# Grade and Section removed (the rows keep grade and section for FG Pending
+# To Roll).
+APPROVED_ORDER = [
+    ("customer", "Customer Code"),
+    ("party_name", "Customer Name"),
+    ("item_code", "Item Code"),
+    ("item_name", "Item Name"),
+    ("po_date", "Customer PO Date"),
+    ("sales_order", "Sales Order No."),
+    ("po_no", "Customer PO No."),
+    ("length", "SO Length (Mtr)"),
+    ("assorted_length", "Assorted Length"),
+    ("new_length", None),
+    ("batch_no", None),
+    ("warehouse", None),
+    ("pcs", "SO Pcs"),
+    ("total_weight", "SO Qty"),
+    ("delivery_date", "Expected Delivery Date"),
+    ("rate", "Rate"),
+    ("location", "Location"),
+    ("ready_pc", "Ready PC"),
+    ("ready_weight", "Ready Qty"),
+    ("reserved_pc", "Reserved PC"),
+    ("reserved_weight", "Reserved Qty"),
+    ("qc_accepted_pc", "QC Accepted PC"),
+    ("clearence", "QC Accepted Qty"),
+    ("qc_rejected_pc", "QC Rejected PC"),
+    ("after_clr_rejected", "QC Rejected Qty"),
+    ("under_inspection_pc", "Under Inspection PC"),
+    ("pending_clr", "Under Inspection Qty"),
+    ("pending_ready_pc", "Pending To Ready PC"),
+    ("pending_ready_weight", "Pending To Ready Qty"),
+    ("dispatch_pcs", "Dispatch PCS"),
+    ("dispatch_weight", "Dispatch Qty"),
+    ("balance_pcs", "SO Balance PCS"),
+    ("balance_weight", "SO Balance Qty"),
+    ("rfd_pc", "RFD PC"),
+    ("rfd", "RFD Qty"),
+    ("so_warehouse", None),
+]
+
+
+def in_approved_order(columns):
+    """The columns in the team's order and headings; any column not listed keeps its place at the end."""
+    by_field = {c["fieldname"]: c for c in columns}
+    if "item_name" not in by_field:
+        by_field["item_name"] = {"label": "Item Name", "fieldname": "item_name", "fieldtype": "Data", "width": 200}
+    out = []
+    for fieldname, label in APPROVED_ORDER:
+        col = by_field.pop(fieldname, None)
+        if col:
+            col = dict(col)
+            if label:
+                col["label"] = label
+            out.append(col)
+    return out + list(by_field.values())
+
+
+SORT_BY_ORDER_NO = "Sales Order No"
+SORT_BY_ORDER_DATE = "Sales Order Date"
+
+
+def line_is_complete(row):
+    """Complete order line: nothing left to dispatch, or the order is Completed / Closed.
+
+    Team (SO Itemized Status, 30 Nov 2026): the Complete filter shows lines
+    with 0 balance pieces and qty.
+    """
+    if row.get("so_status") in ("Completed", "Closed"):
+        return True
+    return flt(row.get("balance_pcs")) <= 0 and flt(row.get("balance_weight")) <= 0.0005
+
+
+def filter_by_order_status(data, order_status, complete_orders=None):
+    """order_status: "Complete", "Incomplete", or blank for all lines.
+
+    Judged per whole order: an order is Complete when every line of it is
+    (team feedback 7, 3 Dec 2026: MU-SO26-00526 showed under both). The
+    Complete orders come in complete_orders, worked out on all lines of the
+    order, including lines a Type or Item filter leaves out; without it, the
+    lines given are judged.
+    """
+    if order_status not in ("Complete", "Incomplete"):
+        return data
+    if complete_orders is None:
+        incomplete = {r.get("sales_order") for r in data if not line_is_complete(r)}
+        complete_orders = {r.get("sales_order") for r in data} - incomplete
+    want = order_status == "Complete"
+    return [r for r in data if (r.get("sales_order") in complete_orders) == want]
+
+
+def balance_weight_after_pieces(pcs, balance_pcs, balance_weight):
+    """SO Balance Qty is 0 once a line with pieces has no pieces left to send.
+
+    Bars weigh a little off the order weight, so the qty balance was left at
+    a few kg when every piece had gone (team feedback 7, PO 9b: MU-SO26-00307
+    FG000911, 0 pcs and 0.009 t). More pieces sent than ordered also gives 0;
+    a qty balance with pieces still to send is left as it is.
+    """
+    if flt(pcs) > 0 and flt(balance_pcs) <= 0:
+        return 0
+    return balance_weight
+
+
+def settle_by_pieces(row):
+    """Pending To Ready Qty and SO Balance Qty follow the pieces (team feedback 7, PO 9a / 9b).
+
+    A line with pieces whose pieces are all ready needs no more weight made,
+    except what was rejected (After CLR), and never more than the weight
+    still short: the few kg the bars weigh off the order weight are dropped.
+    A line whose pieces are all sent has no qty balance. RFD Qty follows RFD
+    PC the same way: no pieces ready to dispatch, no qty (MU-SO26-00526 showed
+    RFD 0 PC with -0.025 t and 0.12 t, browser check of 3 Dec).
+    """
+    pcs = flt(row.get("pcs"))
+    if pcs > 0 and flt(row.get("pending_ready_pc")) <= 0:
+        row["pending_ready_weight"] = max(0, min(
+            flt(row.get("after_clr_rejected")), flt(row.get("pending_ready_weight"))
+        ))
+    row["balance_weight"] = balance_weight_after_pieces(pcs, row.get("balance_pcs"), row.get("balance_weight"))
+    if pcs > 0 and "rfd_pc" in row and flt(row.get("rfd_pc")) <= 0:
+        row["rfd"] = 0
+    return row
+
+
+def complete_orders_of(sales_orders, bulk, item_filter=None):
+    """Names of the orders whose every line is complete, judged on all lines of the order.
+
+    Without an Item filter the run's lines are every line of the order; with
+    one, the order's other lines and their dispatch are read here.
+    """
+    status = {so.name: so.status for so in sales_orders}
+    if item_filter:
+        lines = order_lines(list(status))
+        dispatch = LineDispatch([l.name for l in lines]).dispatch
+    else:
+        lines = [l for name in status for l in bulk.so_items(name)]
+        dispatch = bulk.dispatch
+    incomplete = set()
+    for l in lines:
+        dispatch_pcs, dispatch_qty = dispatch(l.name)
+        balance_pcs = flt(l.pieces) - dispatch_pcs
+        row = {
+            "so_status": status.get(l.parent),
+            "balance_pcs": balance_pcs,
+            "balance_weight": balance_weight_after_pieces(l.pieces, balance_pcs, flt(l.qty) - dispatch_qty),
+        }
+        if not line_is_complete(row):
+            incomplete.add(l.parent)
+    return set(status) - incomplete
+
+
+def reserved_excluding_rejected(sre_qty_by_warehouse):
+    """Reserved qty of a line in every warehouse but a rejected one.
+
+    Clearance counted only the line's own warehouse; reservations made by
+    the Batch Wise Reservation Tool or a Party Transfer usually sit in
+    another (team feedback 7, PO 5: MU-SO26-00322 line 1u8sf3645r showed
+    80.091 of 119.211 reserved).
+    """
+    return sum(qty for wh, qty in sre_qty_by_warehouse.items() if not is_rejected_warehouse(wh))
+
+
+def take_reserved(remaining_by_wh, preferred, cap):
+    """Take up to cap from the line's remaining reservations: the preferred
+    warehouses first, then any other warehouse that is not a rejected one.
+    remaining_by_wh is reduced by what is taken."""
+    taken = 0
+    order = [wh for wh in preferred if wh] + sorted(wh for wh in remaining_by_wh if wh not in preferred)
+    seen = set()
+    for wh in order:
+        if wh in seen or taken >= cap:
+            continue
+        seen.add(wh)
+        if is_rejected_warehouse(wh):
+            continue
+        qty = min(flt(remaining_by_wh.get(wh)), cap - taken)
+        if qty > 0:
+            remaining_by_wh[wh] = flt(remaining_by_wh.get(wh)) - qty
+            taken += qty
+    return taken
+
+
+def work_order_of_line(wo_line, so_name, soi_name):
+    """A Work Order (its (order, order line), or None) belongs to the line
+    unless it was made for another line of the same order."""
+    if not wo_line:
+        return True
+    wo_so, wo_item = wo_line
+    return not (wo_so == so_name and wo_item and wo_item != soi_name)
+
+
+def finish_row_of_line(pwo, so_name, soi, bulk):
+    """A Finish Work Order row belongs to the line unless its Work Order was
+    made for another line of the same order.
+
+    Ready was matched by order + item + length only, so two lines of the same
+    item and length each showed every Finish row of both (team feedback 7, PO
+    sheet open point 5). A row without a Work Order, or whose Work Order has
+    no order line or belongs to another order (a variation), keeps the old
+    match.
+    """
+    if not pwo.get("work_order"):
+        return True
+    return work_order_of_line(bulk.work_order_line(pwo.work_order), so_name, soi.name)
+
+
+def line_work_orders(so_name, soi, work_orders, pwo_rows, bulk):
+    """Work Orders whose rejections belong to this order line.
+
+    Rejections were matched by order + item, so an order with the same item
+    on several lines showed every line's rejections on each (team feedback 7,
+    PO 12: MU-SO26-00664 has three FG001451 lines). A Work Order made for
+    another line of the same order is left out now; one without an order
+    line, or made for another order (a variation), still counts.
+    """
+    def of_this_line(name, wo_line=None):
+        return work_order_of_line(wo_line or bulk.work_order_line(name), so_name, soi.name)
+
+    names = [wo.name for wo in work_orders if of_this_line(wo.name, (wo.sales_order, wo.sales_order_item))]
+    names += [pwo.work_order for pwo in pwo_rows if pwo.work_order and of_this_line(pwo.work_order)]
+    return sorted(set(names))
+
+
+def order_by_for(sort_by):
+    """Sales Order sort for the report: by order date (then number), or by order number."""
+    if sort_by == SORT_BY_ORDER_NO:
+        return "name asc"
+    return "transaction_date asc, name asc"
 
 
 def get_columns(filters=None):
@@ -34,22 +354,10 @@ def get_columns(filters=None):
             "width": 180
         },
         {
-            "label": "Grade",
-            "fieldname": "grade",
-            "fieldtype": "Data",
-            "width": 150
-        },
-        {
             "label": "PO No",
             "fieldname": "po_no",
             "fieldtype": "Data",
             "width": 120
-        },
-        {
-            "label": "Section",
-            "fieldname": "section",
-            "fieldtype": "Data",
-            "width": 180
         },
         {
             "label": "SO Warehouse",
@@ -138,12 +446,6 @@ def get_columns(filters=None):
             "width": 120
         },
         {
-            "label": "After MFG",
-            "fieldname": "after_mfg",
-            "fieldtype": "Float",
-            "width": 120
-        },
-        {
             "label": "Pending CLR",
             "fieldname": "pending_clr",
             "fieldtype": "Float",
@@ -155,6 +457,12 @@ def get_columns(filters=None):
             "fieldtype": "Float",
             "width": 160
         },
+        {"label": "Reserved PC", "fieldname": "reserved_pc", "fieldtype": "Float", "width": 110},
+        {"label": "Reserved Qty", "fieldname": "reserved_weight", "fieldtype": "Float", "width": 120},
+        {"label": "QC Accepted PC", "fieldname": "qc_accepted_pc", "fieldtype": "Float", "width": 120},
+        {"label": "QC Rejected PC", "fieldname": "qc_rejected_pc", "fieldtype": "Float", "width": 120},
+        {"label": "Under Inspection PC", "fieldname": "under_inspection_pc", "fieldtype": "Float", "width": 140},
+        {"label": "RFD PC", "fieldname": "rfd_pc", "fieldtype": "Float", "width": 100},
         {
             "label": "Dispatch PCS",
             "fieldname": "dispatch_pcs",
@@ -192,10 +500,11 @@ def get_columns(filters=None):
             "width": 100
         },
         {
+            # Data, not a Link: ERPNext shows an Item link as "code: name"
+            # when the row has item_name (team feedback 7, 3 Dec 2026).
             "label": "Item Code",
             "fieldname": "item_code",
-            "fieldtype": "Link",
-            "options": "Item",
+            "fieldtype": "Data",
             "width": 150
         },
         {
@@ -208,6 +517,7 @@ def get_columns(filters=None):
             "label": "Rate",
             "fieldname": "rate",
             "fieldtype": "Currency",
+            "disable_total": 1,
             "width": 100
         },
         {
@@ -218,7 +528,79 @@ def get_columns(filters=None):
         },
     ]
 
-    return columns
+    return in_approved_order(columns)
+
+
+def get_line_reservations(sales_order, sales_order_item, fields):
+    """Submitted Stock Reservation Entries of one order line.
+
+    Cancelled ones were counted too (docstatus 1 and 2), adding reservations
+    that no longer exist to Clearance (team feedback 5, 30 Nov 2026).
+    """
+    return frappe.get_all(
+        "Stock Reservation Entry",
+        filters={
+            "voucher_type": "Sales Order",
+            "voucher_no": sales_order,
+            "voucher_detail_no": sales_order_item,
+            "docstatus": 1,
+        },
+        fields=fields,
+    )
+
+
+def get_line_dispatch(sales_order_item):
+    """(pieces, qty) dispatched against one order line.
+
+    Delivery Notes of the line, plus invoices of the line that moved stock
+    themselves (Update Stock, not made from a Delivery Note). Returns carry
+    negative qty and net off, their pieces too (a return row keeps its pieces
+    positive, team feedback 7, Q6).
+
+    Dispatch was taken from Sales Invoices: first by order + item code (both
+    lines of the same item showed both lines' dispatch), then by the invoice's
+    order line. But almost no invoice carries its order line: Nov 2026, 7 of
+    1,321 invoice items did, against 277 of 332 Delivery Note items. Qty is
+    the weight that left the yard, the same figure as the line's Delivered
+    Qty (team feedback 5, 30 Nov 2026).
+    """
+    if not sales_order_item:
+        return 0, 0
+    rows = frappe.get_all(
+        "Delivery Note Item",
+        filters={"so_detail": sales_order_item, "docstatus": 1},
+        fields=["qty", "pieces"],
+    )
+    invoice_rows = frappe.get_all(
+        "Sales Invoice Item",
+        filters={"so_detail": sales_order_item, "docstatus": 1},
+        fields=["qty", "pieces", "parent", "dn_detail", "delivery_note"],
+    )
+    invoice_rows = [r for r in invoice_rows if not r.dn_detail and not r.delivery_note]
+    if invoice_rows:
+        stock_invoices = set(
+            frappe.get_all(
+                "Sales Invoice",
+                filters={"name": ["in", list({r.parent for r in invoice_rows})], "update_stock": 1},
+                pluck="name",
+            )
+        )
+        rows += [r for r in invoice_rows if r.parent in stock_invoices]
+    return sum(dispatched_pieces(d) for d in rows), sum(flt(d.qty) for d in rows)
+
+
+def reserved_qty_by_warehouse(sre_rows):
+    """Reserved qty of a line's reservations, per warehouse; each counted once.
+
+    The trading branch added each reservation twice: its total, then again
+    batch by batch, so Clearance could show up to double the reserved weight
+    (team feedback 5, 30 Nov 2026).
+    """
+    out = {}
+    for sre in sre_rows:
+        wh = sre.warehouse or ""
+        out[wh] = out.get(wh, 0) + flt(sre.reserved_qty)
+    return out
 
 
 def get_sle_by_batch(item_code, batch_no):
@@ -325,6 +707,10 @@ def is_rejected_warehouse(warehouse):
     """Check if warehouse is a rejected warehouse"""
     if not warehouse:
         return False
+    # During get_data: the run's set, read once (was one query per call).
+    rejected = getattr(frappe.local, "po_sheet_rejected_warehouses", None)
+    if rejected is not None:
+        return warehouse in rejected
     return frappe.db.get_value("Warehouse", warehouse, "is_rejected_warehouse") or False
 
 
@@ -355,13 +741,24 @@ def get_data(filters):
     if filters.get("po_no"):
         so_filters["po_no"] = ["like", f"%{filters.get('po_no')}%"]
 
+    # Cancelled orders never count (team feedback, 2 Dec 2026: 79 cancelled
+    # orders showed their lines, reservations and pending production). Drafts
+    # still show unless "submitted only" is asked for.
+    so_filters["docstatus"] = 1 if filters.get("submitted_only") else ["!=", 2]
+
+    if filters.get("order_status") == "Incomplete" or filters.get("skip_closed_orders"):
+        # Completed / Closed orders are always complete; skip them early.
+        so_filters["status"] = ["not in", ["Completed", "Closed"]]
+
     sales_orders = frappe.get_all(
         "Sales Order",
         filters=so_filters,
         fields=[
             "name", "customer", "customer_name", "po_no",
-            "po_date", "delivery_date", "customer_address"
-        ]
+            "po_date", "delivery_date", "customer_address",
+            "transaction_date", "status", "quality_required"
+        ],
+        order_by=order_by_for(filters.get("sort_by")),
     )
 
     data = []
@@ -372,24 +769,33 @@ def get_data(filters):
         if isinstance(item_filter, str):
             item_filter = frappe.parse_json(item_filter)
 
+    # One query per lookup for the whole run instead of per line (team feedback
+    # 6, 2 Dec 2026: 318,201 queries and up to 224 s per run).
+    bulk = PoSheetBulk(sales_orders, item_filter)
+    frappe.local.po_sheet_rejected_warehouses = bulk.rejected_warehouses
+    try:
+        data = _build_rows(sales_orders, filters, bulk)
+    finally:
+        frappe.local.po_sheet_rejected_warehouses = None
+
+    for row in data:
+        settle_by_pieces(row)
+        clear_pending_production_of_finished_order(row)
+    order_status = filters.get("order_status")
+    if order_status in ("Complete", "Incomplete"):
+        return filter_by_order_status(data, order_status, complete_orders_of(sales_orders, bulk, item_filter))
+    return data
+
+
+def _build_rows(sales_orders, filters, bulk):
+    data = []
+
     type_filter = filters.get("type")
     show_batch_wise_flag = filters.get("show_batch_wise")
 
     for so in sales_orders:
 
-        so_item_filters = {"parent": so.name}
-        if item_filter:
-            so_item_filters["item_code"] = ["in", item_filter]
-
-        so_items = frappe.get_all(
-            "Sales Order Item",
-            filters=so_item_filters,
-            fields=[
-                "name", "item_code", "item_name", "length_size",
-                "qty", "pieces", "rate", "assorted_length",
-                "is_manufacture", "warehouse", "stock_reserved_qty"
-            ]
-        )
+        so_items = bulk.so_items(so.name)
 
         for soi in so_items:
 
@@ -413,38 +819,9 @@ def get_data(filters):
             # ===================================
             if soi.is_manufacture:
 
-                work_orders = frappe.get_all(
-                    "Work Order",
-                    filters={
-                        "sales_order": so.name,
-                        "production_item": soi.item_code,
-                        "docstatus": 1
-                    },
-                    fields=["name", "qty", "pieces", "pending_pcs", "produced_qty"]
-                )
+                work_orders = bulk.work_orders(so.name, soi.item_code)
 
-                wo_names = [wo.name for wo in work_orders]
-
-                pwo_base_filters = [
-                    ["item", "=", soi.item_code],
-                    ["docstatus", "=", 1]
-                ]
-                pwo_or_filters = [
-                    ["sales_order", "=", so.name],
-                    ["old_sales_order", "=", so.name]
-                ]
-
-                all_pwo_rows = frappe.get_all(
-                    "Pending Work Orders",
-                    filters=pwo_base_filters,
-                    or_filters=pwo_or_filters,
-                    fields=[
-                        "name", "ready_pieces", "ready_qty", "sales_order",
-                        "item", "item_name", "length_size", "pieces", "qty",
-                        "target_warehouse", "stock_entry_reference", "work_order",
-                        "variation", "old_sales_order"
-                    ]
-                )
+                all_pwo_rows = bulk.pwo_rows(so.name, soi.item_code)
 
                 matching_pwo_rows = []
                 for pwo in all_pwo_rows:
@@ -461,73 +838,37 @@ def get_data(filters):
                         and flt(pwo.variation) == 1
                     )
 
-                    if is_direct_match or is_variation:
+                    if (is_direct_match or is_variation) and finish_row_of_line(pwo, so.name, soi, bulk):
                         matching_pwo_rows.append(pwo)
 
-                all_wo_names = list(set(
-                    wo_names + [pwo.work_order for pwo in matching_pwo_rows if pwo.work_order]
-                ))
+                all_wo_names = line_work_orders(so.name, soi, work_orders, matching_pwo_rows, bulk)
 
                 total_ready_pc = sum(flt(pwo.ready_pieces) for pwo in matching_pwo_rows)
                 total_ready_weight = sum(flt(pwo.ready_qty) for pwo in matching_pwo_rows)
 
                 clearence = flt(soi.stock_reserved_qty)
 
-                sre_rows = frappe.get_all(
-                    "Stock Reservation Entry",
-                    filters={
-                        "voucher_type": "Sales Order",
-                        "voucher_no": so.name,
-                        "voucher_detail_no": soi.name,
-                        "docstatus": ["in", [1, 2]]
-                    },
-                    fields=["name", "reserved_qty", "delivered_qty", "warehouse"]
-                )
+                sre_rows = bulk.reservations(so.name, soi.name)
 
                 if not clearence:
                     clearence = sum(flt(sre.reserved_qty) for sre in sre_rows)
 
-                sre_qty_by_warehouse = {}
-                if sre_rows:
-                    for sre in sre_rows:
-                        wh = sre.warehouse or ""
-                        if wh not in sre_qty_by_warehouse:
-                            sre_qty_by_warehouse[wh] = 0
-                        sre_qty_by_warehouse[wh] += flt(sre.reserved_qty)
+                sre_qty_by_warehouse = reserved_qty_by_warehouse(sre_rows)
 
 
-                if all_wo_names:
-                    stock_entries = frappe.get_all(
-                        "Stock Entry",
-                        filters={"work_order": ["in", all_wo_names], "docstatus": 1},
-                        fields=["name"]
-                    )
-                    se_names = [se.name for se in stock_entries]
-
-                    if se_names:
-                        stock_transfers = frappe.get_all(
-                            "Stock Transfer",
-                            filters={"docstatus": 1, "target_warehouse": ["!=", ""]},
-                            fields=["name", "target_warehouse"]
-                        )
-
-                        for st in stock_transfers:
-                            is_rejected = frappe.db.get_value(
-                                "Warehouse", st.target_warehouse, "is_rejected_warehouse"
-                            )
-                            if is_rejected:
-                                st_items = frappe.get_all(
-                                    "Stock Transfer Item",
-                                    filters={
-                                        "parent": st.name,
-                                        "item_code": soi.item_code,
-                                        "source_document_type": "Stock Entry",
-                                        "source_document_name": ["in", se_names]
-                                    },
-                                    fields=["qty"]
-                                )
-                                for sti in st_items:
-                                    after_clr_rejected += flt(sti.qty)
+                # QC of the line's own production (team feedback 7, Q5): Stock
+                # Transfers of its manufacture entries out of Quality Inspection
+                # accept it, to a rejected warehouse reject it. Made straight
+                # into a good warehouse counts as accepted.
+                own_sources = bulk.stock_entries(all_wo_names) if all_wo_names else []
+                st_accepted, own_rejected, st_rejected_late = transfer_split(
+                    bulk.transfers(soi.item_code, own_sources), bulk.qc_warehouses, bulk.rejected_warehouses
+                )
+                made_outside_qc = ZERO
+                for pwo in matching_pwo_rows:
+                    if pwo.target_warehouse not in bulk.qc_warehouses:
+                        made_outside_qc = made_outside_qc + PcQty(pwo.ready_pieces, pwo.ready_qty)
+                accepted_production = st_accepted + made_outside_qc - st_rejected_late
 
                 ready_pc = total_ready_pc
                 ready_weight = total_ready_weight
@@ -539,22 +880,14 @@ def get_data(filters):
 
                 for pwo in matching_pwo_rows:
                     if pwo.stock_entry_reference:
-                        se_items = frappe.get_all(
-                            "Stock Entry Detail",
-                            filters={
-                                "parent": pwo.stock_entry_reference,
-                                "item_code": soi.item_code,
-                            },
-                            fields=["batch_no", "length"],
-                            limit=1
-                        )
+                        se_items = bulk.stock_entry_detail(pwo.stock_entry_reference, soi.item_code)
                         if se_items:
                             batch_no = se_items[0].batch_no or ""
                             length_val = ""
                             if se_items[0].length:
                                 length_val = str(se_items[0].length)
                             elif batch_no:
-                                batch_length = frappe.db.get_value("Batch", batch_no, "average_length")
+                                batch_length = bulk.batch_length(batch_no)
                                 length_val = str(batch_length) if batch_length else ""
 
                             if batch_no:
@@ -587,7 +920,7 @@ def get_data(filters):
                             current_warehouses.add(pwo.target_warehouse)
                         continue
 
-                    sle_entries = get_sle_by_batch(soi.item_code, batch_no)
+                    sle_entries = bulk.sle_by_batch(soi.item_code, batch_no)
                     wh_qty_map = get_warehouse_qty_map_from_sle(sle_entries)
                     current_whs = sorted(wh_qty_map.keys())
 
@@ -605,18 +938,7 @@ def get_data(filters):
             # TRADING ITEMS
             # ===================================
             else:
-                pr_items = frappe.get_all(
-                    "Purchase Receipt Item",
-                    filters={
-                        "sales_order": so.name,
-                        "sales_order_item": soi.name,
-                        "docstatus": 1
-                    },
-                    fields=[
-                        "name", "qty", "pieces", "received_qty",
-                        "batch_no", "warehouse", "length_size_inch", "average_length"
-                    ]
-                )
+                pr_items = bulk.pr_items(so.name, soi.name)
 
                 ready_pc = sum(flt(pr.pieces) for pr in pr_items)
                 ready_weight = sum(flt(pr.qty) for pr in pr_items)
@@ -628,6 +950,8 @@ def get_data(filters):
                 # warehouses per batch for the display column.
                 # ============================================
                 after_clr_rejected = 0
+                own_rejected = ZERO
+                pr_in_qc = ZERO
                 pr_rejected_qty_map = {}  # Track rejected qty per PR item
                 pr_current_warehouses_map = {}  # Full warehouse list per PR item (for display)
 
@@ -640,7 +964,7 @@ def get_data(filters):
                         continue
 
                     # Get qty currently sitting in EACH warehouse for this batch
-                    sle_entries = get_sle_by_batch(soi.item_code, batch_no)
+                    sle_entries = bulk.sle_by_batch(soi.item_code, batch_no)
                     wh_qty_map = get_warehouse_qty_map_from_sle(sle_entries)
                     current_whs = sorted(wh_qty_map.keys())
 
@@ -663,37 +987,20 @@ def get_data(filters):
 
                     pr_rejected_qty_map[pr.name] = rejected_qty
                     after_clr_rejected += rejected_qty
+                    # Still in a Quality Inspection warehouse: not accepted yet.
+                    in_qc = min(
+                        sum(q for wh, q in wh_qty_map.items() if wh in bulk.qc_warehouses),
+                        max(0, pr_qty - rejected_qty),
+                    )
+                    pr_pieces = flt(pr.pieces)
+                    own_rejected = own_rejected + PcQty(round(pr_pieces * rejected_qty / pr_qty), rejected_qty)
+                    pr_in_qc = pr_in_qc + PcQty(round(pr_pieces * in_qc / pr_qty), in_qc)
 
-                # Clearence should only be for non-rejected stock
-                clearence = ready_weight - after_clr_rejected
+                # Bought stock is accepted once out of Quality Inspection.
+                accepted_production = PcQty(ready_pc, ready_weight) - own_rejected - pr_in_qc
 
-                sre_rows = frappe.get_all(
-                    "Stock Reservation Entry",
-                    filters={
-                        "voucher_type": "Sales Order",
-                        "voucher_no": so.name,
-                        "voucher_detail_no": soi.name,
-                        "docstatus": ["in", [1, 2]]
-                    },
-                    fields=["name", "reserved_qty", "warehouse"]
-                )
-
-                sre_qty_by_warehouse = {}
-
-                for sre in sre_rows:
-                    wh = sre.warehouse or ""
-                    sre_qty_by_warehouse[wh] = sre_qty_by_warehouse.get(wh, 0) + flt(sre.reserved_qty)
-
-                    try:
-                        sre_doc = frappe.get_doc("Stock Reservation Entry", sre.name)
-                        if hasattr(sre_doc, "sb_entries"):
-                            for sb in sre_doc.sb_entries:
-                                wh = sb.warehouse or wh
-                                sre_qty_by_warehouse[wh] = (
-                                    sre_qty_by_warehouse.get(wh, 0) + flt(sb.qty)
-                                )
-                    except Exception:
-                        pass
+                sre_rows = bulk.reservations(so.name, soi.name)
+                sre_qty_by_warehouse = reserved_qty_by_warehouse(sre_rows)
 
                 all_batches = []
                 all_lengths = []
@@ -708,7 +1015,7 @@ def get_data(filters):
                     if pr.average_length:
                         length_val = str(pr.average_length)
                     elif batch_no:
-                        batch_length = frappe.db.get_value("Batch", batch_no, "average_length")
+                        batch_length = bulk.batch_length(batch_no)
                         length_val = str(batch_length) if batch_length else ""
 
                     if batch_no:
@@ -733,7 +1040,7 @@ def get_data(filters):
                     if not batch:
                         continue
 
-                    sle_entries = get_sle_by_batch(soi.item_code, batch)
+                    sle_entries = bulk.sle_by_batch(soi.item_code, batch)
                     current_whs = get_current_warehouses_from_sle(sle_entries)
 
                     if current_whs:
@@ -749,127 +1056,91 @@ def get_data(filters):
             # -----------------------------------
             # FORMULAS
             # -----------------------------------
-            pending_ready_pc = total_pcs - ready_pc
             after_mfg = max(0, total_weight - ready_weight)
-            pending_ready_weight = after_mfg + after_clr_rejected
-            pending_clr = max(
-                    0,
-                    ready_weight - clearence - after_clr_rejected
-                )
 
-            grade, section = get_grade_and_section(soi.item_code, soi.item_name)
+            grade, section = get_grade_and_section(soi.item_code, soi.item_name, bulk.grade(soi.item_code))
 
-            si_items = frappe.get_all(
-                "Sales Invoice Item",
-                filters={"sales_order": so.name, "item_code": soi.item_code},
-                fields=["qty", "pieces"]
-            )
-
-            dispatch_pcs = sum(flt(d.pieces) for d in si_items)
-            dispatch_weight = sum(flt(d.qty) for d in si_items)
+            dispatch_pcs, dispatch_weight = bulk.dispatch(soi.name)
 
             balance_pcs = total_pcs - dispatch_pcs
             balance_weight = total_weight - dispatch_weight
 
-            location = ""
-            if so.customer_address:
-                location = frappe.db.get_value("Address", so.customer_address, "city") or ""
+            location = bulk.city(so.customer_address)
+
+            # QC columns (team feedback 7: PO 3, 4, 5; answer Q5). Pending To
+            # Ready = SO - Ready - Reserved + Rejected: rejected weight is part
+            # of Ready and must be made again (added before clamping at 0, so
+            # 10 ordered, 12 made, 3 rejected leaves 1).
+            line_qc = cint(soi.get("quality_required"))
+            reserved, reserved_in_qc = reservation_split(sre_rows, bulk.qc_warehouses, bulk.rejected_warehouses)
+            hold_rejected = transfer_split(
+                bulk.hold_transfers(soi.name), bulk.qc_warehouses, bulk.rejected_warehouses
+            )[1]
+            given_rows = bulk.given_away(soi.name)
+            # Customer returns of the line (team feedback 7, Q6): not delivered,
+            # and not ready to dispatch either (see qc_figures).
+            returned = PcQty(*bulk.returned(soi.name))
+            so_figure = PcQty(total_pcs, total_weight)
+            dispatched = PcQty(dispatch_pcs, dispatch_weight)
 
             # -----------------------------------
             # APPEND DATA
             # -----------------------------------
             if soi.is_manufacture and show_batch_wise_flag and matching_pwo_rows:
 
-                # ============================================
-                # DIAGNOSTIC: Show warehouse mismatch
-                # ============================================
-                frappe.msgprint({
-                    "SO Warehouse": soi.warehouse,
-                    "Reserved Map": str(sre_qty_by_warehouse),
-                    "PWO Warehouse Map": str(pwo_warehouse_map)
-                })
+                # Reservations, and own production given away without a
+                # matching batch row, are shown on the line's first row, so
+                # the column totals count them once.
+                given_by_row = {}
+                given_left = ZERO
+                row_batches = {pwo_batch_map.get(p.name) for p in matching_pwo_rows}
+                for g in given_rows:
+                    amount = PcQty(g.transfer_pieces, g.transfer_qty)
+                    if g.batch_no and g.batch_no in row_batches:
+                        given_by_row[g.batch_no] = given_by_row.get(g.batch_no, ZERO) + amount
+                    else:
+                        given_left = given_left + amount
 
-                # ============================================
-                # FIX: Track remaining reserved qty per ACTUAL
-                # (primary) warehouse, not per soi.warehouse.
-                # Each PWO row may sit in a different warehouse
-                # than what the SO line says.
-                # ============================================
-                remaining_reserved_by_wh = dict(sre_qty_by_warehouse)
-
-                for pwo in matching_pwo_rows:
+                for i, pwo in enumerate(matching_pwo_rows):
                     pwo_batch_no = pwo_batch_map.get(pwo.name, "")
                     pwo_new_length = pwo_length_map.get(pwo.name, "")
 
                     wh_current_list = pwo_warehouse_map.get(pwo.name, [])
-                    wh_qty_map = pwo_warehouse_qty_map.get(pwo.name, {})
-                    # Primary warehouse (most recent) drives the reservation
-                    # lookup below when some of the batch remains clearable.
-                    wh_current = wh_current_list[0] if wh_current_list else ""
                     # Display value shows EVERY warehouse the batch
                     # currently sits in.
                     wh_display = ", ".join(wh_current_list) if wh_current_list else ""
 
-                    wh_target = pwo.target_warehouse or ""
-                    ready_qty = flt(pwo.ready_qty)
-
-                    # ============================================
-                    # Sum only the qty sitting in warehouses that have
-                    # is_rejected_warehouse ticked, instead of treating
-                    # the whole ready_qty as rejected/not based on a
-                    # single warehouse.
-                    # ============================================
-                    pwo_clearence = 0
-                    pwo_pending_clr = 0
-
-                    if wh_qty_map:
-                        pwo_after_clr_rejected = min(
-                            get_rejected_qty_from_warehouse_map(wh_qty_map), ready_qty
-                        )
-                    else:
-                        pwo_after_clr_rejected = ready_qty if is_rejected_warehouse(wh_current) else 0
-
-                    remaining_ready_qty = max(0, ready_qty - pwo_after_clr_rejected)
-
-                    if remaining_ready_qty <= 0:
-                        pwo_clearence = 0
-                        pwo_pending_clr = 0
-                    else:
-                        # Use the first non-rejected warehouse for the
-                        # reservation lookup (falls back to the primary
-                        # warehouse if all are rejected, or none found).
-                        non_rejected_wh = next(
-                            (wh for wh in wh_current_list if not is_rejected_warehouse(wh)),
-                            wh_current
-                        )
-
-                        # ============================================
-                        # FIX: Look up reservation using the batch's
-                        # actual (non-rejected) warehouse, NOT soi.warehouse
-                        # (which may be a different warehouse like Stores).
-                        # Also fall back to soi.warehouse if no match found.
-                        # ============================================
-                        reserved_for_this_wh = remaining_reserved_by_wh.get(non_rejected_wh, 0)
-
-                        # Fallback: if no reservation found for actual warehouse,
-                        # try the SO warehouse
-                        if not reserved_for_this_wh and non_rejected_wh != soi.warehouse:
-                            reserved_for_this_wh = remaining_reserved_by_wh.get(soi.warehouse, 0)
-
-                        pwo_clearence = min(reserved_for_this_wh, remaining_ready_qty)
-
-                        # Deduct from the warehouse we actually used for lookup
-                        used_wh = non_rejected_wh if remaining_reserved_by_wh.get(non_rejected_wh, 0) > 0 else soi.warehouse
-                        remaining_reserved_by_wh[used_wh] = max(
-                            0, remaining_reserved_by_wh.get(used_wh, 0) - pwo_clearence
-                        )
-
-                        pwo_pending_clr = max(0, remaining_ready_qty - pwo_clearence)
+                    pwo_ready = PcQty(pwo.ready_pieces, pwo.ready_qty)
+                    pwo_accepted, pwo_rejected, pwo_rejected_late = transfer_split(
+                        bulk.transfers(soi.item_code, [pwo.stock_entry_reference] if pwo.stock_entry_reference else []),
+                        bulk.qc_warehouses, bulk.rejected_warehouses,
+                    )
+                    if pwo.target_warehouse not in bulk.qc_warehouses:
+                        pwo_accepted = pwo_accepted + pwo_ready
+                    first = i == 0
+                    pwo_given = given_by_row.pop(pwo_batch_no, ZERO) if pwo_batch_no else ZERO
+                    if first:
+                        pwo_given = pwo_given + given_left
+                    row_figures = qc_figures(
+                        line_qc, so_figure, dispatched,
+                        ready=pwo_ready,
+                        given=pwo_given,
+                        reserved=reserved if first else ZERO,
+                        reserved_in_qc=reserved_in_qc if first else ZERO,
+                        hold_rejected=hold_rejected if first else ZERO,
+                        returned=returned if first else ZERO,
+                        rejected=pwo_rejected,
+                        accepted_production=pwo_accepted - pwo_rejected_late,
+                    )
 
                     data.append({
                         "customer": so.customer,
                         "party_name": so.customer_name,
                         "sales_order": so.name,
+                        "sales_order_item": soi.name,
+                        "so_status": so.status,
+                        "so_date": so.transaction_date,
+                        "item_name": soi.item_name,
                         "grade": grade,
                         "po_no": so.po_no,
                         "section": section,
@@ -880,19 +1151,12 @@ def get_data(filters):
                         "pcs": total_pcs,
                         "assorted_length": soi.assorted_length,
                         "total_weight": total_weight,
-                        "ready_pc": flt(pwo.ready_pieces),
-                        "ready_weight": flt(pwo.ready_qty),
-                        "pending_ready_pc": total_pcs - flt(pwo.ready_pieces),
-                        "pending_ready_weight": max(0, total_weight - flt(pwo.ready_qty)) + pwo_after_clr_rejected,
-                        "clearence": pwo_clearence,
                         "after_mfg": max(0, total_weight - flt(pwo.ready_qty)),
-                        "pending_clr": pwo_pending_clr,
-                        "after_clr_rejected": pwo_after_clr_rejected,
+                        **row_figures,
                         "dispatch_pcs": dispatch_pcs,
                         "dispatch_weight": dispatch_weight,
                         "balance_pcs": total_pcs - dispatch_pcs,
                         "balance_weight": total_weight - dispatch_weight,
-                        "rfd": pwo_clearence - dispatch_weight,
                         "po_date": so.po_date,
                         "item_code": soi.item_code,
                         "delivery_date": so.delivery_date,
@@ -904,59 +1168,29 @@ def get_data(filters):
                 display_new_length = new_length_val if show_batch_wise_flag else ""
                 display_batch_no = batch_no_val if show_batch_wise_flag else ""
 
-                if soi.is_manufacture:
-                    filtered_clearence = 0
-                    # ============================================
-                    # FIX: Try SO warehouse first, then try actual
-                    # current warehouses (where batches actually sit)
-                    # ============================================
-                    if sre_qty_by_warehouse:
-                        filtered_clearence = sre_qty_by_warehouse.get(soi.warehouse, 0)
-
-                    # If no match on SO warehouse, sum reservations
-                    # from all actual current warehouses
-                    if not filtered_clearence and current_warehouses:
-                        for wh in current_warehouses:
-                            filtered_clearence += sre_qty_by_warehouse.get(wh, 0)
-
-                    # Last fallback: sum all reservations if still zero
-                    if not filtered_clearence and sre_qty_by_warehouse:
-                        filtered_clearence = sum(sre_qty_by_warehouse.values())
-
-                    clearence = filtered_clearence
-                else:
-                    # ============================================
-                    # TRADING: Calculate clearence for non-rejected stock only
-                    # ============================================
-                    filtered_clearence = 0
-
-                    # Get non-rejected ready weight
-                    non_rejected_ready_weight = ready_weight - after_clr_rejected
-
-                    # Try SO warehouse first
-                    if soi.warehouse and sre_qty_by_warehouse:
-                        if not is_rejected_warehouse(soi.warehouse):
-                            filtered_clearence = min(
-                                sre_qty_by_warehouse.get(soi.warehouse, 0),
-                                non_rejected_ready_weight
-                            )
-
-                    # Fallback: try actual current warehouses
-                    if not filtered_clearence and current_warehouses and sre_qty_by_warehouse:
-                        for wh in current_warehouses:
-                            if not is_rejected_warehouse(wh):
-                                wh_reserved = sre_qty_by_warehouse.get(wh, 0)
-                                filtered_clearence += min(wh_reserved, non_rejected_ready_weight - filtered_clearence)
-
-                    clearence = filtered_clearence
-
-                    # Recalculate pending_clr with updated clearence
-                    pending_clr = max(0, non_rejected_ready_weight - clearence)
+                given = ZERO
+                for g in given_rows:
+                    given = given + PcQty(g.transfer_pieces, g.transfer_qty)
+                line_figures = qc_figures(
+                    line_qc, so_figure, dispatched,
+                    ready=PcQty(ready_pc, ready_weight),
+                    given=given,
+                    reserved=reserved,
+                    reserved_in_qc=reserved_in_qc,
+                    hold_rejected=hold_rejected,
+                    returned=returned,
+                    rejected=own_rejected,
+                    accepted_production=accepted_production,
+                )
 
                 data.append({
                     "customer": so.customer,
                     "party_name": so.customer_name,
                     "sales_order": so.name,
+                    "sales_order_item": soi.name,
+                    "so_status": so.status,
+                    "so_date": so.transaction_date,
+                    "item_name": soi.item_name,
                     "grade": grade,
                     "po_no": so.po_no,
                     "section": section,
@@ -967,19 +1201,12 @@ def get_data(filters):
                     "pcs": total_pcs,
                     "assorted_length": soi.assorted_length,
                     "total_weight": total_weight,
-                    "ready_pc": ready_pc,
-                    "ready_weight": ready_weight,
-                    "pending_ready_pc": pending_ready_pc,
-                    "pending_ready_weight": pending_ready_weight,
-                    "clearence": clearence,
                     "after_mfg": after_mfg,
-                    "pending_clr": pending_clr,
-                    "after_clr_rejected": after_clr_rejected,
+                    **line_figures,
                     "dispatch_pcs": dispatch_pcs,
                     "dispatch_weight": dispatch_weight,
                     "balance_pcs": balance_pcs,
                     "balance_weight": balance_weight,
-                    "rfd": clearence - dispatch_weight,
                     "po_date": so.po_date,
                     "item_code": soi.item_code,
                     "delivery_date": so.delivery_date,
@@ -991,19 +1218,31 @@ def get_data(filters):
     return data
 
 
-def get_grade_and_section(item_code, item_name):
+def clear_pending_production_of_finished_order(row):
+    """A Completed / Closed order needs no more production (team, Observation
+    7): Pending To Ready is 0. Ready, Dispatch and Balance are left as they are."""
+    if row.get("so_status") in ("Completed", "Closed"):
+        row["pending_ready_pc"] = 0
+        row["pending_ready_weight"] = 0
+        row["after_mfg"] = 0
+    return row
+
+
+def get_grade_and_section(item_code, item_name, grade=None):
+    """grade: given by the bulk loader; read here when not given."""
     if not item_code:
         return "", ""
 
-    grade = ""
-    attributes = frappe.get_all(
-        "Item Variant Attribute",
-        filters={"parent": item_code, "attribute": "Grade"},
-        fields=["attribute_value"],
-        limit=1
-    )
-    if attributes:
-        grade = attributes[0].attribute_value or ""
+    if grade is None:
+        grade = ""
+        attributes = frappe.get_all(
+            "Item Variant Attribute",
+            filters={"parent": item_code, "attribute": "Grade"},
+            fields=["attribute_value"],
+            limit=1
+        )
+        if attributes:
+            grade = attributes[0].attribute_value or ""
 
     section = item_name or ""
     if grade and grade in section:

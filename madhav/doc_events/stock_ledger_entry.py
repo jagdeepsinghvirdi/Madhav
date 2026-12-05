@@ -18,6 +18,16 @@ def create_piece_stock_ledger_entry(sle_doc, method):
 	if sle_doc.is_cancelled:
 		# Cancelling the SLE must cancel existing Piece SLE rows for this
 		# voucher — do NOT insert another signed row (that doubles the hit).
+		# The first cancelled SLE of a voucher cancels ALL its Piece SLE rows
+		# and recounts all its batches; the voucher's other SLEs find nothing
+		# left and stop. Repeating it for every SLE made a cancel grow with
+		# the square of the lines: a 430-line Stock Upload could not be
+		# cancelled at all (Frappe's write limit), 200 lines took 12 minutes.
+		if not frappe.db.exists(
+			"Piece Stock Ledger Entry",
+			{"voucher_type": sle_doc.voucher_type, "voucher_no": sle_doc.voucher_no, "is_cancelled": 0},
+		):
+			return
 		frappe.db.sql(
 			"""
 			UPDATE `tabPiece Stock Ledger Entry`
@@ -114,6 +124,9 @@ def _has_legacy_null_batch_psle(batch_no):
 	"""
 	if not batch_no:
 		return False
+	# Starts from the batch's own bundle rows and joins the piece ledger on its
+	# indexed bundle column (2 Dec 2026): the old form scanned every blank-batch
+	# piece row for each new batch (21 % of a full Stock Upload Submit).
 	cache = frappe.flags.setdefault("_madhav_legacy_null_batch_psle", {})
 	if batch_no in cache:
 		return cache[batch_no]
@@ -121,16 +134,13 @@ def _has_legacy_null_batch_psle(batch_no):
 		frappe.db.sql(
 			"""
 			SELECT 1
-			FROM `tabPiece Stock Ledger Entry` psle
-			WHERE psle.docstatus = 1
+			FROM `tabSerial and Batch Entry` sbe
+			INNER JOIN `tabPiece Stock Ledger Entry` psle
+				ON psle.serial_and_batch_bundle = sbe.parent
+			WHERE sbe.batch_no = %s
+			  AND psle.docstatus = 1
 			  AND psle.is_cancelled = 0
 			  AND IFNULL(psle.batch_no, '') = ''
-			  AND psle.serial_and_batch_bundle IS NOT NULL
-			  AND EXISTS (
-				SELECT 1 FROM `tabSerial and Batch Entry` sbe
-				WHERE sbe.parent = psle.serial_and_batch_bundle
-				  AND sbe.batch_no = %s
-			  )
 			  AND (
 				SELECT COUNT(DISTINCT sbe2.batch_no)
 				FROM `tabSerial and Batch Entry` sbe2
@@ -410,10 +420,12 @@ def get_piece_qty(sle_doc):
 
 def adjust_piece_qty_sign(sle_doc, piece_qty):
 	"""Make piece_qty negative for outgoing transactions."""
-	if sle_doc.voucher_type == "Delivery Note":
-		return -1 * abs(piece_qty)
-
-	if sle_doc.voucher_type == "Sales Invoice":
+	if sle_doc.voucher_type in ("Delivery Note", "Sales Invoice"):
+		# A sales return brings the pieces back in (team, 14 Nov 2026).
+		if flt(sle_doc.actual_qty) > 0 and frappe.db.get_value(
+			sle_doc.voucher_type, sle_doc.voucher_no, "is_return"
+		):
+			return abs(piece_qty)
 		return -1 * abs(piece_qty)
 
 	if sle_doc.voucher_type == "Purchase Receipt" and frappe.db.get_value(

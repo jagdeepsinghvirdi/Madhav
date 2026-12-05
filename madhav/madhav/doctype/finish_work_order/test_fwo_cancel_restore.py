@@ -42,12 +42,18 @@ def _wo(**kwargs):
 
 
 def _restore(row, wo, exists=True):
+	# The order-line recount reads the database; with frappe mocked it got
+	# mock values in its SQL, so it is mocked here too and checked by the test
+	# that shrinks the Work Order.
 	with patch(
 		"madhav.madhav.doctype.finish_work_order.finish_work_order.frappe"
-	) as mock_frappe:
+	) as mock_frappe, patch(
+		"madhav.madhav.doctype.finish_work_order.finish_work_order._recount_sales_order_line"
+	) as recount:
 		mock_frappe.db.exists.return_value = exists
 		mock_frappe.get_doc.return_value = wo
 		FinishWorkOrder._restore_work_order_progress(SimpleNamespace(), row)
+	wo.recounted = [c.args for c in recount.call_args_list]
 	return wo
 
 
@@ -81,6 +87,7 @@ class TestFwoCancelRestore(FrappeTestCase):
 		)
 		self.assertEqual(wo.qty, 0.2)
 		self.assertEqual(wo.pending_qty, 0.2)
+		self.assertEqual(wo.recounted, [("MFG-WO-2026-03609",)])
 
 	def test_completed_pieces_never_negative(self):
 		wo = _restore(_row(ready_pieces=100), _wo(completed_pcs=61))

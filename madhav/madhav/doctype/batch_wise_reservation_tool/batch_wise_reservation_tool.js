@@ -16,6 +16,7 @@ frappe.ui.form.on("Batch Wise Reservation Tool", {
 		if (frm.doc.docstatus == 1) {
 			frm.trigger("render_batch_reserved");
 		}
+		bwrt_render_allowance_summary(frm);
 	},
 	fetch_sales_order(frm) {
 		if (frm.doc.docstatus == 0) {
@@ -247,7 +248,9 @@ frappe.ui.form.on("Batch Wise Reservation Tool", {
 			callback: function (r) {
 				if (r.message) {
 					if (r.message.length === 0) {
-						frappe.msgprint(__("No pending Sales Order items found matching the filters."));
+						frappe.msgprint(
+							__("No Sales Order items found matching the filters that can still be reserved: nothing is pending and the order's 20 % allowance is used up, or the order is Closed / On Hold.")
+						);
 						return;
 					}
 
@@ -271,6 +274,7 @@ frappe.ui.form.on("Batch Wise Reservation Tool", {
 					});
 
 					frm.refresh_field("pending_line_items");
+					bwrt_render_allowance_summary(frm);
 					frappe.show_alert({
 						message: __("{0} Sales Order items fetched successfully.", [r.message.length]),
 						indicator: "green"
@@ -450,6 +454,65 @@ frappe.ui.form.on("Available Stock Batches", {
 	}
 });
 
+// Team feedback 7, BWRT 1: the order's 20 % in figures above the line table,
+// so a Reserve Qty that differs by line can be read. One block per order:
+// "Order 66.525 Tonne · 20 % = 13.305 · already used 0.188 · left 13.117 ·
+// most still reservable on this order 14.315", then per line Pending, 20 % left
+// (shared, so the same on every line) and Max reservable (= Reserve Qty).
+function bwrt_render_allowance_summary(frm) {
+	const field = frm.fields_dict.pending_line_items;
+	if (!field || !field.$wrapper) return;
+	field.$wrapper.find(".bwrt-allowance-summary").remove();
+	if (frm.doc.docstatus !== 0) return;
+	const orders = [...new Set((frm.doc.pending_line_items || []).map((r) => r.sales_order).filter(Boolean))];
+	if (!orders.length) return;
+	const $box = $(`<div class="bwrt-allowance-summary" style="margin-bottom: 10px;"></div>`).prependTo(field.$wrapper);
+	frappe
+		.call({
+			method: "madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool.get_order_allowance_summary",
+			args: { sales_orders: orders },
+		})
+		.then((r) => {
+			const listed = new Set((frm.doc.pending_line_items || []).map((row) => row.sales_order_item));
+			const q = (v) => format_number(flt(v, 3), null, 3);
+			const esc = frappe.utils.escape_html;
+			const html = (r.message || [])
+				.map((o) => {
+					const head = __("Order {0} {1} · {2} % = {3} · already used {4} · left {5} · most still reservable on this order {6}", [
+						q(o.order_qty), esc(o.uom || ""), flt(o.pct), q(o.pool), q(o.used), q(o.left), q(o.order_remaining),
+					]);
+					const lines = o.lines
+						.filter((l) => listed.has(l.sales_order_item))
+						.map(
+							(l) => `<tr>
+								<td>#${l.idx} ${esc(l.item_code || "")}</td>
+								<td class="text-right">${q(l.pending_qty)}</td>
+								<td class="text-right">${q(l.tolerance_left)}</td>
+								<td class="text-right"><b>${q(l.max_reservable)}</b></td>
+							</tr>`
+						)
+						.join("");
+					return `<div style="border: 1px solid var(--border-color); border-radius: 6px; padding: 8px 10px; margin-bottom: 6px;">
+						<div><b>${esc(o.sales_order)}</b> (${esc(__(o.status || ""))}): ${head}</div>
+						<table class="table table-sm table-bordered" style="margin: 6px 0 0; font-size: 12px;">
+							<thead><tr>
+								<th>${__("Line")}</th>
+								<th class="text-right">${__("Pending (line)")}</th>
+								<th class="text-right">${__("20 % left (order)")}</th>
+								<th class="text-right">${__("Max reservable (line)")}</th>
+							</tr></thead>
+							<tbody>${lines}</tbody>
+						</table>
+						<div class="text-muted small" style="margin-top: 4px;">${__(
+							"The 20 % is for the whole order: a line delivered or reserved beyond its qty uses it up. Max reservable = the line's pending + the 20 % left, but never more than the order can still take. Reserve Qty below is this figure."
+						)}</div>
+					</div>`;
+				})
+				.join("");
+			$box.html(html);
+		});
+}
+
 function madhav_load_tolerance_warehouse(frm) {
 	if (frm.__tolerance_warehouse_promise) {
 		return frm.__tolerance_warehouse_promise;
@@ -463,9 +526,44 @@ function madhav_load_tolerance_warehouse(frm) {
 	return frm.__tolerance_warehouse_promise;
 }
 
-function cap_reservation_against_batch(frm, cdt, cdn, qty_field, pieces_field, batch_field) {
+// BWRT 3 (team feedback 7): pieces and qty move together. Same sums as the
+// server's qty_for_pieces / calc_proportional_pieces, on the batch's free
+// qty and free pieces (its actual weight per piece).
+function bwrt_floor_qty(value) {
+	return Math.floor(flt(value) * 1000 + 1e-6) / 1000;
+}
+
+function bwrt_qty_for_pieces(pieces, available_qty, available_pieces) {
+	pieces = cint(pieces);
+	available_pieces = cint(available_pieces);
+	available_qty = flt(available_qty);
+	if (pieces <= 0 || available_pieces <= 0 || available_qty <= 0) {
+		return 0;
+	}
+	if (pieces >= available_pieces) {
+		return bwrt_floor_qty(available_qty); // all pieces: the whole batch
+	}
+	return bwrt_floor_qty((available_qty * pieces) / available_pieces);
+}
+
+function bwrt_pieces_for_qty(qty, available_qty, available_pieces) {
+	qty = flt(qty);
+	available_pieces = cint(available_pieces);
+	available_qty = flt(available_qty);
+	if (qty <= 0 || available_pieces <= 0 || available_qty <= 0) {
+		return 0;
+	}
+	if (qty + 0.0001 >= available_qty) {
+		return available_pieces;
+	}
+	return Math.max(0, Math.min(Math.round((available_pieces * qty) / available_qty), available_pieces));
+}
+
+// Caps the row at what the batch still has, then fills the other field:
+// pieces changed -> qty, qty changed -> pieces.
+function sync_reservation_row(frm, cdt, cdn, qty_field, pieces_field, batch_field, changed_field) {
 	const row = locals[cdt][cdn];
-	if (!row || row.__bwrt_cap || !row[batch_field]) {
+	if (!row || row.__bwrt_sync || !row[batch_field]) {
 		return;
 	}
 	const warehouse = row.source_warehouse || frm.doc.warehouse;
@@ -481,57 +579,88 @@ function cap_reservation_against_batch(frm, cdt, cdn, qty_field, pieces_field, b
 			batch_no: row[batch_field],
 		},
 		callback(r) {
-			if (!r.message) {
+			if (!r.message || row.__bwrt_sync) {
 				return;
 			}
 			const max_qty = flt(r.message.qty);
 			const max_pieces = cint(r.message.pieces);
-			const entered_qty = flt(row[qty_field]);
-			const entered_pieces = cint(row[pieces_field]);
-			if (entered_qty <= max_qty + 0.0001 && (!max_pieces || entered_pieces <= max_pieces)) {
-				return;
+			let qty = flt(row[qty_field]);
+			let pieces = cint(row[pieces_field]);
+			let capped = false;
+
+			if (changed_field === pieces_field) {
+				if (max_pieces && pieces > max_pieces) {
+					pieces = max_pieces;
+					capped = true;
+				}
+				if (max_pieces) {
+					qty = bwrt_qty_for_pieces(pieces, max_qty, max_pieces);
+				} else if (qty > max_qty + 0.0001) {
+					qty = max_qty;
+					capped = true;
+				}
+			} else {
+				if (qty > max_qty + 0.0001) {
+					qty = max_qty;
+					capped = true;
+				}
+				if (max_pieces) {
+					pieces = bwrt_pieces_for_qty(qty, max_qty, max_pieces);
+				}
 			}
-			row.__bwrt_cap = true;
+
 			const updates = [];
-			if (entered_qty > max_qty + 0.0001) {
-				updates.push(
-					frappe.model.set_value(cdt, cdn, qty_field, max_qty)
-				);
+			if (Math.abs(qty - flt(row[qty_field])) > 0.00001) {
+				updates.push([qty_field, qty]);
 			}
-			if (max_pieces && entered_pieces > max_pieces) {
-				updates.push(
-					frappe.model.set_value(cdt, cdn, pieces_field, max_pieces)
-				);
+			if (pieces !== cint(row[pieces_field])) {
+				updates.push([pieces_field, pieces]);
 			}
-			Promise.all(updates).finally(() => {
-				row.__bwrt_cap = false;
-			});
-			frappe.msgprint({
-				title: __("Batch limit"),
-				indicator: "red",
-				message: __(
-					"Batch {0} has {1} qty and {2} pieces available. You cannot enter more than that.",
-					[row[batch_field], max_qty, max_pieces]
-				),
-			});
+			if (updates.length) {
+				// Our own changes must not run this again the other way round.
+				row.__bwrt_sync = true;
+				const values = {};
+				updates.forEach(([f, v]) => (values[f] = v));
+				Promise.resolve(frappe.model.set_value(cdt, cdn, values)).finally(() => {
+					row.__bwrt_sync = false;
+				});
+			}
+			if (capped) {
+				frappe.msgprint({
+					title: __("Batch limit"),
+					indicator: "red",
+					message: __(
+						"Batch {0} has {1} qty and {2} pieces available. You cannot enter more than that.",
+						[row[batch_field], max_qty, max_pieces]
+					),
+				});
+			}
 		},
 	});
 }
 
 frappe.ui.form.on("Available Stock Batches", {
 	available_qty(frm, cdt, cdn) {
-		cap_reservation_against_batch(frm, cdt, cdn, "available_qty", "pieces", "batch");
+		sync_reservation_row(frm, cdt, cdn, "available_qty", "pieces", "batch", "available_qty");
 	},
 	pieces(frm, cdt, cdn) {
-		cap_reservation_against_batch(frm, cdt, cdn, "available_qty", "pieces", "batch");
+		sync_reservation_row(frm, cdt, cdn, "available_qty", "pieces", "batch", "pieces");
 	},
 });
 
 frappe.ui.form.on("Staged Batch Reservations Verification", {
 	reserved_qty(frm, cdt, cdn) {
-		cap_reservation_against_batch(frm, cdt, cdn, "reserved_qty", "reserved_pieces", "batch_no");
+		sync_reservation_row(frm, cdt, cdn, "reserved_qty", "reserved_pieces", "batch_no", "reserved_qty");
 	},
 	reserved_pieces(frm, cdt, cdn) {
-		cap_reservation_against_batch(frm, cdt, cdn, "reserved_qty", "reserved_pieces", "batch_no");
+		sync_reservation_row(frm, cdt, cdn, "reserved_qty", "reserved_pieces", "batch_no", "reserved_pieces");
+	},
+});
+
+// Team feedback 7, Q5: Cancel undoes the reservations and any move to Quality
+// Inspection itself, in order; the form's "Cancel All" must not cancel them first.
+frappe.ui.form.on("Batch Wise Reservation Tool", {
+	setup(frm) {
+		frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"];
 	},
 });

@@ -1,12 +1,15 @@
 # Copyright (c) 2026, Finbyz pvt. ltd. and contributors
 # For license information, please see license.txt
 
+import math
+
 import frappe
 from frappe.model.document import Document
 from frappe.utils import now, nowdate, nowtime
 from frappe.utils import flt, cint
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_available_qty_to_reserve
 from madhav.madhav.utils.stock_piece_utils import absorb_rounding_dust
+from madhav.api import FINISHED_ORDER_STATUSES
 
 # Finished output is treated as 97.5% of input. Required RM is therefore
 # (Total Work Order Qty + Scrap Qty) / 0.975; entered RM must be >= that.
@@ -29,19 +32,37 @@ def _pwo_basis_qty(row):
 	return flt(getattr(row, "calculated_qty", 0))
 
 
-def qty_needed_to_cover_fg(wo_qty, produced_qty, fg_qty, precision=3):
-	"""Work Order qty must cover already-produced plus this manufacture.
+def qty_needed_to_cover_fg(wo_qty, produced_qty, fg_qty, precision=3, overproduction_pct=0):
+	"""Smallest Work Order qty that lets ERPNext accept this manufacture.
 
 	Deliver-as-qty-off posts mill Calculated Qty (pieces × length ×
-	section weight). That is often a few kilos above the planned WO qty
-	(e.g. 0.218 vs 0.2). ERPNext Manufacture SE and
-	WorkOrder.update_work_order_qty both reject FG above
-	WO.qty × (1 + overproduction %), so the WO qty has to move up to the
-	mill weight before the Stock Entry is inserted.
+	section weight), often above the planned WO qty (0.218 vs 0.2). ERPNext's
+	Manufacture Stock Entry and WorkOrder.update_work_order_qty refuse FG
+	once produced + this entry is above WO.qty × (1 + Manufacturing Settings
+	overproduction %).
+
+	Inside that allowance the Work Order keeps its planned qty (team answer
+	2.3, 1 Dec 2026: Qty To Manufacture stays at the plan and Manufactured
+	shows what the mill made, as on every Work Order before 7 Nov). Only past
+	it is the qty raised, and only to (produced + this entry) ÷
+	(1 + overproduction %), rounded up. At 0 % that is produced + this
+	entry, the earlier behaviour.
 	"""
-	return max(
-		_round_qty(wo_qty, precision),
-		_round_qty(produced_qty, precision) + _round_qty(fg_qty, precision),
+	current = _round_qty(wo_qty, precision)
+	total = _round_qty(produced_qty, precision) + _round_qty(fg_qty, precision)
+	multiplier = 1 + max(flt(overproduction_pct), 0) / 100.0
+	if total <= current * multiplier + 1e-9:
+		return current
+	factor = 10 ** precision
+	needed = math.ceil(total / multiplier * factor - 1e-6) / factor
+	if needed * multiplier < total - 1e-9:
+		needed += 1.0 / factor
+	return max(current, _round_qty(needed, precision))
+
+
+def get_overproduction_pct():
+	return flt(
+		frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_work_order")
 	)
 
 
@@ -63,7 +84,8 @@ def restored_wo_qty_after_fwo_cancel(wo_qty, produced_qty, planned_remaining, pr
 
 
 def ensure_work_order_covers_fg(work_order, fg_qty, precision=3):
-	"""Raise Work Order.qty when mill FG would exceed the planned qty."""
+	"""Raise Work Order.qty only when mill FG would pass ERPNext's
+	over-production allowance (see qty_needed_to_cover_fg)."""
 	if not work_order or flt(fg_qty) <= 0:
 		return
 	row = frappe.db.get_value(
@@ -71,11 +93,71 @@ def ensure_work_order_covers_fg(work_order, fg_qty, precision=3):
 	)
 	if not row:
 		return
-	needed = qty_needed_to_cover_fg(row.qty, row.produced_qty, fg_qty, precision)
+	needed = qty_needed_to_cover_fg(
+		row.qty, row.produced_qty, fg_qty, precision, overproduction_pct=get_overproduction_pct()
+	)
 	if needed > _round_qty(row.qty, precision):
 		frappe.db.set_value(
 			"Work Order", work_order, "qty", needed, update_modified=False
 		)
+		_recount_sales_order_line(work_order)
+
+
+def _recount_sales_order_line(work_order):
+	"""Keep Sales Order Item.work_order_qty in step after a direct WO qty change.
+
+	Raising (or restoring) Work Order.qty with db.set_value skips ERPNext's
+	recount, which left 34 open order lines below their Work Orders on
+	production (Sep-Nov 2026) and Production Plan offered them again.
+	"""
+	from madhav.madhav.override.work_order import recount_line_work_order_qty
+
+	recount_line_work_order_qty(
+		frappe.db.get_value("Work Order", work_order, "sales_order_item")
+	)
+
+
+def work_order_pending_qty(wo_qty, produced_qty, precision=3):
+	"""Work Order Pending Qty = Qty - Produced Qty, never below zero.
+
+	Earlier code wrote ``qty - this row's ready qty``, so a Work Order
+	finished across two rows (or two Finish Work Orders) only subtracted
+	the last row: 6.5 qty, 4.445 made showed 6.095 pending instead of 2.055.
+	"""
+	return max(_round_qty(flt(wo_qty) - flt(produced_qty), precision), 0)
+
+
+def so_length_error_for_row(row_idx, item_code, sales_order, length, window):
+	"""Message when an FWO row's length is outside the Sales Order line ±2.
+
+	``window`` is ``(min_length, max_length, so_length)`` from
+	``get_so_length_window``. Returns None when the line has no length
+	(no check) or the row length is inside the window.
+	"""
+	min_length, max_length, so_length = window
+	if min_length is None:
+		return None
+	length = flt(length)
+	if length <= 0:
+		return frappe._(
+			"Row {0}: Length is missing for item {1}. Sales Order {2} line length is {3} "
+			"(allowed {4} to {5})."
+		).format(row_idx, frappe.bold(item_code), frappe.bold(sales_order), so_length, min_length, max_length)
+	if length < min_length or length > max_length:
+		return frappe._(
+			"Row {0}: Length {1} for item {2} is outside the allowed range {3} to {4} "
+			"(Sales Order {5} line length {6} ± {7})."
+		).format(
+			row_idx,
+			frappe.bold(length),
+			frappe.bold(item_code),
+			min_length,
+			max_length,
+			frappe.bold(sales_order),
+			so_length,
+			flt(max_length) - flt(so_length),
+		)
+	return None
 
 
 def _round_qty(value, precision=3):
@@ -169,10 +251,13 @@ class FinishWorkOrder(Document):
         )
         if flt(restored_qty, 3) != flt(wo.qty, 3):
             wo.db_set("qty", restored_qty)
+            _recount_sales_order_line(row.work_order)
 
         completed_pcs = max(flt(wo.completed_pcs or 0) - finished_pcs, 0)
         total_pcs = flt(wo.pieces or 0)
-        pending_qty = min(flt(wo.pending_qty or 0) + finished_qty, flt(wo.qty or 0))
+        # Stock Entry was cancelled just before this, so produced_qty is
+        # already back to its true value.
+        pending_qty = work_order_pending_qty(restored_qty, getattr(wo, "produced_qty", 0))
 
         wo.db_set("completed_pcs", completed_pcs)
         wo.db_set("pending_pcs", max(total_pcs - completed_pcs, 0))
@@ -572,10 +657,14 @@ class FinishWorkOrder(Document):
 
         if not sales_order:
             return
+        from madhav.madhav.utils.close_sales_order import skip_reservation_for_closed_order
+
+        if skip_reservation_for_closed_order(sales_order, item_code):
+            return
         if quality_required:
-            frappe.log_error(
-                title="Quality Inspection Required - Skipping Stock Reservation",
-                message=f"Skipping stock reservation for {item_code} in WO {work_order} linked to SO {sales_order} because quality inspection is required."
+            # Normal flow (goods wait for QC), not an error: log file only.
+            frappe.logger("madhav.reservation").info(
+                f"Skipping stock reservation for {item_code} in WO {work_order} linked to SO {sales_order} because quality inspection is required."
             )
             return
 
@@ -761,9 +850,8 @@ class FinishWorkOrder(Document):
         sre.insert()
         sre.submit()
         if sre:
-            frappe.log_error(
-                title="Stock Reserved",
-                message=f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} (Batch: {batch_no}, source: FWO)"
+            frappe.logger("madhav.reservation").info(
+                f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} (Batch: {batch_no}, source: FWO)"
             )
 
     def update_remarks_from_so(self):
@@ -961,13 +1049,17 @@ class FinishWorkOrder(Document):
         )
         blocked = []
 
+        from madhav.madhav.utils.qc_line import line_quality_required
+
         for row in self.pending_work_orders or []:
-            # Always sync the line checkbox from the Sales Order so a cleared
-            # SO cannot leave a stale Quality Required flag forcing QI later.
+            # Always sync the row checkbox from the Sales Order line (team
+            # feedback 7, Q5: QC is per line) so a cleared line cannot leave a
+            # stale Quality Required flag forcing QI later.
             if row.sales_order and frappe.db.exists("Sales Order", row.sales_order):
-                row.quality_required = cint(
-                    frappe.db.get_value("Sales Order", row.sales_order, "quality_required")
-                )
+                so_line = None
+                if row.work_order:
+                    so_line = frappe.db.get_value("Work Order", row.work_order, "sales_order_item")
+                row.quality_required = line_quality_required(so_line, row.sales_order)
             else:
                 row.quality_required = 0
 
@@ -1096,6 +1188,31 @@ class FinishWorkOrder(Document):
             title=frappe._("Insufficient Raw Material"),
         )
 
+    def _row_is_sales_order_item(self, pwo, so_item):
+        """Only the ordered item itself is held to the SO length.
+
+        Sub-assembly Work Orders also carry the Sales Order line (ERPNext
+        copies it from the Production Plan), but make a different item.
+        """
+        if frappe.db.get_value("Work Order", pwo.work_order, "production_plan_sub_assembly_item"):
+            return False
+        line_item = frappe.db.get_value("Sales Order Item", so_item, "item_code")
+        return not line_item or line_item == pwo.item
+
+    def _validate_row_length_against_so(self, pwo, so_item):
+        from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
+            get_so_length_window,
+        )
+
+        message = so_length_error_for_row(
+            pwo.idx, pwo.item, pwo.sales_order, pwo.length_size,
+            get_so_length_window(so_item),
+        )
+        if message:
+            self._collect_save_error(
+                message, title=frappe._("Length outside Sales Order range")
+            )
+
     def validate_stock_readiness(self):
         """Stock-readiness checks for Save and Submit.
 
@@ -1185,6 +1302,19 @@ class FinishWorkOrder(Document):
                         title=frappe._("Stopped Work Order"),
                     )
                     continue
+                # Nor at a finished order (team, Observation 7): its Work
+                # Orders are not production any more.
+                order = pwo.sales_order or frappe.db.get_value("Work Order", pwo.work_order, "sales_order")
+                order_status = frappe.db.get_value("Sales Order", order, "status") if order else None
+                if not cint(pwo.make_it_unplanned) and order_status in FINISHED_ORDER_STATUSES:
+                    self._collect_save_error(
+                        frappe._(
+                            "Row {0}: Sales Order {1} of Work Order {2} is {3}. Remove this row, "
+                            "or re-open the order first."
+                        ).format(pwo.idx, frappe.bold(order), frappe.bold(pwo.work_order), order_status),
+                        title=frappe._("Finished Sales Order"),
+                    )
+                    continue
 
             if (
                 pwo.sales_order
@@ -1225,33 +1355,13 @@ class FinishWorkOrder(Document):
             so_item = frappe.db.get_value(
                 "Work Order", pwo.work_order, "sales_order_item"
             )
-            if pwo.sales_order and so_item and not cint(pwo.quality_required):
-                so_wh = frappe.db.get_value("Sales Order Item", so_item, "warehouse")
-                if so_wh and pwo.target_warehouse == so_wh:
-                    from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
-                        validate_length_for_so_reservation,
-                    )
-
-                    if self.flags.get("fwo_collect_errors"):
-                        try:
-                            validate_length_for_so_reservation(
-                                so_item,
-                                pwo.length_size,
-                                sales_order=pwo.sales_order,
-                                item_code=pwo.item,
-                            )
-                        except frappe.ValidationError as exc:
-                            self._collect_save_error(
-                                str(exc).strip()
-                                or frappe._("Row {0}: length is outside the Sales Order window.").format(pwo.idx)
-                            )
-                    else:
-                        validate_length_for_so_reservation(
-                            so_item,
-                            pwo.length_size,
-                            sales_order=pwo.sales_order,
-                            item_code=pwo.item,
-                        )
+            # Every row tied to a Sales Order line must be inside the line's
+            # length ± 2, whether it goes to Quality Inspection or straight to
+            # the Sales Order warehouse (team, 14 Nov 2026). Previously only
+            # rows that reserved on submit were checked, so QI rows let 6 m
+            # through on a 12 m line.
+            if pwo.sales_order and so_item and self._row_is_sales_order_item(pwo, so_item):
+                self._validate_row_length_against_so(pwo, so_item)
 
             if skip_consume:
                 fg_final_qty = flt(_pwo_basis_qty(pwo), 3)
@@ -1588,9 +1698,9 @@ class FinishWorkOrder(Document):
 
                 se.fg_completed_qty = fg_final_qty
 
-                # Mill Calculated Qty can sit a few kilos above planned WO
-                # qty (0.218 vs 0.2). Raise WO.qty first so ERPNext
-                # validate_finished_goods / update_work_order_qty accept it.
+                # Mill output above the planned WO qty stays inside ERPNext's
+                # over-production allowance as a rule; WO.qty is raised only
+                # when this entry would pass it (team answer 2.3).
                 ensure_work_order_covers_fg(pwo.work_order, fg_final_qty)
 
                 # P4: single clear point before ERPNext Stock Entry validation.
@@ -1726,8 +1836,9 @@ class FinishWorkOrder(Document):
             pcs = flt(pwo.ready_pieces or 0)
             doc.db_set("completed_pcs", completed + pcs)
             doc.db_set("pending_pcs", total - (completed + pcs))
-            ready_qty  = fg_final_qty
-            doc.db_set("pending_qty", flt(doc.qty or 0) -  flt(ready_qty or 0))
+            # The Manufacture Stock Entry is submitted above, so produced_qty
+            # already includes this row (and earlier rows for the same WO).
+            doc.db_set("pending_qty", work_order_pending_qty(doc.qty, doc.produced_qty))
         # ==============================
         # EXCESS RM
         # ==============================

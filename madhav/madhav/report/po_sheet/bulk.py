@@ -1,0 +1,368 @@
+"""Bulk lookups for the PO Sheet (team feedback 6, 2 Dec 2026).
+
+The PO Sheet built every order line with its own queries: about 14 per line,
+plus one Warehouse lookup per submitted Stock Transfer per line. On the
+production copy of 2 Dec that was 318,201 SQL calls and 72-224 s per run for
+the PO Sheet, FG Pending To Roll, Pending Sales Order Sheet and SO
+Consolidated Status, all of which build on po_sheet.get_data. On demo they
+queued as Prepared Reports and took up to an hour.
+
+Each lookup here is one query for all lines of the run, with the same filters
+and the same order as the per-line query it replaces. po_sheet.get_data keeps
+its own logic and asks this class instead of the database.
+"""
+
+from collections import defaultdict
+
+import frappe
+
+CHUNK = 5000
+
+
+def _chunks(values):
+	values = list(values)
+	for i in range(0, len(values), CHUNK):
+		yield values[i:i + CHUNK]
+
+
+def _get_all(doctype, in_field, values, filters=None, fields=None, order_by=None, or_in_fields=None):
+	"""frappe.get_all over a long IN list, in chunks; rows keep the query order within a chunk."""
+	out = []
+	values = [v for v in set(values) if v]
+	if not values:
+		return out
+	for part in _chunks(sorted(values)):
+		kwargs = {"fields": fields, "filters": dict(filters or {})}
+		if order_by:
+			kwargs["order_by"] = order_by
+		if or_in_fields:
+			kwargs["or_filters"] = [[f, "in", part] for f in or_in_fields]
+		else:
+			kwargs["filters"][in_field] = ["in", part]
+		out += frappe.get_all(doctype, **kwargs)
+	return out
+
+
+class PoSheetBulk:
+	def __init__(self, sales_orders, item_filter=None):
+		so_names = [so.name for so in sales_orders]
+
+		# Order lines, in the order the per-order query gave them.
+		item_filters = {"item_code": ["in", item_filter]} if item_filter else {}
+		self._so_items = defaultdict(list)
+		line_fields = ["name", "parent", "item_code", "item_name", "length_size", "qty", "pieces", "rate",
+			"assorted_length", "is_manufacture", "warehouse", "stock_reserved_qty"]
+		# QC per line (team feedback 7, Q5); the order header before the line
+		# field exists on the site.
+		line_qc = frappe.db.has_column("Sales Order Item", "quality_required")
+		if line_qc:
+			line_fields.append("quality_required")
+		header_qc = {} if line_qc else {so.name: so.get("quality_required") for so in sales_orders}
+		for r in _get_all(
+			"Sales Order Item", "parent", so_names, item_filters, line_fields,
+			order_by="`tabSales Order Item`.`modified` DESC",
+		):
+			if not line_qc:
+				r.quality_required = header_qc.get(r.parent) or 0
+			self._so_items[r.parent].append(r)
+		lines = [r for rows in self._so_items.values() for r in rows]
+		line_names = [r.name for r in lines]
+		items = {r.item_code for r in lines}
+
+		# Work Orders per order + item.
+		self._work_orders = defaultdict(list)
+		for r in _get_all("Work Order", "sales_order", so_names, {"docstatus": 1},
+				["name", "qty", "pieces", "pending_pcs", "produced_qty", "sales_order", "production_item",
+					"sales_order_item"],
+				order_by="`tabWork Order`.`modified` ASC"):
+			self._work_orders[(r.sales_order, r.production_item)].append(r)
+		self._work_order_line = {
+			r.name: (r.sales_order, r.sales_order_item) for rows in self._work_orders.values() for r in rows
+		}
+
+		# Finish Work Order rows (Pending Work Orders) of the order, directly or as the old order.
+		self._pwo = defaultdict(list)
+		seen = defaultdict(set)
+		for r in _get_all("Pending Work Orders", None, so_names,
+				{"docstatus": 1, "item": ["in", list(items) or [""]]},
+				["name", "ready_pieces", "ready_qty", "sales_order", "item", "item_name", "length_size",
+					"pieces", "qty", "target_warehouse", "stock_entry_reference", "work_order", "variation",
+					"old_sales_order"],
+				order_by="`tabPending Work Orders`.`modified` DESC",
+				or_in_fields=["sales_order", "old_sales_order"]):
+			for so in {r.sales_order, r.old_sales_order}:
+				if so and r.name not in seen[(so, r.item)]:
+					seen[(so, r.item)].add(r.name)
+					self._pwo[(so, r.item)].append(r)
+		pwo_rows = [r for rows in self._pwo.values() for r in rows]
+
+		# Manufacture Stock Entries per Work Order.
+		wo_names = {r.name for rows in self._work_orders.values() for r in rows}
+		wo_names |= {r.work_order for r in pwo_rows if r.work_order}
+		self._stock_entries = defaultdict(list)
+		for r in _get_all("Stock Entry", "work_order", wo_names, {"docstatus": 1}, ["name", "work_order"]):
+			self._stock_entries[r.work_order].append(r.name)
+
+		# Rejected warehouses, and stock transferred there from each Stock Entry, per item.
+		self.rejected_warehouses = set(frappe.get_all("Warehouse", filters={"is_rejected_warehouse": 1}, pluck="name"))
+		self._rejected_qty = defaultdict(float)
+		if self.rejected_warehouses:
+			for item_code, source, qty in frappe.db.sql(
+				"""select sti.item_code, sti.source_document_name, sti.qty
+				from `tabStock Transfer Item` sti
+				join `tabStock Transfer` st on st.name = sti.parent
+				where st.docstatus = 1 and st.target_warehouse in %(wh)s
+					and sti.source_document_type = 'Stock Entry'
+				order by st.name, sti.idx""",
+				{"wh": list(self.rejected_warehouses)},
+			):
+				self._rejected_qty[(item_code, source)] += qty or 0
+
+		# First Stock Entry Detail row of each (Stock Entry, item).
+		self._se_detail = {}
+		for r in _get_all("Stock Entry Detail", "parent", {r.stock_entry_reference for r in pwo_rows},
+				None, ["parent", "item_code", "batch_no", "length"],
+				order_by="`tabStock Entry Detail`.`modified` ASC"):
+			self._se_detail.setdefault((r.parent, r.item_code), r)
+
+		# Trading lines: Purchase Receipt rows of the order line.
+		self._pr_items = defaultdict(list)
+		for r in _get_all("Purchase Receipt Item", "sales_order_item", line_names, {"docstatus": 1},
+				["name", "qty", "pieces", "received_qty", "batch_no", "warehouse", "length_size_inch",
+					"average_length", "sales_order", "sales_order_item"],
+				order_by="`tabPurchase Receipt Item`.`modified` DESC"):
+			self._pr_items[(r.sales_order, r.sales_order_item)].append(r)
+
+		batches = {r.batch_no for r in self._se_detail.values() if r.batch_no}
+		batches |= {r.batch_no for rows in self._pr_items.values() for r in rows if r.batch_no}
+		self._batch_length = {
+			r.name: r.average_length
+			for r in _get_all("Batch", "name", batches, None, ["name", "average_length"])
+		}
+		self._load_batch_ledger(batches, items)
+
+		# Reservations of each line.
+		self._sre = defaultdict(list)
+		for r in _get_all("Stock Reservation Entry", "voucher_no", so_names,
+				{"voucher_type": "Sales Order", "docstatus": 1},
+				["name", "reserved_qty", "delivered_qty", "warehouse", "voucher_no", "voucher_detail_no",
+					"from_voucher_type"]):
+			self._sre[(r.voucher_no, r.voucher_detail_no)].append(r)
+		self._load_qc(so_names, line_names, wo_names, self._pr_items)
+
+		self._dispatch = LineDispatch(line_names)
+
+		self._grade = {}
+		for r in _get_all("Item Variant Attribute", "parent", items, {"attribute": "Grade"},
+				["parent", "attribute_value"], order_by="`tabItem Variant Attribute`.`modified` DESC"):
+			self._grade.setdefault(r.parent, r.attribute_value or "")
+
+		self._city = {
+			r.name: r.city or ""
+			for r in _get_all("Address", "name", {so.customer_address for so in sales_orders}, None, ["name", "city"])
+		}
+
+	def _load_qc(self, so_names, line_names, wo_names, pr_items):
+		"""What the QC columns need (team feedback 7: PO 3/4/5, Q5)."""
+		from madhav.madhav.utils.qc_line import qc_warehouses
+
+		self.qc_warehouses = qc_warehouses()
+
+		# Pieces of each reservation (its batch rows).
+		sre_names = [r.name for rows in self._sre.values() for r in rows]
+		pieces = defaultdict(float)
+		for r in _get_all("Serial and Batch Entry", "parent", sre_names,
+				{"parenttype": "Stock Reservation Entry"}, ["parent", "pieces"]):
+			pieces[r.parent] += float(r.pieces or 0)
+		for rows in self._sre.values():
+			for r in rows:
+				r.pieces = pieces.get(r.name, 0.0)
+
+		# Stock Transfer rows by source: (item, Stock Entry / Purchase Receipt)
+		# for the line's own stock, QC hold for reserved stock.
+		self._transfers = defaultdict(list)
+		self._hold_transfers = defaultdict(list)
+		hold_names = set()
+		for r in frappe.db.sql(
+			"""select sti.item_code, sti.batch, sti.qty, sti.pieces, sti.source_document_type,
+				sti.source_document_name,
+				ifnull(nullif(sti.source_warehouse, ''), st.source_warehouse) as source_warehouse,
+				ifnull(nullif(sti.target_warehouse, ''), st.target_warehouse) as target_warehouse
+			from `tabStock Transfer Item` sti
+			join `tabStock Transfer` st on st.name = sti.parent
+			where st.docstatus = 1
+				and sti.source_document_type in ('Stock Entry', 'Purchase Receipt', 'Stock Reservation Entry')
+			order by st.name, sti.idx""",
+			as_dict=True,
+		):
+			r.pieces = _float(r.pieces)
+			if r.source_document_type == "Stock Reservation Entry":
+				hold_names.add(r.source_document_name)
+				self._hold_transfers[r.source_document_name].append(r)
+			else:
+				self._transfers[(r.item_code, r.source_document_name)].append(r)
+		# Holds (cancelled ones too, once fully decided) by order line.
+		self._holds_of_line = defaultdict(list)
+		for r in _get_all("Stock Reservation Entry", "name", hold_names, None, ["name", "voucher_detail_no"]):
+			self._holds_of_line[r.voucher_detail_no].append(r.name)
+
+		# Own production a Party Transfer gave to another order.
+		self._given = defaultdict(list)
+		if frappe.db.table_exists("Party Transfer Item"):
+			for r in frappe.db.sql(
+				"""select pti.from_sales_order_item, pti.batch_no, pti.transfer_qty, pti.transfer_pieces
+				from `tabParty Transfer Item` pti
+				join `tabParty Transfer` pt on pt.name = pti.parent
+				where pt.docstatus = 1 and pti.source_type = 'Production'
+					and pti.from_sales_order_item in %(lines)s""",
+				{"lines": tuple(line_names) or ("",)},
+				as_dict=True,
+			):
+				self._given[r.from_sales_order_item].append(r)
+
+	def transfers(self, item_code, sources):
+		"""Submitted Stock Transfer rows of the line's own stock (by its Stock Entries / Purchase Receipts)."""
+		return [r for src in sources for r in self._transfers.get((item_code, src), ())]
+
+	def hold_transfers(self, line):
+		"""Stock Transfer rows that accepted or rejected the line's QC holds."""
+		return [r for h in self._holds_of_line.get(line, ()) for r in self._hold_transfers.get(h, ())]
+
+	def given_away(self, line):
+		return self._given.get(line, [])
+
+	def _load_batch_ledger(self, batches, items):
+		"""Stock ledger rows of each batch: through its bundles (v15), else by batch_no."""
+		bundles_of = defaultdict(set)
+		for r in _get_all("Serial and Batch Entry", "batch_no", batches, {"docstatus": 1}, ["parent", "batch_no"]):
+			bundles_of[r.batch_no].add(r.parent)
+		self._bundles_of = bundles_of
+		fields = ["warehouse", "qty_after_transaction", "posting_date", "posting_time", "creation", "item_code"]
+		self._sle_by_bundle = defaultdict(list)
+		for r in _get_all("Stock Ledger Entry", "serial_and_batch_bundle",
+				{b for v in bundles_of.values() for b in v},
+				{"is_cancelled": 0, "item_code": ["in", list(items) or [""]]},
+				fields + ["serial_and_batch_bundle"]):
+			self._sle_by_bundle[r.serial_and_batch_bundle].append(r)
+		self._sle_by_batch_no = defaultdict(list)
+		for r in _get_all("Stock Ledger Entry", "batch_no", batches,
+				{"is_cancelled": 0, "item_code": ["in", list(items) or [""]]}, fields + ["batch_no"]):
+			self._sle_by_batch_no[(r.item_code, r.batch_no)].append(r)
+
+	# ------------------------------------------------------------------
+	def so_items(self, sales_order):
+		return self._so_items.get(sales_order, [])
+
+	def work_orders(self, sales_order, item_code):
+		return self._work_orders.get((sales_order, item_code), [])
+
+	def pwo_rows(self, sales_order, item_code):
+		return self._pwo.get((sales_order, item_code), [])
+
+	def stock_entries(self, wo_names):
+		return [se for wo in wo_names for se in self._stock_entries.get(wo, [])]
+
+	def rejected_transfer_qty(self, item_code, se_names):
+		return sum(self._rejected_qty.get((item_code, se), 0) for se in se_names)
+
+	def stock_entry_detail(self, stock_entry, item_code):
+		row = self._se_detail.get((stock_entry, item_code))
+		return [row] if row else []
+
+	def batch_length(self, batch_no):
+		return self._batch_length.get(batch_no)
+
+	def sle_by_batch(self, item_code, batch_no):
+		"""Same rows and order as po_sheet.get_sle_by_batch."""
+		rows = [
+			r for b in self._bundles_of.get(batch_no, ())
+			for r in self._sle_by_bundle.get(b, ()) if r.item_code == item_code
+		]
+		if not rows:
+			rows = list(self._sle_by_batch_no.get((item_code, batch_no), ()))
+		rows.sort(key=lambda r: (r.posting_date, r.posting_time, r.creation), reverse=True)
+		return rows
+
+	def pr_items(self, sales_order, line):
+		return self._pr_items.get((sales_order, line), [])
+
+	def reservations(self, sales_order, line):
+		return self._sre.get((sales_order, line), [])
+
+	def work_order_line(self, work_order):
+		"""(sales_order, sales_order_item) of a Work Order of the run's orders; None for others."""
+		return self._work_order_line.get(work_order)
+
+	def dispatch(self, line):
+		"""(pieces, qty) as po_sheet.get_line_dispatch."""
+		return self._dispatch.dispatch(line)
+
+	def returned(self, line):
+		"""(pieces, qty) the customer returned on the line, both positive."""
+		return self._dispatch.returned(line)
+
+	def grade(self, item_code):
+		return self._grade.get(item_code, "")
+
+	def city(self, address):
+		return self._city.get(address, "") if address else ""
+
+
+class LineDispatch:
+	"""Dispatch of order lines, for many lines at once: (pieces, qty) as po_sheet.get_line_dispatch."""
+
+	def __init__(self, line_names):
+		self._dispatch_rows = defaultdict(list)
+		for r in _get_all("Delivery Note Item", "so_detail", line_names, {"docstatus": 1},
+				["qty", "pieces", "so_detail"]):
+			self._dispatch_rows[r.so_detail].append(r)
+		invoice_rows = [
+			r for r in _get_all("Sales Invoice Item", "so_detail", line_names, {"docstatus": 1},
+				["qty", "pieces", "parent", "dn_detail", "delivery_note", "so_detail"])
+			if not r.dn_detail and not r.delivery_note
+		]
+		# Only invoices that moved stock themselves (Update Stock) count.
+		stock_invoices = {
+			r.name for r in _get_all("Sales Invoice", "name", {r.parent for r in invoice_rows},
+				{"update_stock": 1}, ["name"])
+		}
+		self._invoice_rows = defaultdict(list)
+		for r in invoice_rows:
+			if r.parent in stock_invoices:
+				self._invoice_rows[r.so_detail].append(r)
+
+	def dispatch(self, line):
+		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
+		return sum(dispatched_pieces(d) for d in rows), sum(float(d.qty or 0) for d in rows)
+
+	def returned(self, line):
+		"""(pieces, qty) of the line's return rows (negative qty), both positive."""
+		rows = [
+			d for d in self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
+			if float(d.qty or 0) < 0
+		]
+		return sum(abs(float(d.pieces or 0)) for d in rows), -sum(float(d.qty or 0) for d in rows)
+
+
+def dispatched_pieces(row):
+	"""Pieces a dispatch row adds to its order line; a return's pieces come off.
+
+	A return row carries its weight negative but its pieces as a positive count
+	(copied from the note it returns), so adding them up raised the line's
+	Dispatch PCS on every return: 147 delivered, 37 returned showed 184
+	(team feedback 7, Q6, 3 Dec 2026).
+	"""
+	pieces = float(row.pieces or 0)
+	return -abs(pieces) if float(row.qty or 0) < 0 else pieces
+
+
+def _float(value):
+	try:
+		return float(value or 0)
+	except (TypeError, ValueError):
+		return 0.0
+
+
+def order_lines(so_names):
+	"""Every line of the orders, with the fields an order's Complete / Incomplete status needs."""
+	return _get_all("Sales Order Item", "parent", so_names, None, ["name", "parent", "qty", "pieces"])

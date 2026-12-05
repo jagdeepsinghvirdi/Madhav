@@ -21,7 +21,16 @@ def autoname(doc, method):
 
         # Handle Stock Entry reference
         if doc.reference_doctype == "Stock Entry":
-            stock_entry = frappe.get_doc("Stock Entry", doc.reference_name)
+            # Only three header fields are needed. Loading the whole entry
+            # for every new batch made a large Material Receipt grow with
+            # the square of its lines (3,590-line Stock Upload: 46 % of a
+            # 27-minute Submit).
+            fields = ["stock_entry_type", "posting_date"]
+            if frappe.db.has_column("Stock Entry", "cutting_plan_reference"):
+                fields.append("cutting_plan_reference")
+            stock_entry = frappe.db.get_value(
+                "Stock Entry", doc.reference_name, fields, as_dict=True
+            ) or frappe._dict()
 
             # Special case: FG Free Length Transfer cum Cutting Entry → MSFGYY-0000001 style
             if (

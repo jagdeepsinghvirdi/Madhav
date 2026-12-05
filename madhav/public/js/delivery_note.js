@@ -151,9 +151,17 @@ frappe.ui.form.on('Delivery Note Item', {
 	// from that weight when Length/Pieces is already filled (issue 2(i)).
 	qty(frm, cdt, cdn) {
 		preserve_entered_dn_pieces_on_qty_change(frm, cdt, cdn);
+		update_invoice_qty_totals(frm);
 	},
 	invoice_qty(frm, cdt, cdn) {
 		preserve_entered_dn_pieces_on_qty_change(frm, cdt, cdn);
+		update_invoice_qty_totals(frm);
+	},
+	rate(frm) {
+		update_invoice_qty_totals(frm);
+	},
+	items_remove(frm) {
+		update_invoice_qty_totals(frm);
 	},
 	warehouse(frm, cdt, cdn) {
 		enforce_delivery_note_piece_limits(frm, false, cdt, cdn);
@@ -173,6 +181,7 @@ frappe.ui.form.on('Delivery Note Item', {
 		calculate_qty(cdt, cdn);
 		set_sw_qty(cdt, cdn);
 		enforce_delivery_note_piece_limits(frm, false, cdt, cdn);
+		preview_reserved_row_fifo(frm, cdt, cdn);
 	},
 	average_length(frm, cdt, cdn) {
 		calculate_qty(cdt, cdn);
@@ -185,6 +194,81 @@ frappe.ui.form.on('Delivery Note Item', {
 		set_sw_qty(cdt, cdn);
 	}
 });
+
+// Get Items From → Sales Order: bring the Sales Order's taxes and charges
+// (freight, loading, GST), as Create → Delivery Note does (team, 14 Nov 2026).
+// `mapped` is the Delivery Note built server side from one Sales Order.
+// When this fetch is what fills an empty Delivery Note, the Sales Order's
+// taxes replace whatever the note had: those are only the defaults ERPNext
+// put in when the customer was set (team feedback 3, 21 Nov 2026: a note for
+// an IGST order kept its default rows and the order's IGST and Freight were
+// "not added"). When the note already has rows from another order, its taxes
+// are replaced only when every row on it is also on the Sales Order, so
+// nothing typed by hand is lost; otherwise the missing charges are listed.
+// Row order ("On Previous Row Total") stays as on the Sales Order.
+function apply_sales_order_taxes(frm, mapped, replace_defaults) {
+	const so_taxes = (mapped.taxes || []).filter((t) => t.account_head);
+	if (!so_taxes.length) return { changed: false, skipped: [] };
+	const key = (t) => `${t.charge_type}|${t.account_head}`;
+	const so_keys = new Set(so_taxes.map(key));
+	const existing = (frm.doc.taxes || []).filter((t) => t.account_head);
+	const dn_keys = new Set(existing.map(key));
+
+	if (!replace_defaults && !existing.every((t) => so_keys.has(key(t)))) {
+		return {
+			changed: false,
+			skipped: so_taxes.filter((t) => !dn_keys.has(key(t))).map((t) => t.description || t.account_head),
+		};
+	}
+	if (existing.length === so_taxes.length && so_taxes.every((t) => dn_keys.has(key(t)))) {
+		return { changed: false, skipped: [] };
+	}
+
+	const skip = new Set(["name", "idx", "parent", "parenttype", "parentfield", "doctype", "docstatus", "owner", "creation", "modified", "modified_by", "__islocal", "__unsaved"]);
+	frm.clear_table("taxes");
+	so_taxes.forEach((t) => {
+		const row = frm.add_child("taxes");
+		Object.keys(t).forEach((k) => {
+			if (skip.has(k) || t[k] === undefined || t[k] === null) return;
+			row[k] = t[k];
+		});
+	});
+	// Assign directly: set_value would make ERPNext reload the template rows.
+	// The note's own template goes too, so it is not re-applied over these rows.
+	["taxes_and_charges", "tax_category"].forEach((f) => {
+		if (!frappe.meta.has_field("Delivery Note", f)) return;
+		if (mapped[f]) frm.doc[f] = mapped[f];
+		else if (replace_defaults && f === "taxes_and_charges") frm.doc[f] = "";
+	});
+	frm.refresh_field("taxes");
+	frm.refresh_field("taxes_and_charges");
+	return { changed: true, skipped: [] };
+}
+
+// Total Invoice Qty / Total (INR) as per Invoice Qty: display only, mirrors
+// set_invoice_qty_totals() in doc_events/delivery_note.py (the saved value
+// comes from the server). Invoice Qty on Deliver-as-Qty rows, else Qty.
+function update_invoice_qty_totals(frm) {
+	if (!frappe.meta.has_field("Delivery Note", "total_invoice_qty")) return;
+	// Let ERPNext recalculate base_rate first.
+	setTimeout(() => {
+		let total_qty = 0;
+		let total_amount = 0;
+		(frm.doc.items || []).forEach((row) => {
+			let qty =
+				cint(row.custom_deliver_as_qty) && flt(row.invoice_qty) > 0
+					? flt(row.invoice_qty)
+					: flt(row.qty);
+			let base_rate = flt(row.base_rate) || flt(row.rate) * flt(frm.doc.conversion_rate || 1);
+			total_qty += qty;
+			total_amount += qty * base_rate;
+		});
+		frm.doc.total_invoice_qty = flt(total_qty, 3);
+		frm.doc.total_as_per_invoice_qty = flt(total_amount, 2);
+		frm.refresh_field("total_invoice_qty");
+		frm.refresh_field("total_as_per_invoice_qty");
+	}, 300);
+}
 
 // SW Qty = Pcs × row Length Size × Section Weight / 1000. Display only -
 // mirrors set_dn_sw_qty() in doc_events/delivery_note.py; Qty is untouched.
@@ -330,7 +414,8 @@ function enforce_delivery_note_piece_limits(frm, throw_on_error, cdt, cdn) {
 			frappe
 				.call({
 					method: "madhav.doc_events.delivery_note.get_max_pieces_for_dn_item",
-					args: { items: rows, row_name: row.name },
+					// The server sets no limit on a return (pieces come back in).
+					args: { items: rows, row_name: row.name, is_return: cint(frm.doc.is_return) },
 				})
 				.then((r) => {
 					if (r.message == null) {
@@ -393,7 +478,10 @@ function open_sales_order_items_selector_for_delivery_note(frm) {
 	const filters = {
 		docstatus: 1,
 		status: ["not in", ["Closed", "On Hold"]],
-		per_delivered: ["<", 99.99],
+		// No per_delivered limit (team feedback 7, BWRT 4): a fully delivered
+		// order (To Bill / Completed) may carry stock reserved against its 20 %,
+		// and this picker is how that reservation is delivered. Only lines with
+		// reserved stock left are listed (server side).
 		company: frm.doc.company,
 		customer: frm.doc.customer,
 	};
@@ -514,11 +602,43 @@ function open_sales_order_items_selector_for_delivery_note(frm) {
 				),
 			];
 
+			// One customer per Delivery Note (team, Nov 2026): the note takes
+			// the customer of the lines picked, and lines of another customer
+			// are refused instead of being mixed in.
+			const customers = [
+				...new Set(
+					state.rows
+						.filter((row) => state.selected_children.has(row.name))
+						.map((row) => row.customer)
+						.filter(Boolean)
+				),
+			];
+			if (customers.length > 1) {
+				frappe.msgprint({
+					title: __("Several customers selected"),
+					indicator: "orange",
+					message: __("A Delivery Note is for one customer. Pick lines of one customer only: {0}", [customers.join(", ")]),
+				});
+				return;
+			}
+			if (frm.doc.customer && customers.length && customers[0] !== frm.doc.customer) {
+				frappe.msgprint({
+					title: __("Different customer"),
+					indicator: "orange",
+					message: __("This Delivery Note is for {0}, but the lines picked are for {1}.", [frm.doc.customer, customers[0]]),
+				});
+				return;
+			}
+
 			d.hide();
 
 			if (Array.isArray(frm.doc.items) && frm.doc.items.length && !frm.doc.items[0].item_code) {
 				frm.doc.items.splice(0, 1);
 			}
+			// An empty note takes the first order's taxes in place of its defaults.
+			const note_was_empty = !(frm.doc.items || []).some((row) => row.item_code);
+
+			fill_header_from_sales_order(frm, customers[0]).then(() => {
 
 			// ✅ Loop over all source SOs
 			const calls = source_names.map(so_name => {
@@ -535,6 +655,18 @@ function open_sales_order_items_selector_for_delivery_note(frm) {
 			});
 
 			Promise.all(calls.map(c => c.then ? c : Promise.resolve(c))).then(results => {
+				let taxes_changed = false;
+				const skipped_charges = [];
+				let first_order = note_was_empty;
+				results.forEach(r => {
+					// Only an order that actually brought rows brings its charges.
+					if (r && r.message && (r.message.items || []).length) {
+						const res = apply_sales_order_taxes(frm, r.message, first_order);
+						first_order = false;
+						taxes_changed = taxes_changed || res.changed;
+						skipped_charges.push(...res.skipped);
+					}
+				});
 				results.forEach(r => {
 					if (r && r.message && r.message.items) {
 						r.message.items.forEach(item => {
@@ -556,12 +688,44 @@ function open_sales_order_items_selector_for_delivery_note(frm) {
 				(frm.doc.items || []).forEach((row) => {
 					set_sw_qty(row.doctype, row.name);
 				});
-				frm.refresh();
+				if (taxes_changed && frm.cscript && frm.cscript.calculate_taxes_and_totals) {
+					frm.cscript.calculate_taxes_and_totals();
+				}
+				if (skipped_charges.length) {
+					frappe.msgprint({
+						title: __("Sales Order charges not added"),
+						indicator: "orange",
+						message: __(
+							"This Delivery Note already has its own taxes, so these Sales Order charges were not added. Add them by hand if needed:"
+						) + "<br><ul><li>" + [...new Set(skipped_charges)].join("</li><li>") + "</li></ul>",
+					});
+				}
+				// Branch / Cost Center from the Sales Order when the note has none
+				// (Branch is a required accounting dimension on submit).
+				const so_doc = (results.find((r) => r && r.message && (r.message.items || []).length) || {}).message;
+				const header_fills = [];
+				if (so_doc) {
+					["branch", "cost_center"].forEach((f) => {
+						if (so_doc[f] && !frm.doc[f] && frappe.meta.has_field("Delivery Note", f)) {
+							header_fills.push(frm.set_value(f, so_doc[f]));
+						}
+					});
+				}
+				Promise.all(header_fills).then(() => {
+					frm.refresh();
+					update_invoice_qty_totals(frm);
+				});
+			});
 			});
 		},
 	});
 
 	d.show();
+	// The team filters by PO: start there, not in the Sales Order name box.
+	setTimeout(() => {
+		const po = d.get_field("po_no");
+		if (po && po.$input) po.$input.focus();
+	}, 400);
 
 	frappe.model.with_doctype("Sales Order", () => {
 		const filter_group = new frappe.ui.FilterGroup({
@@ -887,4 +1051,63 @@ function open_sales_order_items_selector_for_delivery_note(frm) {
 			});
 		});
 	}
+}
+
+// Rows fetched per length (round 4, team Nov 2026): lowering Pieces takes
+// bars from the oldest reserved batch first. Show the weight that follows
+// straight away; the server rebuilds the batch bundle the same way on save.
+function preview_reserved_row_fifo(frm, cdt, cdn) {
+	const row = locals[cdt][cdn];
+	if (!row || !row.custom_reserved_batch_pool || cint(row.pieces) <= 0) return;
+	if (frm.doc.docstatus !== 0 || cint(frm.doc.is_return)) return;
+	frappe
+		.call({
+			method: "madhav.doc_events.delivery_note.preview_fifo_for_dn_row",
+			args: {
+				row: Object.assign({}, row, { _changed: "pieces" }),
+				items: (frm.doc.items || []).map((d) => ({
+					name: d.name,
+					item_code: d.item_code,
+					warehouse: d.warehouse,
+					batch_no: d.batch_no,
+					qty: d.qty,
+					serial_and_batch_bundle: d.serial_and_batch_bundle,
+				})),
+			},
+		})
+		.then((r) => {
+			const res = r && r.message;
+			const live = locals[cdt][cdn];
+			if (!res || !live || cint(live.pieces) !== cint(row.pieces)) return;
+			if (cint(res.short_pieces) > 0) {
+				frappe.show_alert({
+					message: __("Row #{0}: only {1} pieces are reserved at this length.", [
+						live.idx,
+						res.reserved_pieces,
+					]),
+					indicator: "orange",
+				});
+				return;
+			}
+			if (Math.abs(flt(live.qty) - flt(res.qty)) > 0.0005) {
+				// Deliver-as-Qty: an Invoice Qty still equal to Qty was never
+				// typed, so it follows the new Qty (as on save).
+				const follow =
+					cint(live.custom_deliver_as_qty) && Math.abs(flt(live.invoice_qty) - flt(live.qty)) <= 0.0005;
+				frappe.model.set_value(cdt, cdn, "qty", flt(res.qty, 3));
+				if (follow) frappe.model.set_value(cdt, cdn, "invoice_qty", flt(res.qty, 3));
+			}
+		});
+}
+
+
+// Get Items From → Sales Order on a note with no customer yet: take the
+// customer of the lines picked, and let ERPNext finish loading that
+// customer's details (address, price list, tax template) before rows and the
+// Sales Order's taxes are added, so nothing it loads overwrites them.
+function fill_header_from_sales_order(frm, customer) {
+	if (frm.doc.customer || !customer) return Promise.resolve();
+	return frm.set_value("customer", customer).then(
+		() => new Promise((resolve) => frappe.after_ajax(() => setTimeout(resolve, 300)))
+	);
 }

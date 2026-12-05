@@ -15,6 +15,10 @@ from erpnext.stock.get_item_details import get_conversion_factor
 from erpnext.buying.utils import update_last_purchase_rate
 from erpnext.stock.doctype.packed_item.packed_item import make_packing_list
 
+# Sales Order statuses whose Work Orders are no longer production
+# (team, Observation 7). As SQL: "('Closed', 'Completed')".
+FINISHED_ORDER_STATUSES = ("Closed", "Completed")
+
 
 @frappe.whitelist()
 def get_so_item_pieces_and_length(so_detail: str):
@@ -113,7 +117,23 @@ def create_stock_reservation_entries(source_name, items_details):
         "message": "Stock Reservation Created Successfully",
     }
 
-    
+
+@frappe.whitelist()
+def preview_stock_reservation(source_name, items_details):
+    """Reserve Stock dialog, before reserving (team feedback 7 Q2): per row,
+    the stock inside the length window and the other lengths that would cover
+    the rest. Writes nothing."""
+    import json
+    from madhav.madhav.monkey_patch.stock_reservation_entry import (
+        preview_reservation_rows,
+    )
+    if isinstance(items_details, str):
+        items_details = json.loads(items_details)
+    sales_order = frappe.get_doc("Sales Order", source_name)
+    sales_order.check_permission("read")
+    return preview_reservation_rows(sales_order, items_details)
+
+
 @frappe.whitelist()
 def get_offday_status(employee, attendance_date,attendance):
     
@@ -547,8 +567,6 @@ def get_work_orders_by_rm(rm_item, filters=None):
 
     query += " ORDER BY wo.creation DESC LIMIT 20"
 
-    # 🔍 Debugging log
-    frappe.log_error(f"Query: {query}\nParams: {params}", "get_work_orders_by_rm Debug")
 
     return frappe.db.sql(query, params, as_dict=True)
 
@@ -1043,6 +1061,31 @@ def update_latest_wo_from_pp(production_plan):
 
 
 @frappe.whitelist()
+def pending_work_order_pick_lists(date):
+    """Options for the Finish Work Order's Sales Order / WO Number / Customer
+    pick-lists for one creation date: the same Work Orders that Fetch Pending
+    Work Orders brings in, so a Closed or Completed order is not offered
+    (Observation 7; before, the list offered it and the fetch then returned nothing)."""
+    rows = frappe.db.sql(
+        f"""
+        SELECT wo.name, wo.sales_order, wo.customer
+        FROM `tabWork Order` wo
+        LEFT JOIN `tabSales Order` so ON so.name = wo.sales_order
+        WHERE wo.creation BETWEEN %(start)s AND %(end)s
+            AND wo.status NOT IN ('Draft', 'Completed', 'Cancelled', 'Closed', 'Stopped')
+            AND ifnull(so.status, '') NOT IN {FINISHED_ORDER_STATUSES}
+        """,
+        {"start": f"{date} 00:00:00", "end": f"{date} 23:59:59"},
+        as_dict=True,
+    )
+
+    def unique(field):
+        return sorted({r[field] for r in rows if r[field]})
+
+    return {"sales_orders": unique("sales_order"), "wo_numbers": unique("name"), "customers": unique("customer")}
+
+
+@frappe.whitelist()
 def populate_pending_work_orders(filters=None):
 
     filters = frappe.parse_json(filters) if filters else {}
@@ -1055,6 +1098,9 @@ def populate_pending_work_orders(filters=None):
     # unmade quantity back to planning, so it is made on a new plan's Work
     # Order and must not be fetched twice.
     conditions.append("wo.status NOT IN ('Draft', 'Completed', 'Cancelled', 'Closed', 'Stopped')")
+    # Work Orders of a finished order are not production (team, Observation 7,
+    # 30 Nov 2026). Work Orders without an order are still fetched.
+    conditions.append(f"ifnull(so.status, '') NOT IN {FINISHED_ORDER_STATUSES}")
 
     # Company Filter
     if filters.get("company"):
@@ -1108,13 +1154,19 @@ def populate_pending_work_orders(filters=None):
 
     where_clause = " AND ".join(conditions)
 
+    # Team feedback 7, Q5: QC is per order line; the header for a Work Order
+    # without a line (or before the line field exists).
+    qc_select = "so.quality_required"
+    if frappe.db.has_column("Sales Order Item", "quality_required"):
+        qc_select = "IFNULL(soi.quality_required, so.quality_required)"
+
     query = f"""
         SELECT
             wo.name,
             wo.source_warehouse,
             wo.customer,
             so.customer_name,
-            so.quality_required,
+            {qc_select} AS quality_required,
             wo.fg_warehouse,
             wo.assorted_length,
             wo.production_item,
@@ -1139,6 +1191,9 @@ def populate_pending_work_orders(filters=None):
 
         LEFT JOIN `tabSales Order` so
             ON so.name = wo.sales_order
+
+        LEFT JOIN `tabSales Order Item` soi
+            ON soi.name = wo.sales_order_item
 
         WHERE {where_clause}
 

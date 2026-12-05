@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+import math
 
 import frappe
 from frappe import _
@@ -26,6 +27,8 @@ from madhav.madhav.utils.production_demand import (
 
 
 INCHES_PER_METER = 39.37
+# Orders Get Sales Orders, the order picker and Get Items leave out.
+ORDER_STATUSES_NOT_TO_PLAN = ("Stopped", "Closed", "Completed")
 
 
 @contextmanager
@@ -270,16 +273,29 @@ def pending_for_new_production_plan(
 	SO 100, no PP, 20 delivered from stock      -> 80.
 	SO 10, PP 5.98, 6.435 produced and reserved   -> 3.565.
 	"""
-	delivered_outside_bwrt = max(0, flt(delivered) - flt(bwrt_delivered))
 	return max(
 		0,
-		flt(
-			flt(so_qty)
-			- max(flt(production_plan_qty), delivered_outside_bwrt + flt(production_open))
-			- flt(bwrt_open)
-			- flt(bwrt_delivered),
-			6,
+		uncovered_for_production_plan(
+			so_qty, production_plan_qty, delivered, bwrt_open, bwrt_delivered, production_open
 		),
+	)
+
+
+def uncovered_for_production_plan(
+	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0
+):
+	"""``pending_for_new_production_plan`` before it is clamped at 0.
+
+	A negative result is how far plans, deliveries and reservations together
+	go beyond the order line.
+	"""
+	delivered_outside_bwrt = max(0, flt(delivered) - flt(bwrt_delivered))
+	return flt(
+		flt(so_qty)
+		- max(flt(production_plan_qty), delivered_outside_bwrt + flt(production_open))
+		- flt(bwrt_open)
+		- flt(bwrt_delivered),
+		6,
 	)
 
 
@@ -327,13 +343,39 @@ def get_remaining_unreserved_stock_qty(sales_order_item):
 	)
 	if not so_item:
 		return 0
+	return max(0, line_plan_figures(sales_order_item, so_item).uncovered)
+
+
+def line_plan_figures(sales_order_item, so_item=None):
+	"""Effective planned qty of an SO line and what is still uncovered.
+
+	``uncovered`` is not clamped: below 0 means the line's plans, deliveries
+	and reservations together exceed the order (used when a Delivery Note
+	cancel would put back weight a later Production Plan already took).
+	"""
+	if so_item is None:
+		so_item = frappe.db.get_value(
+			"Sales Order Item",
+			sales_order_item,
+			[
+				"stock_qty",
+				"qty",
+				"conversion_factor",
+				"delivered_qty",
+				"production_plan_qty",
+				"production_plan_pieces",
+			],
+			as_dict=True,
+		)
+	if not so_item:
+		return frappe._dict(planned=0.0, uncovered=0.0)
 	conversion_factor = flt(so_item.conversion_factor) or 1
 	# Planned production that Work Orders released (closed / cancelled) or
 	# that a Party Transfer gave to another order no longer covers this line.
 	effective_planned = get_effective_planned(
 		sales_order_item, so_item.production_plan_qty, so_item.production_plan_pieces
 	).qty
-	return pending_for_new_production_plan(
+	uncovered = uncovered_for_production_plan(
 		flt(so_item.stock_qty) or flt(so_item.qty) * conversion_factor,
 		effective_planned,
 		flt(so_item.delivered_qty) * conversion_factor,
@@ -341,14 +383,20 @@ def get_remaining_unreserved_stock_qty(sales_order_item):
 		get_bwrt_delivered_qty(sales_order_item),
 		production_open=get_production_coverage(sales_order_item)[0],
 	)
+	return frappe._dict(planned=flt(effective_planned, 6), uncovered=uncovered)
 
 
 def get_remaining_pieces_for_new_production_plan(sales_order_item, so_pieces, production_plan_pieces):
-	"""Pieces still to plan, using the same rule as the qty."""
+	"""Pieces still to plan, using the same rule as the qty.
+
+	Always whole bars (team feedback 4, 26 Nov 2026: Get Items showed 18.940
+	pieces for SO MU-SO26-00626). Reservations scaled by their delivered
+	weight can give fractions; the nearest whole bar is offered.
+	"""
 	effective_planned_pieces = get_effective_planned(
 		sales_order_item, None, production_plan_pieces
 	).pieces
-	return pending_for_new_production_plan(
+	pending = pending_for_new_production_plan(
 		so_pieces,
 		effective_planned_pieces,
 		get_delivered_pieces(sales_order_item),
@@ -356,6 +404,7 @@ def get_remaining_pieces_for_new_production_plan(sales_order_item, so_pieces, pr
 		get_bwrt_delivered_pieces(sales_order_item),
 		production_open=production_open_pieces(sales_order_item, so_pieces),
 	)
+	return float(math.floor(flt(pending) + 0.5))
 
 
 def production_open_pieces(sales_order_item, so_pieces):
@@ -385,7 +434,8 @@ class CustomProductionPlan(ERPNextProductionPlan):
 			if isinstance(row.length, str):
 				row.length = row.length.strip()
 			if row.pieces:
-				row.pieces = int(row.pieces)
+				# Nearest whole bar, not cut down (18.94 is 19, not 18).
+				row.pieces = int(math.floor(flt(row.pieces) + 0.5))
 
 	@frappe.whitelist()
 	def get_items(self):
@@ -450,6 +500,12 @@ class CustomProductionPlan(ERPNextProductionPlan):
 			)
 
 		so_list = self.get_so_mr_list("sales_order", "sales_orders")
+		# A finished order is never planned (team, Observation 7), even when a
+		# plan saved earlier still lists it.
+		so_list = [
+			so for so in so_list
+			if frappe.db.get_value("Sales Order", so, "status") not in ORDER_STATUSES_NOT_TO_PLAN
+		] or [""]
 
 		bom = frappe.qb.DocType("BOM")
 		so_item = frappe.qb.DocType("Sales Order Item")
@@ -723,7 +779,7 @@ def custom_get_sales_orders(self):
 		.distinct()
 		.where(
 			(so.docstatus == 1)
-			& (so.status.notin(["Stopped", "Closed", "Completed"]))
+			& (so.status.notin(list(ORDER_STATUSES_NOT_TO_PLAN)))
 			& (so.company == self.company)
 			& open_to_plan
 			# Fully delivered lines have nothing left to produce.
@@ -815,6 +871,9 @@ def sales_order_query(doctype=None, txt=None, searchfield=None, start=None, page
 		.select(table.parent)
 		.distinct()
 		.where(open_to_plan & (table.docstatus == 1))
+		# Same orders as Get Sales Orders: a finished order is not planned
+		# (team, Observation 7). validate_sales_orders uses this query too.
+		.where(so_table.status.notin(list(ORDER_STATUSES_NOT_TO_PLAN)))
 	)
 	if filters.get("company"):
 		query = query.where(so_table.company == filters.get("company"))

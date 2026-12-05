@@ -223,6 +223,8 @@ async function validate_batch_limit(cdt, cdn, fieldname) {
                 item_code: row.item_code,
                 warehouse: warehouse,
                 batch_no: row.batch,
+                source_document_type: row.source_document_type,
+                source_document_name: row.source_document_name,
             },
         });
         limits = limits.message || {};
@@ -253,7 +255,7 @@ async function validate_batch_limit(cdt, cdn, fieldname) {
 
             frappe.msgprint({
                 title: "Batch Limit Reached",
-                message: `Pieces cannot exceed available warehouse pieces. Value reset to <b>${limit}</b>`,
+                message: `Pieces cannot exceed the free warehouse pieces (reserved stock is not free; unreserve it on the Sales Order first). Value reset to <b>${limit}</b>`,
                 indicator: "orange"
             });
 
@@ -283,7 +285,7 @@ async function validate_batch_limit(cdt, cdn, fieldname) {
 
             frappe.msgprint({
                 title: "Batch Limit Reached",
-                message: `Qty cannot exceed available warehouse qty. Value reset to <b>${limit}</b>`,
+                message: `Qty cannot exceed the free warehouse qty (reserved stock is not free; unreserve it on the Sales Order first). Value reset to <b>${limit}</b>`,
                 indicator: "orange"
             });
 

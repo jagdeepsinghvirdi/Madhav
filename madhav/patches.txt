@@ -15,3 +15,14 @@ madhav.patches.v1_0.ensure_assorted_length_rl_option
 madhav.patches.v1_0.ensure_dn_item_sw_qty
 madhav.patches.v1_0.party_transfer_work_order_recount
 madhav.patches.v1_0.party_transfer_reports_no_total
+madhav.patches.v1_0.recount_sales_order_work_order_qty
+madhav.patches.v1_0.work_order_pending_qty_recount
+madhav.patches.v1_0.delivery_note_invoice_qty_totals
+madhav.patches.v1_0.work_order_planned_qty_from_pp
+madhav.patches.v1_0.work_order_qty_back_to_plan
+madhav.patches.v1_0.reports_run_directly
+madhav.patches.v1_0.po_sheet_total_row
+madhav.patches.v1_0.close_work_orders_of_closed_orders
+madhav.patches.v1_0.close_work_orders_of_delivered_orders
+madhav.patches.v1_0.flag_rejected_warehouse
+madhav.patches.v1_0.sales_order_item_quality_required

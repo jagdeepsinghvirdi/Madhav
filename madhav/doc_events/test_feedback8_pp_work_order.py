@@ -191,6 +191,10 @@ class TestOlderERPNextUnchanged(FrappeTestCase):
 		frappe.set_user("Administrator")
 		if not frappe.db.exists("Item", RM_ITEM):
 			self.skipTest("needs the production copy")
+		if hasattr(get_controller("Work Order"), "validate_warehouse"):
+			# ERPNext 15.128.0 and later (production since 4 Dec 2026) have the check:
+			# the tests above cover that case.
+			self.skipTest("this ERPNext requires a Source Warehouse on submit")
 		case = TestPlanToWorkOrder()
 		pp = case._plan()
 		case._remove_item_default(pp.company)

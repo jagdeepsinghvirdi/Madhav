@@ -7,6 +7,7 @@ frappe.ui.form.on('Sales Order', {
     },
 
     refresh(frm) {
+        madhav_confirm_close_with_reserved_stock(frm);
         frm.remove_custom_button(__("Update Items"));
 
 		// Add custom button
@@ -382,21 +383,50 @@ frappe.ui.form.on('Sales Order', {
                 var data = { items: dialog.fields_dict.items.grid.get_selected_children() };
 
                 if (data.items && data.items.length > 0) {
+                    // Team feedback 7 Q2: ask before stock outside the length
+                    // range is reserved. Accept → those rows carry
+                    // allow_outside_window; decline or close → only the stock
+                    // within the range is reserved.
+                    const reserve = (allowed_rows) => {
+                        const items = data.items.map((row) =>
+                            Object.assign({}, row, {
+                                allow_outside_window: allowed_rows.includes(row.sales_order_item) ? 1 : 0,
+                            })
+                        );
+                        frappe.call({
+                            method: "madhav.api.create_stock_reservation_entries",
+                            args: {
+                                source_name: frm.doc.name,
+                                items_details: items,
+                            },
+                            freeze: true,
+                            freeze_message: __("Reserving Stock..."),
+                            callback: (r) => {
+                                dialog.hide();
+                                frm.reload_doc();
+                            },
+                        });
+                    };
+
                     frappe.call({
-                        method: "madhav.api.create_stock_reservation_entries",
-                        args: {     
+                        method: "madhav.api.preview_stock_reservation",
+                        args: {
                             source_name: frm.doc.name,
                             items_details: data.items,
                         },
                         freeze: true,
-                        freeze_message: __("Reserving Stock..."),
+                        freeze_message: __("Checking stock..."),
                         callback: (r) => {
-                            dialog.hide();
-                            frm.reload_doc();
+                            const ask = (r.message || []).filter((row) => row.needs_confirm);
+                            if (!ask.length) {
+                                reserve([]);
+                                return;
+                            }
+                            madhav_confirm_other_lengths(ask, (accepted) => {
+                                reserve(accepted ? ask.map((row) => row.sales_order_item) : []);
+                            });
                         },
                     });
-
-                    
                 } else {
                     frappe.msgprint(__("Please select items to reserve."));
                 }
@@ -668,6 +698,77 @@ function calculate_qty(frm, cdt, cdn) {
                 }
             });
     }
+}
+
+// Team feedback 7 Q2 (3 Dec 2026): before Reserve Stock takes stock outside
+// the line's length range, list what it would take and ask. on_answer(true)
+// only from the accept button; the other button or closing the box is a no.
+function madhav_confirm_other_lengths(rows, on_answer) {
+    const esc = frappe.utils.escape_html;
+    const fmt = (v) => format_number(flt(v), null, 3);
+    const length_label = (g) => {
+        if (g.assorted_length) return esc(g.assorted_length);
+        return flt(g.length) > 0 ? `${fmt(g.length)} m` : __("length not set");
+    };
+
+    const body = rows.map((row) => {
+        const uom = esc(row.stock_uom || "");
+        const lengths = (row.outside_lengths || []).map((g) => {
+            const pcs = cint(g.pieces) ? ` (${cint(g.pieces)} ${__("pcs")})` : "";
+            return `<li>${length_label(g)}: ${fmt(g.qty)} ${uom}${pcs}</li>`;
+        }).join("");
+        const uncovered = flt(row.shortfall) - flt(row.outside_qty);
+        return `
+            <tr>
+                <td>${__("Row")} #${cint(row.idx)}<br><b>${esc(row.item_code)}</b></td>
+                <td>${fmt(row.length_size)} m<br>
+                    <span class="text-muted">${__("Range")} ${fmt(row.min_length)}–${fmt(row.max_length)} m</span></td>
+                <td class="text-right">${fmt(row.requested_qty)} ${uom}</td>
+                <td class="text-right">${fmt(row.inside_qty)} ${uom}</td>
+                <td><b>${fmt(row.outside_qty)} ${uom}</b><ul style="margin:4px 0 0 16px;padding:0">${lengths}</ul>
+                    ${uncovered > 0.0005
+                        ? `<span class="text-muted">${__("Still short")}: ${fmt(uncovered)} ${uom}</span>`
+                        : ""}</td>
+            </tr>`;
+    }).join("");
+
+    let answered = false;
+    const d = new frappe.ui.Dialog({
+        title: __("Length outside the range"),
+        size: "large",
+        fields: [{ fieldtype: "HTML", fieldname: "info" }],
+        primary_action_label: __("Reserve other lengths too"),
+        primary_action: () => {
+            answered = true;
+            d.hide();
+            on_answer(true);
+        },
+        secondary_action_label: __("Only within range"),
+        secondary_action: () => {
+            answered = true;
+            d.hide();
+            on_answer(false);
+        },
+    });
+    d.fields_dict.info.$wrapper.html(`
+        <p>${__("The stock within the length range does not cover these rows. The rest would come from other lengths, oldest stock first:")}</p>
+        <table class="table table-bordered table-sm">
+            <thead><tr>
+                <th>${__("Item")}</th><th>${__("Length")}</th>
+                <th class="text-right">${__("To Reserve")}</th>
+                <th class="text-right">${__("Within Range")}</th>
+                <th>${__("From Other Lengths")}</th>
+            </tr></thead>
+            <tbody>${body}</tbody>
+        </table>
+        <p class="text-muted">${__("Only within range, or closing this box, reserves just the stock within the range.")}</p>`);
+    d.onhide = () => {
+        if (!answered) {
+            answered = true;
+            on_answer(false);
+        }
+    };
+    d.show();
 }
 
 function update_total_length(frm, cdt, cdn) {
@@ -979,4 +1080,62 @@ frappe.ui.form.on("Sales Order", {
 			__("Create")
 		);
 	},
+});
+
+
+// Close with reserved stock (team feedback 3, 21 Nov 2026): the server
+// unreserves what is still reserved and moves it to For Mill (EXTRA). Say so
+// before it happens.
+function madhav_confirm_close_with_reserved_stock(frm) {
+    if (!frm.cscript || frm.cscript.__madhav_close_wrapped) return;
+    frm.cscript.__madhav_close_wrapped = true;
+    frm.cscript.close_sales_order = function () {
+        const close = () => frm.cscript.update_status("Close", "Closed");
+        frappe.call({
+            method: "madhav.madhav.utils.close_sales_order.get_close_summary",
+            args: { sales_order: frm.doc.name },
+        }).then((r) => {
+            const s = r.message || {};
+            if (!s.reservations && !s.work_orders) {
+                close();
+                return;
+            }
+            const lines = [];
+            if (s.reservations) {
+                lines.push(__("{0} t is still reserved for this order. Closing it will unreserve that stock.", [
+                    format_number(s.reserved_qty, null, 3),
+                ]));
+                if (s.move_qty > 0) {
+                    lines.push(__("{0} t ({1} batches) will move to {2}.", [
+                        format_number(s.move_qty, null, 3),
+                        (s.moves || []).length,
+                        s.target || __("For Mill (EXTRA)"),
+                    ]));
+                }
+            }
+            // Team feedback 7: closing the order also closes its open Work Orders.
+            if (s.work_order_note) lines.push(frappe.utils.escape_html(s.work_order_note));
+            let msg = lines.join("<br>") + "<br><br>" + __("Close the order?");
+            frappe.confirm(msg, close);
+        });
+    };
+}
+
+// Team feedback 7, Q5 (3 Dec 2026): QC is set per order line. The order's
+// "Quality Required" ticks or clears every line; a new line takes the order's value.
+frappe.ui.form.on("Sales Order", {
+    quality_required(frm) {
+        if (frm.doc.docstatus !== 0) return;
+        (frm.doc.items || []).forEach((row) => {
+            frappe.model.set_value(row.doctype, row.name, "quality_required", cint(frm.doc.quality_required));
+        });
+    },
+});
+
+frappe.ui.form.on("Sales Order Item", {
+    items_add(frm, cdt, cdn) {
+        if (cint(frm.doc.quality_required)) {
+            frappe.model.set_value(cdt, cdn, "quality_required", 1);
+        }
+    },
 });

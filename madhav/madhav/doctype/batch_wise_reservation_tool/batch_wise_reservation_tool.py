@@ -190,6 +190,13 @@ def get_remaining_tolerance_qty(sales_order, exclude_sre=None, already_staged_to
 	spent twice.
 	"""
 	pool = get_tolerance_pool(sales_order)
+	used = get_consumed_tolerance_qty(sales_order, exclude_sre=exclude_sre)
+	return max(0, floor_qty(pool - used - flt(already_staged_tolerance_qty), 3))
+
+
+def get_consumed_tolerance_qty(sales_order, exclude_sre=None):
+	"""How much of the order's 20 % is used: tolerance reservations plus what
+	base reservations put on a line beyond its ordered qty (see above)."""
 	used = get_used_tolerance_qty(sales_order, exclude_sre=exclude_sre)
 
 	# Overflow is measured GROSS against the line's ORDERED qty, never net
@@ -226,7 +233,7 @@ def get_remaining_tolerance_qty(sales_order, exclude_sre=None, already_staged_to
 		if overflow > 0:
 			used += overflow
 
-	return max(0, floor_qty(pool - used - flt(already_staged_tolerance_qty), 3))
+	return flt(used)
 
 
 def get_batch_available_qty(item_code, warehouse, batch_no, exclude_sre=None):
@@ -328,6 +335,83 @@ def calc_proportional_pieces(reserve_qty, batch_no):
 	if physical > 0:
 		return min(pieces, physical)
 	return pieces
+
+
+def pieces_for_capped_qty(qty, batch_no, available_qty):
+	"""Whole pieces of ``qty`` from a batch, at the weight per piece of what is
+	free on it (free qty / free pieces): the nearest piece, all free pieces
+	for all the free qty. The reverse of ``qty_for_pieces``. Without a free
+	piece count, the batch's own count (``calc_proportional_pieces``).
+	"""
+	qty = flt(qty)
+	available_qty = flt(available_qty)
+	available_pieces = batch_piece_limit(batch_no, available_qty) if available_qty > 0 else 0
+	if qty <= 0:
+		return 0
+	if available_pieces <= 0 or available_qty <= 0:
+		return calc_proportional_pieces(qty, batch_no)
+	if qty + 0.0005 >= available_qty:
+		return available_pieces
+	return max(0, min(int(round(available_pieces * qty / available_qty)), available_pieces))
+
+
+def qty_for_pieces(pieces, available_qty, available_pieces):
+	"""Tonnes for ``pieces`` of a batch, at the batch's own weight per piece.
+
+	Team feedback 7, BWRT 3: changing the pieces must change the qty. The
+	weight per piece is what the batch actually holds (free qty ÷ free
+	pieces), the same basis ``calc_proportional_pieces`` uses the other way.
+	All pieces give the whole free qty, so no rounding is left over.
+	Rounded down to 3 decimals so two parts of one batch never add up to
+	more than it has. The form does the same sum (``bwrt_qty_for_pieces``).
+	"""
+	pieces = cint(pieces)
+	available_pieces = cint(available_pieces)
+	available_qty = flt(available_qty)
+	if pieces <= 0 or available_pieces <= 0 or available_qty <= 0:
+		return 0
+	if pieces >= available_pieces:
+		return floor_qty(available_qty, 3)
+	return floor_qty(available_qty * pieces / available_pieces, 3)
+
+
+def pieces_out_of_step(qty, pieces, available_qty, available_pieces):
+	"""The qty ``pieces`` should weigh, when ``qty`` is more than half a
+	piece away from it; ``None`` when they agree.
+
+	Half a piece is the rounding the qty -> pieces direction already
+	allows, so any qty typed with its rounded pieces still passes. No
+	check without pieces (the server works them out from the qty) or when
+	the batch has no piece count.
+	"""
+	pieces = cint(pieces)
+	available_pieces = cint(available_pieces)
+	available_qty = flt(available_qty)
+	if pieces <= 0 or available_pieces <= 0 or available_qty <= 0:
+		return None
+	expected = qty_for_pieces(pieces, available_qty, available_pieces)
+	half_piece = available_qty / available_pieces / 2
+	if abs(flt(qty) - expected) > half_piece + 0.0005:
+		return expected
+	return None
+
+
+def throw_if_pieces_out_of_step(qty, pieces, batch_no, available_qty, available_pieces, idx=None):
+	expected = pieces_out_of_step(qty, pieces, available_qty, available_pieces)
+	if expected is None:
+		return
+	prefix = frappe._("Row #{0}: ").format(idx) if idx else ""
+	frappe.throw(
+		prefix
+		+ frappe._(
+			"{0} pieces of Batch {1} weigh about {2}, not {3} (the batch has {4} pieces, {5} free). "
+			"Change the pieces or the qty so they match."
+		).format(
+			cint(pieces), frappe.bold(batch_no), expected, flt(qty, 3),
+			cint(available_pieces), flt(available_qty, 3),
+		),
+		title=frappe._("Pieces and Qty do not match"),
+	)
 
 
 def remaining_qty_within_production_plan_bucket(
@@ -608,11 +692,44 @@ class BatchWiseReservationTool(Document):
 	def on_submit(self):
 		self.create_stock_reservationentries()
 
+	def before_cancel(self):
+		# on_cancel cancels the reservations and the move to QC itself, in
+		# the right order (team feedback 7, Q5); the link check must not.
+		self.ignore_linked_doctypes = ["Stock Reservation Entry", "Stock Entry"]
+		# Before the cancel is written: a Stock Transfer that accepted or
+		# rejected this tool's stock in QC must be cancelled first.
+		from madhav.madhav.utils.qc_line import throw_if_decided
+
+		throw_if_decided(self.doctype, self.name)
+
 	def on_cancel(self):
+		from madhav.madhav.utils.qc_line import cancel_qc_moves
+
 		self.cancel_stock_reservation_entries()
+		# Not yet inspected: the stock goes back where it was reserved from.
+		cancel_qc_moves(self.doctype, self.name)
 
 	def validate(self):
 		self._validate_reservation_within_batch()
+		self._validate_pieces_match_qty()
+
+	def _validate_pieces_match_qty(self):
+		"""BWRT 3: a staged row's pieces and qty must agree, whichever one
+		was edited last (the form keeps them together; this is the guard)."""
+		limits = {}
+		for row in self.get("reservation_batches") or []:
+			if not row.batch_no or not row.item_code or cint(row.reserved_pieces) <= 0:
+				continue
+			warehouse = row.source_warehouse or self.warehouse
+			key = (row.item_code, warehouse, row.batch_no)
+			if key not in limits:
+				available_qty = get_batch_available_qty(row.item_code, warehouse, row.batch_no)
+				limits[key] = (available_qty, batch_piece_limit(row.batch_no, available_qty))
+			available_qty, available_pieces = limits[key]
+			throw_if_pieces_out_of_step(
+				row.reserved_qty, row.reserved_pieces, row.batch_no, available_qty, available_pieces,
+				idx=row.idx,
+			)
 
 	def _validate_reservation_within_batch(self):
 		"""Staged qty and pieces cannot exceed what the batch still holds."""
@@ -649,21 +766,42 @@ class BatchWiseReservationTool(Document):
 		self._reservation_warnings = []
 		self._tolerance_pool_used = get_used_tolerance_qty(self.sales_order) if self.get("sales_order") else 0
 
+		from madhav.madhav.utils.qc_line import needs_qc_route
+
+		self._qc_moves = []
 		for row in self.reservation_batches:
+			warehouse, qty, pieces = row.source_warehouse, round(row.reserved_qty, 3), row.reserved_pieces
+			if row.sales_order and needs_qc_route(row.sales_order_item, warehouse, row.sales_order):
+				# Team feedback 7, Q5 / BWRT 2: on a QC line the stock goes to
+				# Quality Inspection first and is reserved there (a QC hold).
+				routed = self.move_row_to_qc(row)
+				if not routed:
+					continue
+				warehouse, qty, pieces = routed
 			self.create_fg_stock_reservation(
 				item_code=row.item_code,
-				warehouse=row.source_warehouse,
-				qty=round(row.reserved_qty, 3),
+				warehouse=warehouse,
+				qty=qty,
 				so_qty=row.sales_order_item_qty,
 				stock_uom=frappe.db.get_value("Item", row.item_code, "stock_uom"),
 				sales_order=row.sales_order,
 				sales_order_item=row.sales_order_item,
 				batch_no=row.batch_no,
 				is_tolerance=cint(row.get("is_tolerance")),
-				pieces=row.reserved_pieces,
+				pieces=pieces,
 				from_voucher_type=self.doctype,
 				from_voucher_no=self.name,
 				from_voucher_detail_no=row.name,
+			)
+
+		if self._qc_moves:
+			frappe.msgprint(
+				frappe._(
+					"Stock for order lines with QC was moved to Quality Inspection and reserved there: {0}. "
+					"It is Under Inspection until a Stock Transfer accepts or rejects it."
+				).format(", ".join(frappe.utils.get_link_to_form("Stock Entry", n) for n in self._qc_moves)),
+				title=frappe._("Sent to Quality Inspection"),
+				indicator="blue",
 			)
 
 		if self._reservation_warnings:
@@ -676,6 +814,56 @@ class BatchWiseReservationTool(Document):
 				title=frappe._("Partial / Skipped Reservations"),
 				indicator="orange",
 			)
+
+	def move_row_to_qc(self, row):
+		"""Move what this row may reserve to the QC warehouse.
+
+		Returns (QC warehouse, qty, pieces) to reserve there, or None when
+		nothing can be reserved (a warning is shown, as for any row)."""
+		from madhav.madhav.utils.qc_line import move_to_qc, qc_warehouse_for_line
+
+		if not hasattr(self, "_reservation_warnings"):
+			self._reservation_warnings = []
+		requested = floor_qty(flt(row.reserved_qty), 3)
+		limits = get_reservation_ceiling(
+			item_code=row.item_code, warehouse=row.source_warehouse, sales_order=row.sales_order,
+			sales_order_item=row.sales_order_item, is_tolerance=cint(row.get("is_tolerance")),
+			batch_no=row.batch_no,
+		)
+		qty = floor_qty(min(requested, flt(limits.allowed_qty)), 3)
+		if qty <= 0:
+			self._reservation_warnings.append(
+				frappe._(
+					"Row skipped - Item {0} from Batch {1} against Sales Order {2}: "
+					"requested {3}, but nothing is currently available to reserve."
+				).format(frappe.bold(row.item_code), frappe.bold(row.batch_no or "-"), frappe.bold(row.sales_order), requested)
+			)
+			return None
+		pieces = cint(row.reserved_pieces)
+		if qty < requested or pieces <= 0:
+			pieces = calc_proportional_pieces(qty, row.batch_no) if row.batch_no else 0
+		if qty < requested:
+			self._reservation_warnings.append(
+				frappe._(
+					"Row capped - Item {0} from Batch {1} against Sales Order {2}: "
+					"requested {3}, only {4} was available and has been sent to QC instead."
+				).format(frappe.bold(row.item_code), frappe.bold(row.batch_no or "-"), frappe.bold(row.sales_order), requested, qty)
+			)
+		qc_warehouse = qc_warehouse_for_line(self.company, row.sales_order_item)
+		batch = frappe.db.get_value(
+			"Batch", row.batch_no, ["average_length", "section_weight"], as_dict=True
+		) if row.batch_no else None
+		se = move_to_qc(
+			self.company,
+			[{
+				"item_code": row.item_code, "batch_no": row.batch_no, "qty": qty, "pieces": pieces,
+				"length": (batch or {}).get("average_length"), "section_weight": (batch or {}).get("section_weight"),
+				"s_warehouse": row.source_warehouse, "t_warehouse": qc_warehouse,
+			}],
+			self.doctype, self.name, row.name,
+		)
+		self._qc_moves.append(se)
+		return qc_warehouse, qty, pieces
 
 	def cancel_stock_reservation_entries(self):
 		sre_names = frappe.get_all(
@@ -715,22 +903,34 @@ class BatchWiseReservationTool(Document):
 		)
 		so_detail = limits.so_item.name
 
-		frappe.log_error(
-			title="Stock Reservation Debug",
-			message=frappe.as_json({
+		# Diagnostics go to the log file, not the Error Log (one Error Log row per
+		# reservation hid real errors: 669 for one full Stock Upload).
+		frappe.logger("madhav.reservation").debug(frappe.as_json({
 				"sales_order": sales_order, "sales_order_item": so_detail, "item_code": item_code,
 				"warehouse": warehouse, "batch_no": batch_no, "is_tolerance": is_tolerance,
 				"requested_qty": qty, "so_available_qty": limits.so_available_qty,
 				"batch_available_qty": limits.batch_available_qty,
 				"item_level_available_qty": limits.item_level_available_qty,
 				"allowed_qty": limits.allowed_qty,
-			}, indent=2),
-		)
+			}))
 
 		if not hasattr(self, "_reservation_warnings"):
 			self._reservation_warnings = []
 
-		usable_qty_to_reserve = min(qty, limits.allowed_qty)
+		allowed_qty = limits.allowed_qty
+		if from_voucher_type == "Stock Upload":
+			# Team answer Q1 (3 Dec 2026): an upload row may go past its line and
+			# the order's 20 %, up to what the upload planned; stock still limits it.
+			from madhav.madhav.doctype.stock_upload.stock_upload import planned_row_reserve_qty
+
+			planned = planned_row_reserve_qty(from_voucher_type, from_voucher_no, from_voucher_detail_no, so_detail)
+			if planned > limits.so_available_qty:
+				stock_limits = [limits.item_level_available_qty]
+				if limits.batch_available_qty is not None:
+					stock_limits.append(limits.batch_available_qty)
+				allowed_qty = max(0, floor_qty(min([planned] + stock_limits), 3))
+
+		usable_qty_to_reserve = min(qty, allowed_qty)
 
 		if usable_qty_to_reserve <= 0:
 			self._reservation_warnings.append(
@@ -753,6 +953,12 @@ class BatchWiseReservationTool(Document):
 		final_pieces = cint(pieces) if cint(pieces) > 0 else (
 			calc_proportional_pieces(reserve_qty, batch_no) if batch_no else 0
 		)
+		if batch_no and cint(pieces) > 0 and reserve_qty < qty:
+			# The qty was capped (stock or the line changed between Save and
+			# Submit): the staged pieces were for the larger qty. Pieces for the
+			# capped qty at the batch's own weight per piece (team feedback 7,
+			# BWRT 3 rule).
+			final_pieces = pieces_for_capped_qty(reserve_qty, batch_no, limits.batch_available_qty)
 		if batch_no:
 			piece_cap = batch_piece_limit(batch_no, limits.batch_available_qty)
 			if piece_cap and final_pieces > piece_cap:
@@ -773,7 +979,7 @@ class BatchWiseReservationTool(Document):
 			sre.custom_is_tolerance = is_tolerance
 		sre.reserved_qty = flt(reserve_qty, 3)
 		sre.voucher_qty = flt(so_qty, 3)
-		sre.available_qty = flt(limits.allowed_qty, 3)
+		sre.available_qty = flt(allowed_qty, 3)
 		sre.available_qty_to_reserve = flt(reserve_qty, 3)
 
 		has_batch_no = frappe.get_cached_value("Item", item_code, "has_batch_no")
@@ -801,11 +1007,88 @@ class BatchWiseReservationTool(Document):
 		if is_tolerance:
 			self._tolerance_pool_used = flt(getattr(self, "_tolerance_pool_used", 0)) + flt(reserve_qty)
 
-		frappe.log_error(
-			title="Stock Reserved",
-			message=f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} "
-					f"(Batch: {batch_no}, tolerance: {is_tolerance})",
+		# Every reservation is already a Stock Reservation Entry; log file only.
+		frappe.logger("madhav.reservation").info(
+			f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} "
+			f"(Batch: {batch_no}, tolerance: {is_tolerance})"
 		)
+
+
+# Orders a Delivery Note can no longer be made from (ERPNext refuses a note
+# against a Closed or On Hold order), so extra stock reserved on them could
+# not be delivered. A fully delivered order (To Bill) or a fully delivered and
+# billed one (Completed) can still take its 20 % (team feedback 7, BWRT 4).
+ORDER_STATUSES_CLOSED_FOR_EXTRA = ("Closed", "On Hold", "Cancelled")
+
+
+def line_open_for_reservation(pending_stock_qty, so_status, so_per_delivered, allowance):
+	"""Does the reservation tool list this Sales Order line?
+
+	A line with qty still to deliver: always, as before. A fully delivered
+	line (team answer 4.2, 1 Dec 2026: delivery may exceed the order by up to
+	20 % of the whole order, not per line): only while the order is not
+	Closed / On Hold and its shared 20 % is not used up (allowance > 0). That
+	holds for a fully delivered order too (team feedback 7, BWRT 4), so
+	``so_per_delivered`` no longer matters.
+	"""
+	if flt(pending_stock_qty) > 0:
+		return True
+	if so_status in ORDER_STATUSES_CLOSED_FOR_EXTRA:
+		return False
+	return flt(allowance) > 0
+
+
+@frappe.whitelist()
+def get_order_allowance_summary(sales_orders):
+	"""The order's 20 % in figures, for the tool's header (team feedback 7,
+	BWRT 1: the Reserve Qty differed by line with no explanation).
+
+	Per order: ordered qty, the 20 % pool, how much of it is used (reserved
+	beyond a line's qty), what is left of it, and the most the order can still
+	take in all (pending + 20 % left − reserved, the cap on every line). Per
+	line: pending, the 20 % left (the same on every line, as it is shared) and
+	the most that line can take. All rounded to 3 decimals.
+	"""
+	if isinstance(sales_orders, str):
+		sales_orders = json.loads(sales_orders) if sales_orders.startswith("[") else [sales_orders]
+	out = []
+	pct = flt(frappe.db.get_single_value("Stock Settings", "over_reservation_allowance") or 0)
+	for so in dict.fromkeys(sales_orders or []):
+		if not so or not frappe.has_permission("Sales Order", "read", so):
+			continue
+		pool = get_tolerance_pool(so)
+		left = get_remaining_tolerance_qty(so)
+		lines = frappe.get_all(
+			"Sales Order Item",
+			filters={"parent": so, "docstatus": 1},
+			fields=["name", "idx", "item_code", "stock_qty", "delivered_qty", "conversion_factor", "stock_uom"],
+			order_by="idx asc",
+		)
+		cache = {}
+		out.append({
+			"sales_order": so,
+			"status": frappe.db.get_value("Sales Order", so, "status"),
+			"uom": lines[0].stock_uom if lines else "",
+			"pct": pct,
+			"order_qty": flt(get_so_total_qty(so), 3),
+			"pool": flt(pool, 3),
+			"used": flt(get_consumed_tolerance_qty(so), 3),
+			"left": flt(left, 3),
+			"order_remaining": flt(get_remaining_allowable_qty(so), 3),
+			"lines": [
+				{
+					"sales_order_item": line.name,
+					"idx": line.idx,
+					"item_code": line.item_code,
+					"pending_qty": flt(max(0, flt(line.stock_qty)
+						- flt(line.delivered_qty) * (flt(line.conversion_factor) or 1)), 3),
+					"tolerance_left": flt(left, 3),
+					"max_reservable": flt(get_so_line_allowance(so, line.name, so_cache=cache), 3),
+				}
+				for line in lines
+			],
+		})
+	return out
 
 
 def get_reserved_pieces_map(so_details):
@@ -815,7 +1098,9 @@ def get_reserved_pieces_map(so_details):
 	rows = frappe.db.sql(
 		"""
 		SELECT sre.voucher_detail_no AS sales_order_item,
-		       SUM(sbe.pieces) AS pieces
+		       SUM(CASE WHEN IFNULL(sbe.qty, 0) > 0
+		                THEN IFNULL(sbe.pieces, 0) * GREATEST(sbe.qty - IFNULL(sbe.delivered_qty, 0), 0) / sbe.qty
+		                ELSE 0 END) AS pieces
 		FROM `tabStock Reservation Entry` sre
 		INNER JOIN `tabSerial and Batch Entry` sbe
 			ON sbe.parent = sre.name
@@ -829,7 +1114,9 @@ def get_reserved_pieces_map(so_details):
 		{"so_details": tuple(so_details)},
 		as_dict=True,
 	)
-	return {d.sales_order_item: cint(d.pieces) for d in rows}
+	# Bars still reserved and not yet delivered, as whole bars (team feedback 4:
+	# a partly delivered reservation showed its delivered bars as reserved).
+	return {d.sales_order_item: cint(math.floor(flt(d.pieces) + 0.5)) for d in rows}
 
 
 @frappe.whitelist()
@@ -850,13 +1137,14 @@ def fetch_sales_order_items(filters):
 
 	sales_orders = frappe.get_all(
 		"Sales Order", filters=so_filters,
-		fields=["name", "customer", "transaction_date", "po_no", "company"],
+		fields=["name", "customer", "transaction_date", "po_no", "company", "status", "per_delivered"],
 		order_by="transaction_date desc",
 	)
 	if not sales_orders:
 		return []
 
 	so_names = [d.name for d in sales_orders]
+	so_map = {d.name: d for d in sales_orders}
 
 	item_filters = {"parent": ["in", so_names]}
 	if filters.get("item_name"):
@@ -888,14 +1176,16 @@ def fetch_sales_order_items(filters):
 		delivered_stock_qty = flt(row.delivered_qty) * conversion_factor
 		pending_stock_qty = flt(row.stock_qty) - delivered_stock_qty
 
-		if pending_stock_qty <= 0:
-			continue
-
 		# Uses the SAME shared SO-level allowance as staging/submit, so the
 		# suggested reserve_qty here won't disagree with what BWRT will
 		# actually allow later (Phase 1).  After an FWO the line's own base
-		# qty is gone but the shared tolerance may still be reservable.
+		# qty is gone but the shared tolerance may still be reservable; on a
+		# fully delivered line only that shared tolerance is left.
 		remaining = get_so_line_allowance(row.parent, row.name, so_cache=so_allowance_cache)
+
+		so = so_map.get(row.parent) or frappe._dict()
+		if not line_open_for_reservation(pending_stock_qty, so.status, so.per_delivered, remaining):
+			continue
 
 		rows.append({
 			"sales_order": row.parent,
@@ -904,7 +1194,9 @@ def fetch_sales_order_items(filters):
 			"item_name": row.item_name,
 			"qty": flt(row.qty),
 			"conversion_factor": conversion_factor,
-			"pending_qty": pending_stock_qty,
+			# A fully (or over-) delivered line shows 0 pending, not a negative;
+			# 3 decimals (it showed 1.1980000000000004, BWRT 1).
+			"pending_qty": flt(max(0, pending_stock_qty), 3),
 			"reserve_qty": remaining,
 			# Pieces as entered on the Sales Order; what is already reserved is
 			# shown separately in "Reserved Pcs". Display only - reservation
@@ -993,6 +1285,18 @@ def add_to_reservation_batches(
 			frappe._(
 				"Cannot reserve {0} pieces from Batch {1}. The batch has {2} pieces available."
 			).format(requested_pieces, batch_no, available_pieces)
+		)
+
+	if reserved_qty <= 0:
+		frappe.throw(
+			frappe._("Enter the qty or the pieces to reserve from Batch {0}.").format(batch_no)
+		)
+
+	# BWRT 3: pieces and qty must describe the same stock (2 of 3 pieces
+	# used to reserve the whole batch).
+	if batch_no:
+		throw_if_pieces_out_of_step(
+			reserved_qty, requested_pieces, batch_no, limits.batch_available_qty, available_pieces
 		)
 
 	if requested_pieces > 0:

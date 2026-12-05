@@ -67,7 +67,9 @@ def make_material_request(source_name, target_doc=None, selected_items=None):
 
     def update_item(source, target, source_parent):
         target.deliver_as_qty = source_parent.deliver_as_qty
-        target.quality_required = source_parent.quality_required
+        # Team feedback 7, Q5: QC is per order line (the header for older lines).
+        line_qc = source.get("quality_required")
+        target.quality_required = source_parent.quality_required if line_qc is None else line_qc
         target.project = source_parent.project
 
         remaining_qty = get_remaining_qty(source)

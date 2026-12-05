@@ -196,10 +196,19 @@ doc_events = {
     "Stock Entry":{
         "before_validate": "madhav.doc_events.stock_entry.auto_calculation",
         "on_submit": "madhav.doc_events.stock_entry.after_submit",
-        "before_submit": "madhav.doc_events.stock_entry.validation_section_weight",
+        "before_submit": [
+            "madhav.doc_events.stock_entry.validation_section_weight",
+            # Repack "Unreserve and use" (round 4)
+            "madhav.madhav.utils.repack_batches.release_reservations_for_repack",
+            # ...then a Repack may only take free stock (team feedback 3)
+            "madhav.madhav.utils.repack_batches.validate_repack_reserved_stock",
+        ],
         "validate": "madhav.doc_events.stock_entry.validate",
         "before_cancel": "madhav.doc_events.stock_entry.cancel_linked_psles",
-        "on_cancel":"madhav.doc_events.stock_entry.on_cancel"
+        "on_cancel": [
+            "madhav.doc_events.stock_entry.on_cancel",
+            "madhav.madhav.utils.repack_batches.restore_reservations_after_repack_cancel",
+        ],
     },
     "Purchase Invoice": {
     "before_save": [
@@ -248,7 +257,9 @@ doc_events = {
         "before_insert":"madhav.doc_events.batch.before_insert"
     },
     "Sales Order":{
-        "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne"
+        "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne",
+        # Team feedback 7, Q5: QC is per line; the header sets every line.
+        "validate":"madhav.madhav.utils.qc_line.apply_header_to_lines",
     },
     "Stock Reservation Entry": {
         "on_submit": "madhav.doc_events.stock_reservation_entry.on_submit",
@@ -257,11 +268,19 @@ doc_events = {
         "on_cancel": "madhav.doc_events.stock_reservation_entry.on_cancel",
     },
 
+    "Sales Invoice": {
+        # A partial return with Update Stock takes back its share of the pieces (team feedback 7, Q6)
+        "before_validate": "madhav.madhav.override.sales_return.scale_invoice_return_pieces",
+    },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
         "before_validate":"madhav.doc_events.delivery_note.before_validate",
         "on_submit": "madhav.doc_events.delivery_note.on_submit",
-        "validate": "madhav.doc_events.delivery_note.validate",
+        "validate": [
+            "madhav.doc_events.delivery_note.validate",
+            # Team feedback 7, Q5: no delivery of stock under inspection.
+            "madhav.madhav.utils.qc_line.validate_delivery_not_under_inspection",
+        ],
         "before_submit":"madhav.doc_events.delivery_note.before_submit",
         "on_cancel": "madhav.doc_events.delivery_note.on_cancel",
     },
@@ -346,6 +365,15 @@ from madhav.madhav.monkey_patch.selling_controller import (
 
 SellingController.update_stock_reservation_entries = madhav_update_stock_reservation_entries
 
+# Close a Sales Order with reserved stock: unreserve it and move it to
+# For Mill (EXTRA) instead of refusing (team feedback 3, 21 Nov 2026).
+from erpnext.selling.doctype.sales_order.sales_order import SalesOrder
+from madhav.madhav.utils.close_sales_order import (
+	validate_no_reserved_stock as madhav_validate_no_reserved_stock,
+)
+
+SalesOrder.validate_no_reserved_stock = madhav_validate_no_reserved_stock
+
 from erpnext.stock.doctype.delivery_note.delivery_note import DeliveryNote
 from madhav.madhav.monkey_patch.delivery_note import (
 	validate_against_stock_reservation_entries as madhav_validate_against_stock_reservation_entries,
@@ -416,6 +444,12 @@ override_whitelisted_methods = {
     "erpnext.manufacturing.doctype.production_plan.production_plan.get_open_sales_orders":"madhav.madhav.override.production_plan.get_open_sales_orders",
     "erpnext.manufacturing.doctype.production_plan.production_plan.sales_order_query":"madhav.madhav.override.production_plan.sales_order_query",
     "erpnext.manufacturing.doctype.blanket_order.blanket_order.make_order":"madhav.madhav.override.blanket_order.make_order",
+    # Customer returns of order lines go to the Rejected warehouse (team feedback 7, Q6)
+    # Customer returns to Rejected (team feedback 7, Q6): held on demo for the
+    # live release of 5 Dec 2026, the team has not tested it yet (feedback 9,
+    # Part B 2). Returns go back to the warehouse they left, as before.
+    # "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return": "madhav.madhav.override.sales_return.make_delivery_note_return",
+    # "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return": "madhav.madhav.override.sales_return.make_sales_invoice_return",
 }
 
 # after_migrate = [

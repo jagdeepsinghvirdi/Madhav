@@ -724,6 +724,9 @@ class TestStockTransferCancelRollbackE2E(FrappeTestCase):
 					"Customer Group", {"is_group": 0}, "name"
 				),
 				"territory": frappe.db.get_value("Territory", {"is_group": 0}, "name"),
+				# Production makes Payment Terms and a credit limit mandatory on Customer.
+				"payment_terms": frappe.db.get_value("Payment Terms Template", {}, "name"),
+				"credit_limits": [{"company": self.COMPANY, "credit_limit": 10_000_000}],
 			}
 		).insert(ignore_permissions=True)
 		return doc.name
@@ -1463,8 +1466,9 @@ class TestStockTransferCancelRollbackE2E(FrappeTestCase):
 		# Restore default used by other tests.
 		frappe.db.set_single_value("Stock Settings", "over_reservation_allowance", 20)
 
-	def test_p4_length_outside_so_window_blocks_reservation(self):
-		"""Length outside SO ±2 must throw and leave no reservation."""
+	def test_p4_length_outside_so_window_still_reserves(self):
+		"""Team, 1 Dec 2026 (answers 4.6, Observation 9): a transfer reserves any
+		length. Until then a length outside SO ±2 threw and left no reservation."""
 		frappe.db.set_single_value("Stock Settings", "over_reservation_allowance", 20)
 
 		_, batch_no = self._receive_stock()
@@ -1481,13 +1485,11 @@ class TestStockTransferCancelRollbackE2E(FrappeTestCase):
 		)
 
 		st = self._make_transfer(batch_no, qty=1.0, pieces=2, length=9.0)
-		with self.assertRaises(frappe.ValidationError):
-			self._reserve_for(st, so, 2.0)
+		self._reserve_for(st, so, 2.0)
 
-		self.assertEqual(
+		self.assertTrue(
 			self._sres_of(st),
-			[],
-			"out-of-window length must not create a Sales Order reservation",
+			"a 9 m transfer must reserve on the 6 m order line (any length)",
 		)
 
 	def test_cancel_is_blocked_when_stock_entry_cannot_be_found(self):
