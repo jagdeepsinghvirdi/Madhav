@@ -2565,6 +2565,8 @@ def _delivery_tolerance_percent():
 # the invoice weight is often ~9 % over. R/L keeps the check until the team
 # says otherwise.
 NO_TOLERANCE_ASSORTED_LENGTHS = ("T/L", "F/L")
+# Live release of 5 Dec 2026: held until the team tests it on demo.
+HOLD_TL_FL_EXEMPTION = True
 
 
 def _row_assorted_length(row):
@@ -2592,7 +2594,12 @@ def _skips_invoice_qty_tolerance(row):
     """T/L and F/L rows: Invoice Qty may differ from Qty by any percent.
 
     A few old order lines say "FL" / "TL"; they count the same.
+
+    Held on demo for live (5 Dec 2026): the team has not tested it yet
+    (feedback 9, Part B 1), so T/L and F/L keep the 3 % check on live.
     """
+    if HOLD_TL_FL_EXEMPTION:
+        return False
     value = _row_assorted_length(row).replace("/", "").replace(" ", "").upper()
     return value in {v.replace("/", "") for v in NO_TOLERANCE_ASSORTED_LENGTHS}
 

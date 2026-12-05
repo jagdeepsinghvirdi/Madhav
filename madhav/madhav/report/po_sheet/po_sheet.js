@@ -10,6 +10,9 @@ frappe.query_reports["PO Sheet"] = {
             fieldtype: "Select",
             options: ["Lines", "FG Pending To Roll"],
             default: "Lines",
+            // Live release of 5 Dec 2026: FG Pending To Roll held on demo until
+            // the team tests it (feedback 9, Part B 3).
+            hidden: 1,
         },
         {   fieldname: "type",
             "label": __("Type"),
@@ -86,9 +89,6 @@ frappe.query_reports["PO Sheet"] = {
         // Pending Sales Order Sheet was merged into SO Consolidated Status (feedback 6).
         report.page.add_inner_button(__("SO Consolidated Status"), function () {
             madhav_open_from_po_sheet("SO Consolidated Status", report.get_filter_values());
-        }, __("Open"));
-        report.page.add_inner_button(__("FG Pending To Roll"), function () {
-            report.set_filter_value("view", "FG Pending To Roll");
         }, __("Open"));
     },
 

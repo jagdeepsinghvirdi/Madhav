@@ -90,14 +90,11 @@ class TestReturnRowsGoToRejected(FrappeTestCase):
 
 
 class TestHooks(FrappeTestCase):
-	def test_return_buttons_use_the_override(self):
+	def test_return_buttons_keep_erpnext_on_live(self):
+		# Live release of 5 Dec 2026: returns to Rejected wait for the team's test on demo.
 		overrides = frappe.get_hooks("override_whitelisted_methods", app_name="madhav")
-		self.assertEqual(
-			overrides["erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return"],
-			[f"{MOD}.make_delivery_note_return"])
-		self.assertEqual(
-			overrides["erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return"],
-			[f"{MOD}.make_sales_invoice_return"])
+		self.assertNotIn("erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return", overrides)
+		self.assertNotIn("erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return", overrides)
 
 	def test_invoice_return_pieces_hook(self):
 		events = frappe.get_hooks("doc_events", app_name="madhav")

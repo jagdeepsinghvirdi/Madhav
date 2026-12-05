@@ -13,6 +13,7 @@ as before (feedback 4).
 Real-data tests run on the production copy and roll back.
 """
 
+import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -36,6 +37,15 @@ def row(**kw):
 # ── DC 2 ────────────────────────────────────────────────────────────────────
 
 
+class TestTlFlHeldOnLive(FrappeTestCase):
+	"""Live release of 5 Dec 2026: the T/L, F/L exemption waits for the team's test on demo."""
+
+	def test_fl_row_keeps_the_3_percent_on_live(self):
+		with patch(f"{MOD}._delivery_tolerance_percent", return_value=3), self.assertRaises(frappe.ValidationError):
+			dn._enforce_delivery_tolerance(SimpleNamespace(items=[row(assorted_length="F/L")]))
+
+
+@unittest.skipIf(dn.HOLD_TL_FL_EXEMPTION, "held on demo for the live release of 5 Dec 2026")
 class TestAssortedLengthHasNoInvoiceQtyLimit(FrappeTestCase):
 	def enforce(self, *rows):
 		with patch(f"{MOD}._delivery_tolerance_percent", return_value=3):
@@ -124,6 +134,7 @@ def stock_reconciliations(dn_name, docstatus):
 		where i.delivery_note_ref = %s and sr.docstatus = %s""", (dn_name, docstatus))
 
 
+@unittest.skipIf(dn.HOLD_TL_FL_EXEMPTION, "held on demo for the live release of 5 Dec 2026")
 class TestAssortedLengthOnRealData(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()

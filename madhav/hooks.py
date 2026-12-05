@@ -445,8 +445,11 @@ override_whitelisted_methods = {
     "erpnext.manufacturing.doctype.production_plan.production_plan.sales_order_query":"madhav.madhav.override.production_plan.sales_order_query",
     "erpnext.manufacturing.doctype.blanket_order.blanket_order.make_order":"madhav.madhav.override.blanket_order.make_order",
     # Customer returns of order lines go to the Rejected warehouse (team feedback 7, Q6)
-    "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return": "madhav.madhav.override.sales_return.make_delivery_note_return",
-    "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return": "madhav.madhav.override.sales_return.make_sales_invoice_return",
+    # Customer returns to Rejected (team feedback 7, Q6): held on demo for the
+    # live release of 5 Dec 2026, the team has not tested it yet (feedback 9,
+    # Part B 2). Returns go back to the warehouse they left, as before.
+    # "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return": "madhav.madhav.override.sales_return.make_delivery_note_return",
+    # "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return": "madhav.madhav.override.sales_return.make_sales_invoice_return",
 }
 
 # after_migrate = [
