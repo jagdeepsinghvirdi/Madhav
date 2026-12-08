@@ -176,8 +176,9 @@ class TestExportTotalRow(FrappeTestCase):
 		return [
 			dict(common, sales_order_item="L1", pcs=10, total_weight=5.0, ready_weight=3.0, pending_ready_weight=2.0,
 				dispatch_weight=1.0, balance_weight=4.0, rfd=2.0, clearence=3.0),
+			# Dispatch is per batch row since team feedback 10 (3.2): this batch sent nothing.
 			dict(common, sales_order_item="L1", pcs=10, total_weight=5.0, ready_weight=1.5, pending_ready_weight=3.5,
-				dispatch_weight=1.0, balance_weight=4.0, rfd=0.5, clearence=1.5),
+				dispatch_weight=0, balance_weight=4.0, rfd=1.5, clearence=1.5),
 			dict(common, sales_order_item="L2", pcs=4, total_weight=2.0, ready_weight=2.0, pending_ready_weight=0,
 				dispatch_weight=2.0, balance_weight=0, rfd=0, clearence=2.0),
 		]

@@ -12,13 +12,19 @@ Per order line, in pieces and qty:
   then rejected in QC still counts here (it was reserved; it shows as
   Rejected).
 * QC Rejected: moved to a rejected warehouse by Stock Transfer, plus what the
-  customer returned (team feedback 7, Q6: rejected material is not delivered).
+  customer returned (team feedback 7, Q6: rejected material is not delivered),
+  plus what the Finish Work Order made straight into a rejected warehouse
+  (team feedback 10, 3.1). That last part is not in Ready either.
 * QC Accepted: a line without QC: Ready + Reserved - Rejected. A line with
   QC: production a Stock Transfer moved from Quality Inspection to a good
   warehouse (or made straight into one), plus reserved stock outside
   Quality Inspection.
-* Under Inspection = Ready + Reserved - Accepted - Rejected.
-* Pending To Ready = SO - Ready - Reserved + Rejected.
+* Under Inspection = Ready + Reserved - Accepted - Rejected, where Rejected
+  leaves out what the mill made straight into a rejected warehouse (it is not
+  in Ready; the row keeps it as mill_rejected_pc / mill_rejected_weight).
+* Pending To Ready = SO - Ready - Reserved + Rejected, never more than the
+  line has left to dispatch (SO - Dispatched; team feedback 10, point 1: a
+  line delivered from other stock needs nothing rolled).
 * RFD = Accepted - Dispatched. A customer return comes off Accepted as well as
   off Dispatched, so it is not ready to dispatch: it is pending again.
 
@@ -77,6 +83,8 @@ def qc_figures(
 	rejected=ZERO,
 	accepted_production=ZERO,
 	returned=ZERO,
+	made_rejected=ZERO,
+	line_dispatch=None,
 ):
 	"""The QC columns of one line (or one batch row of it).
 
@@ -88,6 +96,10 @@ def qc_figures(
 	released). rejected: own production rejected. accepted_production (QC
 	lines only): own production accepted. returned: what the customer sent
 	back (Delivery Note / Update Stock invoice returns of the line).
+	made_rejected: own production the Finish Work Order made straight into a
+	rejected warehouse; it is not in ready (team feedback 10, 3.1: PEN-WO-00660
+	rows 2 and 4 counted as Ready and QC Accepted, QC Rejected 0).
+	line_dispatch: the whole line's dispatch, when dispatch is one batch row's.
 
 	A return comes off Dispatched (it is not delivered). It used to stay in
 	QC Accepted, so RFD rose by the returned weight though the stock sits in
@@ -108,8 +120,11 @@ def qc_figures(
 	else:
 		accepted = (ready_net + reserved_total - rejected_total).floor0()
 	under = (ready_net + reserved_total - accepted - rejected_total).floor0()
+	# made_rejected is not in ready_net, so it is already still to make.
 	pending = so - ready_net - reserved_total + rejected_total
+	pending = capped_by_dispatch(pending, so, dispatch if line_dispatch is None else line_dispatch)
 	rfd = accepted - dispatch
+	rejected_total = rejected_total + made_rejected
 	return {
 		"ready_pc": ready_net.pcs,
 		"ready_weight": ready_net.qty,
@@ -126,7 +141,35 @@ def qc_figures(
 		"pending_ready_weight": max(0.0, pending.qty),
 		"rfd_pc": rfd.pcs,
 		"rfd": rfd.qty,
+		# Not a column: the part of QC Rejected the mill made straight into a
+		# rejected warehouse (team feedback 10, 3.1).
+		"mill_rejected_pc": made_rejected.pcs,
+		"mill_rejected_weight": made_rejected.qty,
 	}
+
+
+def capped_by_dispatch(pending, so, dispatch):
+	"""Pending To Ready is never more than the line has left to dispatch.
+
+	Team feedback 10 (7 Dec 2026), point 1: a line delivered from stock not
+	made under it (old stock, another order's bars) still showed Pending To
+	Ready, so the PO Sheet was 35.819 t above FG Pending To Roll on 10 fully
+	dispatched lines (MU-SO26-00401 A 180X180X19: 32 ordered, 35 dispatched,
+	19 pending). Pieces are capped only when the line has pieces.
+
+	While pieces are left to send, the weight left is at least their share of
+	the order weight: bars sent heavier than ordered must not leave a bar
+	still to roll at 0 t (MU-SO26-00401 A 160X160X17: 16 of 17 sent, 6.16 of
+	6.121 t, 1 bar = 0.360 t).
+	"""
+	left = (so - dispatch).floor0()
+	pcs = pending.pcs
+	left_qty = left.qty
+	if so.pcs > 0:
+		pcs = min(pending.pcs, left.pcs)
+		if left.pcs > 0:
+			left_qty = max(left_qty, so.qty * left.pcs / so.pcs)
+	return PcQty(pcs, min(pending.qty, left_qty))
 
 
 def transfer_split(rows, qc_warehouses, rejected_warehouses):

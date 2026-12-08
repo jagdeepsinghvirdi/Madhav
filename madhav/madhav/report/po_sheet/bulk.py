@@ -349,6 +349,10 @@ class PoSheetBulk:
 		"""(pieces, qty) as po_sheet.get_line_dispatch."""
 		return self._dispatch.dispatch(line)
 
+	def dispatch_by_batch(self, line):
+		"""{batch_no: PcQty} the line dispatched, per batch."""
+		return self._dispatch.dispatch_by_batch(line)
+
 	def returned(self, line):
 		"""(pieces, qty) the customer returned on the line, both positive."""
 		return self._dispatch.returned(line)
@@ -366,11 +370,12 @@ class LineDispatch:
 	def __init__(self, line_names):
 		self._dispatch_rows = defaultdict(list)
 		for r in _get_all("Delivery Note Item", "so_detail", line_names, {"docstatus": 1},
-				["qty", "pieces", "so_detail"]):
+				["qty", "pieces", "so_detail", "batch_no", "serial_and_batch_bundle"]):
 			self._dispatch_rows[r.so_detail].append(r)
 		invoice_rows = [
 			r for r in _get_all("Sales Invoice Item", "so_detail", line_names, {"docstatus": 1},
-				["qty", "pieces", "parent", "dn_detail", "delivery_note", "so_detail"])
+				["qty", "pieces", "parent", "dn_detail", "delivery_note", "so_detail", "batch_no",
+					"serial_and_batch_bundle"])
 			if not r.dn_detail and not r.delivery_note
 		]
 		# Only invoices that moved stock themselves (Update Stock) count.
@@ -386,6 +391,44 @@ class LineDispatch:
 	def dispatch(self, line):
 		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
 		return sum(dispatched_pieces(d) for d in rows), sum(float(d.qty or 0) for d in rows)
+
+	def dispatch_by_batch(self, line):
+		"""{batch_no: PcQty} the line dispatched, returns netted (team feedback 10, 3.2).
+
+		A note row's batches are in its Serial and Batch Bundle (pieces on each
+		entry) or, on old rows, in its Batch No. A row with neither is left out:
+		the PO Sheet puts it on the line's first row.
+		"""
+		from madhav.madhav.report.po_sheet.qc_columns import ZERO, PcQty
+
+		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
+		entries = self._bundle_entries([r.serial_and_batch_bundle for r in rows if r.serial_and_batch_bundle])
+		out = {}
+		for r in rows:
+			sign = -1 if float(r.qty or 0) < 0 else 1
+			parts = entries.get(r.serial_and_batch_bundle) if r.serial_and_batch_bundle else None
+			if parts:
+				row_qty = abs(float(r.qty or 0))
+				for e in parts:
+					qty = abs(float(e.qty or 0))
+					pieces = abs(float(e.pieces or 0))
+					if not pieces and row_qty:
+						pieces = abs(float(r.pieces or 0)) * qty / row_qty
+					out[e.batch_no] = out.get(e.batch_no, ZERO) + PcQty(sign * pieces, sign * qty)
+			elif r.get("batch_no"):
+				out[r.batch_no] = out.get(r.batch_no, ZERO) + PcQty(dispatched_pieces(r), float(r.qty or 0))
+		return out
+
+	def _bundle_entries(self, bundles):
+		if not hasattr(self, "_bundle_cache"):
+			self._bundle_cache = {}
+		todo = [b for b in set(bundles) if b not in self._bundle_cache]
+		for b in todo:
+			self._bundle_cache[b] = []
+		for e in _get_all("Serial and Batch Entry", "parent", todo, None, ["parent", "batch_no", "qty", "pieces"]):
+			if e.batch_no:
+				self._bundle_cache[e.parent].append(e)
+		return {b: self._bundle_cache.get(b, []) for b in bundles}
 
 	def returned(self, line):
 		"""(pieces, qty) of the line's return rows (negative qty), both positive."""

@@ -143,8 +143,9 @@ function madhav_open_from_po_sheet(report_name, values) {
 // The Excel / CSV export builds the same Total row in Python
 // (po_sheet.export_total_row): keep these lists in step with it.
 // Figures of the order line, the same on every batch row of the line.
+// Dispatch is per batch row (team feedback 10, 3.2): it adds up like any column.
 const MADHAV_PO_SHEET_LINE_FIELDS = [
-    "pcs", "total_weight", "dispatch_pcs", "dispatch_weight", "balance_pcs", "balance_weight",
+    "pcs", "total_weight", "balance_pcs", "balance_weight",
 ];
 // Worked out per batch row against the line's figures: no total when a line has several rows.
 const MADHAV_PO_SHEET_MIXED_FIELDS = ["pending_ready_pc", "pending_ready_weight", "rfd_pc", "rfd"];

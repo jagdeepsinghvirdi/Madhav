@@ -393,6 +393,9 @@ class FakeBulk:
 	def dispatch(self, line):
 		return self._dispatch.get(line, (0, 0))
 
+	def dispatch_by_batch(self, line):
+		return getattr(self, "_dispatch_by_batch", {}).get(line, {})
+
 	def returned(self, line):
 		return self._returned.get(line, (0, 0))
 

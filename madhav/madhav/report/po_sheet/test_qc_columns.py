@@ -217,6 +217,8 @@ class TestQcColumnsRealData(FrappeTestCase):
 				self.assertAlmostEqual(r["rfd_pc"], r["qc_accepted_pc"] - r["dispatch_pcs"], 6)
 				if r["pending_clr"] > 1e-9:
 					# Something waits only when the accepted and rejected don't cover all of it.
+					# The mill's own rejects are not in Ready (team feedback 10, 3.1).
 					self.assertAlmostEqual(
-						r["ready_weight"] + r["reserved_weight"] - r["clearence"] - r["after_clr_rejected"],
+						r["ready_weight"] + r["reserved_weight"] - r["clearence"]
+						- (r["after_clr_rejected"] - r.get("mill_rejected_weight", 0)),
 						r["pending_clr"], 6)
