@@ -23,6 +23,8 @@ pieces. Re-opening the order does not re-open them.
 """
 from __future__ import annotations
 
+import time
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, nowdate, nowtime
@@ -50,7 +52,9 @@ def _open_reservations(sales_order):
 			"status": ["not in", ["Delivered", "Cancelled"]],
 		},
 		fields=["name", "item_code", "warehouse", "reserved_qty", "delivered_qty", "reservation_based_on"],
-		order_by="creation",
+		# Item and warehouse first: every Close then writes the stock balance (Bin) rows in the
+		# same order, so two people closing at once queue instead of deadlocking (8 Dec 2026).
+		order_by="item_code, warehouse, creation",
 	)
 
 
@@ -113,7 +117,7 @@ def plan_release(sales_order):
 	return frappe._dict(
 		target=target,
 		reservations=reservations,
-		moves=[m for m in moves.values() if m.qty > QTY_EPSILON],
+		moves=sorted((m for m in moves.values() if m.qty > QTY_EPSILON), key=lambda m: (m.item_code, m.warehouse, m.batch_no)),
 		unreserve_only=unreserve_only,
 	)
 
@@ -411,3 +415,44 @@ def skip_reservation_for_closed_order(sales_order, item_code=None):
 		alert=True,
 	)
 	return True
+
+
+# --- Close tried again after a deadlock (8 Dec 2026) -------------------------------------
+# 8 Dec, 11:00 on live: two users closing orders at the same moment wrote the same Bin rows
+# and MariaDB stopped one Close with "Deadlock found" (Error Log 2mm3cproe7). A deadlock undoes
+# that whole Close, so running it again is what the user would do by clicking Close again.
+DEADLOCK_TRIES = 3
+
+
+def _retry_on_deadlock(fn, *args, **kwargs):
+	for attempt in range(DEADLOCK_TRIES):
+		try:
+			return fn(*args, **kwargs)
+		except frappe.QueryDeadlockError:
+			if attempt == DEADLOCK_TRIES - 1:
+				raise
+			frappe.db.rollback()
+			frappe.local.message_log = []  # the next try shows its own messages
+			time.sleep(1 + attempt)
+
+
+@frappe.whitelist()
+def update_status(status, name):
+	"""Sales Order form: Close / Hold / Re-open (ERPNext's), with Close tried again after a deadlock."""
+	from erpnext.selling.doctype.sales_order.sales_order import update_status as erpnext_update_status
+
+	if status != "Closed":
+		return erpnext_update_status(status, name)
+	return _retry_on_deadlock(erpnext_update_status, status, name)
+
+
+@frappe.whitelist()
+def close_or_unclose_sales_orders(names, status):
+	"""Sales Order list: Close / Re-open selected (ERPNext's), with Close tried again after a deadlock."""
+	from erpnext.selling.doctype.sales_order.sales_order import (
+		close_or_unclose_sales_orders as erpnext_close_or_unclose,
+	)
+
+	if status != "Closed":
+		return erpnext_close_or_unclose(names, status)
+	return _retry_on_deadlock(erpnext_close_or_unclose, names, status)

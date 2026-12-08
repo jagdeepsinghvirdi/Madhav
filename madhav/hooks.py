@@ -260,6 +260,8 @@ doc_events = {
         "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne",
         # Team feedback 7, Q5: QC is per line; the header sets every line.
         "validate":"madhav.madhav.utils.qc_line.apply_header_to_lines",
+        # Audit 8 Dec (MAD-172): PO number and delivery dates follow the order.
+        "on_update_after_submit":"madhav.madhav.utils.order_reference_sync.on_update_after_submit",
     },
     "Stock Reservation Entry": {
         "on_submit": "madhav.doc_events.stock_reservation_entry.on_submit",
@@ -270,12 +272,20 @@ doc_events = {
 
     "Sales Invoice": {
         # A partial return with Update Stock takes back its share of the pieces (team feedback 7, Q6)
-        "before_validate": "madhav.madhav.override.sales_return.scale_invoice_return_pieces",
+        "before_validate": [
+            "madhav.madhav.override.sales_return.scale_invoice_return_pieces",
+            # Team answer D2 (sheet 8, 5 Dec): scrap invoices take the scrap out of stock.
+            "madhav.doc_events.sales_invoice.scrap_takes_stock",
+        ],
     },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
         "before_validate":"madhav.doc_events.delivery_note.before_validate",
-        "on_submit": "madhav.doc_events.delivery_note.on_submit",
+        "on_submit": [
+            "madhav.doc_events.delivery_note.on_submit",
+            # MAD-143: a delivery that completes the order closes its open Work Orders.
+            "madhav.madhav.utils.close_on_delivery.on_delivery_note_submit",
+        ],
         "validate": [
             "madhav.doc_events.delivery_note.validate",
             # Team feedback 7, Q5: no delivery of stock under inspection.
@@ -283,7 +293,10 @@ doc_events = {
         ],
         "before_submit":"madhav.doc_events.delivery_note.before_submit",
         "before_cancel": "madhav.doc_events.delivery_note.before_cancel",
-        "on_cancel": "madhav.doc_events.delivery_note.on_cancel",
+        "on_cancel": [
+            "madhav.doc_events.delivery_note.on_cancel",
+            "madhav.madhav.utils.close_on_delivery.on_delivery_note_cancel",
+        ],
     },
 
     "Attendance":{
@@ -448,6 +461,9 @@ override_whitelisted_methods = {
     # Customer returns of order lines go to the Rejected warehouse (team feedback 7, Q6)
     "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return": "madhav.madhav.override.sales_return.make_delivery_note_return",
     "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return": "madhav.madhav.override.sales_return.make_sales_invoice_return",
+    # Sales Order Close tried again after a deadlock (8 Dec 2026 bulk closes)
+    "erpnext.selling.doctype.sales_order.sales_order.update_status": "madhav.madhav.utils.close_sales_order.update_status",
+    "erpnext.selling.doctype.sales_order.sales_order.close_or_unclose_sales_orders": "madhav.madhav.utils.close_sales_order.close_or_unclose_sales_orders",
 }
 
 # after_migrate = [

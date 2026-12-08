@@ -63,7 +63,14 @@ frappe.query_reports["PO Sheet"] = {
             "fieldname": "show_batch_wise",
             "label": "Show Batch Wise",
             "fieldtype": "Check",
-            "default": 0
+            "default": 0,
+            // Team feedback 10, 3.3 (8 Dec 2026): the batch view adds a Batch column,
+            // so Frappe builds a new table and the filter row under the column
+            // headings was cleared. Keep those filters across the toggle.
+            on_change: function (report) {
+                madhav_po_sheet_remember_column_filters(report);
+                report.refresh(true);
+            },
         },
         {
             fieldname: "order_status",
@@ -125,8 +132,41 @@ frappe.query_reports["PO Sheet"] = {
         if (frappe.query_report && frappe.query_report.tree_report) {
             datatable.rowmanager.setTreeDepth(1);
         }
+        madhav_po_sheet_restore_column_filters(datatable);
     },
 };
+
+// Column filters (the row under the headings) by column, so they survive a new table.
+function madhav_po_sheet_remember_column_filters(report) {
+    const datatable = report && report.datatable;
+    if (!datatable || !datatable.columnmanager) return;
+    const applied = datatable.columnmanager.getAppliedFilters();
+    const saved = {};
+    Object.keys(applied).forEach(function (col_index) {
+        const column = datatable.getColumn(cint(col_index));
+        const key = column && (column.fieldname || column.id);
+        if (key) saved[key] = applied[col_index];
+    });
+    report.madhav_column_filters = saved;
+}
+
+function madhav_po_sheet_restore_column_filters(datatable) {
+    const report = frappe.query_report;
+    const saved = report && report.madhav_column_filters;
+    if (!saved || !datatable || !datatable.columnmanager) return;
+    report.madhav_column_filters = null;
+    const filters = {};
+    datatable.getColumns().forEach(function (column) {
+        const key = column.fieldname || column.id;
+        if (key && saved[key]) filters[column.colIndex] = saved[key];
+    });
+    if (!Object.keys(filters).length) return;
+    Object.keys(filters).forEach(function (col_index) {
+        const input = datatable.header.querySelector(".dt-cell--col-" + col_index + " .dt-filter");
+        if (input) input.value = filters[col_index];
+    });
+    datatable.columnmanager.applyFilter(filters);
+}
 
 function madhav_open_from_po_sheet(report_name, values) {
     const keep = ["type", "sales_order", "from_date", "to_date", "party_name", "item_code", "po_no", "order_status"];

@@ -784,6 +784,10 @@ def custom_get_sales_orders(self):
 			& open_to_plan
 			# Fully delivered lines have nothing left to produce.
 			& (so_item.qty > so_item.delivered_qty)
+			# Only lines we roll: Get Items takes is_manufacture lines only, so an order
+			# whose matching line is a trading item gave no row (audit 8 Dec 2026, MAD-172:
+			# 65X65 listed 34 orders, none gave a row).
+			& (so_item.is_manufacture == 1)
 		)
 	)
 
@@ -881,6 +885,11 @@ def sales_order_query(doctype=None, txt=None, searchfield=None, start=None, page
 		query = query.where(so_table.name.isin(filters.get("sales_orders")))
 	if filters.get("item_code"):
 		query = query.where(table.item_code == filters.get("item_code"))
+	if not filters.get("sales_orders"):
+		# The picker lists orders with a line we roll (as Get Sales Orders, MAD-172).
+		# The save check (validate_sales_orders) passes its own orders and is left as it was,
+		# so a plan drafted before this keeps saving.
+		query = query.where(table.is_manufacture == 1)
 	if txt:
 		query = query.where(table.parent.like(f"%{txt}%"))
 	if page_len:

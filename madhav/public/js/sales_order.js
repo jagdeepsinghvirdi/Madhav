@@ -1,4 +1,12 @@
 frappe.ui.form.on('Sales Order', {
+    setup(frm) {
+        // Audit 8 Dec 2026 (MAD-172): Create > Work Order was never used (every Work Order
+        // comes from a Production Plan), and its sync would give every Work Order of the item,
+        // Completed ones too, the last line's pieces and length. Work Orders come from the plan.
+        // ERPNext adds the button in its own refresh, which runs after this file's refresh;
+        // Frappe runs cscript.custom_refresh after both.
+        frm.cscript.custom_refresh = () => frm.remove_custom_button(__("Work Order"), __("Create"));
+    },
     cost_center: function(frm) {
         update_taxes_fields(frm);
     },

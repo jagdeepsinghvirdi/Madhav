@@ -4,6 +4,7 @@
 import math
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now, nowdate, nowtime
 from frappe.utils import flt, cint
@@ -14,6 +15,10 @@ from madhav.api import FINISHED_ORDER_STATUSES
 # Finished output is treated as 97.5% of input. Required RM is therefore
 # (Total Work Order Qty + Scrap Qty) / 0.975; entered RM must be >= that.
 RM_YIELD_FACTOR = 0.975
+
+# Where every Finish Work Order is posted (MAD-062).
+DEFAULT_FWO_COST_CENTER = "Rolling Division - MUPL"
+DEFAULT_FWO_BRANCH = "Rolling Division"
 
 
 def _pwo_basis_qty(row):
@@ -429,6 +434,7 @@ class FinishWorkOrder(Document):
         submitting = getattr(self, "_action", None) == "submit"
         self._set_validation_mode(collect=not silent and not submitting)
         self.apply_quality_inspection_warehouses()
+        self.set_default_cost_center()
         self.set_row_calculations()
         self.update_totals()
         if silent:
@@ -481,6 +487,16 @@ class FinishWorkOrder(Document):
                         ),
                         title=frappe._("Batch / Item Mismatch"),
                     )
+
+    def set_default_cost_center(self):
+        """Every Finish Work Order is posted to the Rolling Division (all 154 since
+        September). The company has no default cost center, so a blank header used
+        to fail deep in the Stock Entry with "Cost Center is mandatory for Item
+        RM000085" (WO MFG-WO-2026-05117, 21 Nov). Fill the usual values when blank."""
+        if not self.cost_center and frappe.db.exists("Cost Center", DEFAULT_FWO_COST_CENTER):
+            self.cost_center = DEFAULT_FWO_COST_CENTER
+        if not self.branch and frappe.db.exists("Branch", DEFAULT_FWO_BRANCH):
+            self.branch = DEFAULT_FWO_BRANCH
 
     def validate_entry_values(self):
         """Reject invalid user entries on Pending WO, Raw Material and Scrap rows.
@@ -1587,6 +1603,12 @@ class FinishWorkOrder(Document):
         # Stock Entry / reservation failures still throw from the posting loop.
         self._set_validation_mode(collect=False)
         self.apply_quality_inspection_warehouses()
+        self.set_default_cost_center()
+        if not self.cost_center:
+            frappe.throw(
+                _("Please set the Cost Center before submitting. The stock entries for the raw materials and the finished goods need it."),
+                title=_("Cost Center missing"),
+            )
         self.update_remarks_from_so()
         # Refresh consumption / scrap shares before building the SE pool.
         self.update_totals()

@@ -162,7 +162,7 @@
    "link_fieldname": "stock_transfer"
   }
  ],
- "modified": "2026-05-12 11:50:30.650256",
+ "modified": "2026-12-08 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Madhav",
  "name": "Stock Transfer",
@@ -187,5 +187,6 @@
  "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
- "states": []
+ "states": [],
+ "track_changes": 1
 }

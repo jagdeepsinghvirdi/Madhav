@@ -26,3 +26,7 @@ madhav.patches.v1_0.close_work_orders_of_closed_orders
 madhav.patches.v1_0.close_work_orders_of_delivered_orders
 madhav.patches.v1_0.flag_rejected_warehouse
 madhav.patches.v1_0.sales_order_item_quality_required
+madhav.patches.v1_0.delete_rdst_write_off_drafts
+madhav.patches.v1_0.disable_billet_batches_without_ledger
+madhav.patches.v1_0.selling_rate_lock
+madhav.patches.v1_0.sync_order_po_no_and_dates

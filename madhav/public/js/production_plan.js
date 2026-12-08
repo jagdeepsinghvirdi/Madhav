@@ -48,7 +48,9 @@ frappe.ui.form.on('Production Plan', {
             }
         }
         // Show button only if Production Plan is submitted
-        if (frm.doc.docstatus === 1) {
+        // Audit 8 Dec 2026 (MAD-172): no Cutting Plan was ever made; the button is hidden
+        // (set frm.madhav_show_cutting_plan = true to show it again).
+        if (frm.doc.docstatus === 1 && frm.madhav_show_cutting_plan) {
             frm.add_custom_button('Create Cutting Plan', function() {
                 let source_warehouse = frm.doc.source_warehouse;
                 let target_warehouse = frm.doc.fg_warehouse;
