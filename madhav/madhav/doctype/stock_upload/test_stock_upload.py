@@ -320,11 +320,16 @@ def _reserved_now(line_name):
 	)[0][0])
 
 
-def open_order_line(min_open=2, skip=0):
+def open_order_line(min_open=2, skip=0, qc=False):
 	"""An open order line (batch item that makes its batches, one line for its
-	item and length) with at least min_open t still to deliver and not reserved."""
+	item and length) with at least min_open t still to deliver and not reserved.
+
+	qc: a line with Quality Required (True) or without (False): an upload row
+	on a QC line goes to Quality Inspection (MAD-147, test_stock_upload_qc)."""
+	qc_filter = "and ifnull(soi.quality_required, 0) = %s" % (1 if qc else 0) \
+		if frappe.db.has_column("Sales Order Item", "quality_required") else ""
 	lines = frappe.db.sql(
-		"""select soi.name, soi.parent so, soi.idx, soi.item_code, soi.length_size, soi.qty, soi.stock_qty,
+		f"""select soi.name, soi.parent so, soi.idx, soi.item_code, soi.length_size, soi.qty, soi.stock_qty,
 			soi.delivered_qty, soi.conversion_factor, so.customer
 		from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
 		join tabItem i on i.name = soi.item_code
@@ -332,6 +337,7 @@ def open_order_line(min_open=2, skip=0):
 			and i.create_new_batch = 1 and soi.length_size > 0 and soi.stock_qty between 5 and 200
 			and (select count(*) from `tabSales Order Item` x where x.parent = soi.parent
 				and x.item_code = soi.item_code and abs(x.length_size - soi.length_size) < 0.005) = 1
+			{qc_filter}
 		order by so.transaction_date desc, soi.idx""",
 		as_dict=True,
 	)

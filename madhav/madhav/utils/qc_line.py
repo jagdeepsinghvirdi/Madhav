@@ -27,6 +27,12 @@ Decisions taken here (reported to the team):
 * The tool or Party Transfer can't be cancelled once a Stock Transfer has
   accepted or rejected part of its stock: cancel that Stock Transfer first.
   Cancelled before QC, the stock goes back where it came from.
+
+MAD-147 (9 Dec 2026): a Stock Upload row reserved on a QC line follows the
+same rule (it comes in, then moves to QC and is held there). The Sales
+Order's own Reserve button is refused on a QC line and points to the tool
+(``reserve_button_refusal``): ERPNext's reservation has no document of its
+own that could undo a move to QC.
 """
 
 import frappe
@@ -34,7 +40,7 @@ from frappe import _
 from frappe.utils import cint, flt
 
 # Documents whose reservations on a QC line go through the QC warehouse.
-QC_ROUTED_SOURCES = ("Batch Wise Reservation Tool", "Party Transfer")
+QC_ROUTED_SOURCES = ("Batch Wise Reservation Tool", "Party Transfer", "Stock Upload")
 
 HOLD_DOCTYPE = "Stock Reservation Entry"
 
@@ -125,15 +131,18 @@ def is_qc_warehouse(warehouse):
 	return bool(warehouse) and warehouse in qc_warehouses()
 
 
-def qc_warehouse_for_line(company, sales_order_item):
+def qc_warehouse_for_line(company, sales_order_item, throw=True):
 	"""Where a QC line's reserved stock waits: the QI warehouse Finish Work
-	Order uses for made items, the Purchase Receipt one for trading items."""
+	Order uses for made items, the Purchase Receipt one for trading items.
+	None instead of an error with throw=False (Stock Upload preview)."""
 	whs = _company_qc_warehouses().get(company) or frappe._dict()
 	is_manufacture = cint(frappe.db.get_value("Sales Order Item", sales_order_item, "is_manufacture"))
 	first, second = (whs.manufacture, whs.trading) if is_manufacture else (whs.trading, whs.manufacture)
 	for wh in (first, second):
 		if wh and frappe.db.get_value("Warehouse", wh, "company") == company:
 			return wh
+	if not throw:
+		return None
 	frappe.throw(
 		_("Company {0} needs a Quality Inspection warehouse to reserve stock for an order line with QC.").format(
 			frappe.bold(company)
@@ -155,7 +164,8 @@ def needs_qc_route(sales_order_item, warehouse, sales_order=None):
 # Moving stock to the QC warehouse and back
 # ----------------------------------------------------------------------
 
-def move_to_qc(company, rows, qc_for_doctype, qc_for_name, qc_for_detail=None, posting_date=None):
+def move_to_qc(company, rows, qc_for_doctype, qc_for_name, qc_for_detail=None, posting_date=None,
+		posting_time=None):
 	"""Material Transfer of ``rows`` into the QC warehouse; returns its name.
 
 	rows: dicts with item_code, batch_no, qty, pieces, length, section_weight,
@@ -168,6 +178,8 @@ def move_to_qc(company, rows, qc_for_doctype, qc_for_name, qc_for_detail=None, p
 	if posting_date:
 		se.set_posting_time = 1
 		se.posting_date = posting_date
+		if posting_time:
+			se.posting_time = posting_time
 	if se.meta.has_field("qc_for_doctype"):
 		se.qc_for_doctype = qc_for_doctype
 		se.qc_for_name = qc_for_name
@@ -247,6 +259,28 @@ def cancel_qc_moves(qc_for_doctype, qc_for_name):
 		se.flags.ignore_permissions = True
 		se.flags.ignore_links = True
 		se.cancel()
+
+
+# ----------------------------------------------------------------------
+# The Sales Order's own Reserve button (MAD-147)
+# ----------------------------------------------------------------------
+
+def reserve_button_refusal(so_item):
+	"""Why the order's Reserve button may not reserve this line, or None.
+
+	A QC line's reservations go to Quality Inspection first. ERPNext's
+	Reserve makes Stock Reservation Entries with no document of their own:
+	nothing could undo the move to QC when the reservation is taken back
+	(Unreserve cancels the reservation only), or refuse that once a Stock
+	Transfer has accepted the stock. So the line is reserved with the Batch
+	Wise Reservation Tool (or a Stock Upload / Party Transfer), which do.
+	"""
+	if not line_quality_required(so_item.get("name"), so_item.get("parent")):
+		return None
+	return _(
+		"Row #{0}: {1} has Quality Required. Its stock goes to Quality Inspection before it is reserved, "
+		"which Reserve cannot do. Reserve it with the Batch Wise Reservation Tool."
+	).format(so_item.get("idx"), frappe.bold(so_item.get("item_code")))
 
 
 # ----------------------------------------------------------------------

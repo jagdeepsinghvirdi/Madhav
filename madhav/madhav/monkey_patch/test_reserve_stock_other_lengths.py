@@ -36,11 +36,15 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		# Reserve refuses a line with Quality Required (MAD-147): these tests
+		# are about the length rule on the lines it still reserves.
+		no_qc = "and ifnull(soi.quality_required, 0) = 0" \
+			if frappe.db.has_column("Sales Order Item", "quality_required") else ""
 		line = frappe.db.sql(
-			"""select soi.name, soi.parent, soi.item_code, soi.warehouse, soi.idx
+			f"""select soi.name, soi.parent, soi.item_code, soi.warehouse, soi.idx
 			from `tabSales Order Item` soi join tabItem i on i.name = soi.item_code
 			where soi.docstatus = 1 and soi.length_size = 12 and i.has_batch_no = 1
-				and ifnull(soi.assorted_length, '') = ''
+				and ifnull(soi.assorted_length, '') = '' {no_qc}
 			order by soi.creation desc limit 1""",
 			as_dict=True,
 		)
@@ -48,9 +52,9 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 			raise cls.skipTest(cls, "no submitted 12 m batch line on this site")
 		cls.line = line[0]
 		fl = frappe.db.sql(
-			"""select soi.name, soi.parent, soi.item_code, soi.warehouse, soi.idx
+			f"""select soi.name, soi.parent, soi.item_code, soi.warehouse, soi.idx
 			from `tabSales Order Item` soi join tabItem i on i.name = soi.item_code
-			where soi.docstatus = 1 and soi.assorted_length = 'F/L' and i.has_batch_no = 1
+			where soi.docstatus = 1 and soi.assorted_length = 'F/L' and i.has_batch_no = 1 {no_qc}
 			order by soi.creation desc limit 1""",
 			as_dict=True,
 		)

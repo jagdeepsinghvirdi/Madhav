@@ -696,6 +696,8 @@ def create_stock_reservation_entries_for_so_items(
             from_voucher_type=from_voucher_type,
             notify=notify,
         )
+    from madhav.madhav.utils.qc_line import reserve_button_refusal
+
     items_details = list(items_details or [])
     frappe.flags.stock_reservation_item_ranges = {}
     frappe.flags.stock_reservation_results = []  # collected by auto_reserve_serial_and_batch
@@ -711,6 +713,12 @@ def create_stock_reservation_entries_for_so_items(
                 so_item = frappe.get_doc(
                     "Sales Order Item", row.get("sales_order_item")
                 )
+                # MAD-147: a line with Quality Required is reserved by the
+                # Batch Wise Reservation Tool, which sends it to QC first.
+                refusal = reserve_button_refusal(so_item)
+                if refusal:
+                    filtered_out_items.append({"item_code": so_item.item_code, "message": refusal})
+                    continue
                 warehouse = row.get("warehouse") or so_item.warehouse
                 has_batch_no = frappe.get_cached_value(
                     "Item", so_item.item_code, "has_batch_no"
@@ -841,6 +849,14 @@ def create_stock_reservation_entries_for_so_items(
             for so_item in sales_order.get("items") or []:
                 if not so_item.get("reserve_stock"):
                     continue
+                # MAD-147: not on a QC line (see reserve_button_refusal). Only
+                # this call skips it: the line's Reserve Stock tick is kept.
+                refusal = reserve_button_refusal(so_item)
+                if refusal:
+                    so_item.reserve_stock = 0
+                    if notify:
+                        frappe.msgprint(refusal, title=_("Stock Reservation"), indicator="orange")
+                    continue
 
                 has_batch_no = frappe.get_cached_value(
                     "Item", so_item.item_code, "has_batch_no"
@@ -919,6 +935,11 @@ def preview_reservation_rows(sales_order, items_details):
                 )
             )
         if not frappe.get_cached_value("Item", so_item.item_code, "has_batch_no"):
+            continue
+        # MAD-147: Reserve refuses a QC line; no tick list for it.
+        from madhav.madhav.utils.qc_line import reserve_button_refusal
+
+        if reserve_button_refusal(so_item):
             continue
 
         constraints = _get_batch_constraints("Sales Order", so_item.name, so_item.item_code)
