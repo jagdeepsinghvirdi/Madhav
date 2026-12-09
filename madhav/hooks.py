@@ -45,7 +45,6 @@ app_license = "gpl-3.0"
 # include js in doctype views
 # doctype_js = {"doctype" : "public/js/doctype.js"}
 doctype_js = {
-    "Attendance" : "public/js/attendance.js",
     "Stock Entry": "public/js/stock_entry.js",
     "BOM": "public/js/bom.js",
     "Sales Order": "public/js/sales_order.js",
@@ -63,13 +62,11 @@ doctype_js = {
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
-    "Attendance" : "public/js/attendance_list.js",
     "Work Order" : "public/js_list/work_order_list.js",
     # "Purchase Order" : "public/js/purchase_order_list.js"
 }
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
-doctype_calendar_js = {"Shift Assignment":"public/js/shift_assignment_calendar.js"}
 
 auto_cancel_exempted_doctypes = [
 	"Work Order",
@@ -160,7 +157,6 @@ auto_cancel_exempted_doctypes = [
 # }
 
 override_doctype_class = {
-    "Attendance":"madhav.madhav.override.attendance.Attendance",
     "BOM":"madhav.madhav.override.bom.BOM",
     "Production Plan":"madhav.madhav.override.production_plan.CustomProductionPlan",
     "Purchase Receipt": "madhav.madhav.override.purchase_receipt.PurchaseReceipt",
@@ -309,11 +305,6 @@ doc_events = {
         ],
     },
 
-    "Attendance":{
-      "validate":"madhav.doc_events.attendance.set_status",
-      "after_insert":"madhav.doc_events.attendance.set_short_leave_count",
-      "on_update_after_submit": "madhav.doc_events.attendance.set_short_leave_count"     
-    },
    "Production Plan": {
     "before_save": [
         "madhav.doc_events.production_plan.duplicate_po_items_to_assembly_items_without_consolidate",
