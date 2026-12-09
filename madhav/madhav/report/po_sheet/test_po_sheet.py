@@ -350,6 +350,10 @@ class FakeBulk:
 	def hold_transfers(self, line):
 		return self._hold_transfers.get(line, [])
 
+	def held(self, line):
+		# Stock held in QC without a reservation (MAD-134): none here.
+		return getattr(self, "_held", {}).get(line, [])
+
 	def given_away(self, line):
 		return self._given.get(line, [])
 

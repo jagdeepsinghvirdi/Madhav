@@ -75,17 +75,28 @@ class PartyTransfer(Document):
 				),
 			)
 			self.reduce_source_reservation(row)
-			self.create_destination_reservation(row, self.move_row_to_qc(row))
+			warehouse = self.move_row_to_qc(row)
+			if warehouse == row.warehouse:
+				self.create_destination_reservation(row, warehouse)
+			# else MAD-134: held in QC for the receiving line, reserved for it
+			# only when a Stock Transfer accepts it.
 		self.report_destination_excess()
 		self.refresh_totals_after_commit()
 
 	def move_row_to_qc(self, row):
 		"""Team feedback 7, Q5 / BWRT 2: stock moved to a line with QC goes to
-		Quality Inspection first and is reserved there (inspected again even
-		when it passed QC for the giving order: customer inspection is per
-		order). Returns the warehouse to reserve in."""
-		from madhav.madhav.utils.qc_line import move_to_qc, needs_qc_route, qc_warehouse_for_line
+		Quality Inspection first (inspected again even when it passed QC for
+		the giving order: customer inspection is per order). MAD-134: it is
+		held there for the receiving line, not reserved, until a Stock
+		Transfer accepts it. Returns the warehouse the stock is in now."""
+		from madhav.madhav.utils.qc_line import (
+			move_to_qc,
+			needs_qc_route,
+			qc_warehouse_for_line,
+			refuse_qc_line_from_qc_warehouse,
+		)
 
+		refuse_qc_line_from_qc_warehouse(self.to_sales_order_item, row.warehouse, self.to_sales_order, idx=row.idx)
 		if not needs_qc_route(self.to_sales_order_item, row.warehouse, self.to_sales_order):
 			return row.warehouse
 		qc_warehouse = qc_warehouse_for_line(self.company, self.to_sales_order_item)
@@ -99,9 +110,10 @@ class PartyTransfer(Document):
 			self.doctype, self.name, row.name,
 		)
 		frappe.msgprint(
-			_("Row #{0}: {1} has QC, so the stock was moved to {2} ({3}) and is Under Inspection there.").format(
-				row.idx, self.to_sales_order, qc_warehouse, frappe.utils.get_link_to_form("Stock Entry", se)
-			),
+			_(
+				"Row #{0}: {1} has QC, so the stock was moved to {2} ({3}). It is Under Inspection there and is "
+				"reserved for {1} only when a Stock Transfer accepts it."
+			).format(row.idx, self.to_sales_order, qc_warehouse, frappe.utils.get_link_to_form("Stock Entry", se)),
 			title=_("Sent to Quality Inspection"),
 			indicator="blue",
 		)

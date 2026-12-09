@@ -78,7 +78,19 @@ def get_already_reserved_qty(sales_order_item):
 			sales_order_item,
 		)[0][0]
 		or 0
-	)
+	) + _held_for_line(sales_order_item).base
+
+
+def _held_for_line(sales_order_item):
+	"""Free stock held in QC for the line by the tool or a Party Transfer and
+	not reserved until QC accepts it (MAD-134): it covers the line as its
+	reservation would."""
+	from madhav.madhav.utils.qc_line import held_by_line
+
+	empty = frappe._dict(base=0.0, base_pieces=0)
+	if not sales_order_item:
+		return empty
+	return held_by_line(sales_order_items=[sales_order_item]).get(sales_order_item) or empty
 
 
 def get_already_reserved_pieces(sales_order_item):
@@ -119,7 +131,11 @@ def get_already_reserved_pieces(sales_order_item):
 		if staged_qty <= 0 or open_qty <= 0:
 			continue
 		total_pieces += flt(r.staged_pieces) * min(1, open_qty / staged_qty)
-	return total_pieces + get_party_transfer_received_pieces(sales_order_item).open
+	return (
+		total_pieces
+		+ get_party_transfer_received_pieces(sales_order_item).open
+		+ _held_for_line(sales_order_item).base_pieces
+	)
 
 
 def get_party_transfer_received_pieces(sales_order_item):
