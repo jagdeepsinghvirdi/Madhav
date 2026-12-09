@@ -24,7 +24,9 @@ Per order line, in pieces and qty:
   in Ready; the row keeps it as mill_rejected_pc / mill_rejected_weight).
 * Pending To Ready = SO - Ready - Reserved + Rejected, never more than the
   line has left to dispatch (SO - Dispatched; team feedback 10, point 1: a
-  line delivered from other stock needs nothing rolled).
+  line delivered from other stock needs nothing rolled), and never below 0
+  in pieces or qty (team feedback 11, 2.1: 618 pcs ready on a 601 pcs line
+  showed -17).
 * RFD = Accepted - Dispatched. A customer return comes off Accepted as well as
   off Dispatched, so it is not ready to dispatch: it is pending again.
 
@@ -136,8 +138,10 @@ def qc_figures(
 		"after_clr_rejected": rejected_total.qty,
 		"under_inspection_pc": under.pcs,
 		"pending_clr": under.qty,
-		# Pieces are not clamped (as before); the qty never goes below 0.
-		"pending_ready_pc": pending.pcs,
+		# Never below 0 (team feedback 11, 2.1, MU-SO26-00566: Ready 618 pcs on
+		# a 601 pcs line showed Pending To Ready -17). More ready than ordered
+		# is nothing to make; the Total row adds these, so it matches.
+		"pending_ready_pc": max(0.0, pending.pcs),
 		"pending_ready_weight": max(0.0, pending.qty),
 		"rfd_pc": rfd.pcs,
 		"rfd": rfd.qty,

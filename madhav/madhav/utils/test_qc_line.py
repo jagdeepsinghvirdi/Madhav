@@ -492,3 +492,90 @@ class TestLineFlag(FrappeTestCase):
 			frappe.db.set_value("Sales Order Item", wo.sales_order_item, "quality_required", flag)
 			fwo.apply_quality_inspection_warehouses()
 			self.assertEqual(cint(fwo.pending_work_orders[0].quality_required), flag)
+
+
+def _open_order(quality_required):
+	return frappe.db.sql(
+		"""select so.name from `tabSales Order` so
+		where so.docstatus = 1 and so.quality_required = %s and so.company = %s
+			and so.status in ('To Deliver and Bill', 'To Deliver')
+			and not exists (select 1 from `tabSales Order Item` soi
+				where soi.parent = so.name and soi.delivered_qty > 0)
+		order by so.creation desc limit 1""",
+		(quality_required, COMPANY),
+	)
+
+
+def _update_items_adding_a_line(so_name):
+	"""Sales Order > Update Items with every line kept and one line added."""
+	import json
+
+	from madhav.api import update_child_qty_rate
+
+	so = frappe.get_doc("Sales Order", so_name)
+	rows = [
+		{
+			"docname": d.name, "name": d.name, "item_code": d.item_code, "qty": d.qty, "rate": d.rate,
+			"delivery_date": str(d.delivery_date), "conversion_factor": d.conversion_factor, "uom": d.uom,
+			"pieces": d.get("pieces"), "length_size": d.get("length_size"), "idx": d.idx,
+		}
+		for d in so.items
+	]
+	used = {d.item_code for d in so.items}
+	new_item = frappe.db.get_value(
+		"Item", {"item_group": frappe.db.get_value("Item", so.items[0].item_code, "item_group"),
+			"disabled": 0, "has_variants": 0, "name": ["not in", list(used)]}, "name")
+	rows.append({
+		"item_code": new_item, "qty": 1, "rate": so.items[0].rate, "delivery_date": str(so.delivery_date),
+		"conversion_factor": 1, "uom": so.items[0].uom, "pieces": 10, "length_size": 6, "idx": len(rows) + 1,
+	})
+	before = set(frappe.get_all("Sales Order Item", {"parent": so_name}, pluck="name"))
+	# The site's approval workflow is not what is tested here.
+	with patch("madhav.api.get_workflow_name", return_value=None):
+		update_child_qty_rate("Sales Order", json.dumps(rows), so_name)
+	added = [n for n in frappe.get_all("Sales Order Item", {"parent": so_name}, pluck="name") if n not in before]
+	return added
+
+
+class TestLineAddedAfterSubmit(FrappeTestCase):
+	"""Team feedback 11, 1.2 (MU-SO26-00672): a line added through Update Items
+	on an order with Quality Required came in without QC."""
+
+	def setUp(self):
+		needs_columns(self)
+		use_this_checkouts_hooks()
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_new_line_takes_the_order_tick(self):
+		so = _open_order(1)
+		if not so:
+			self.skipTest("no open order with QC and nothing delivered")
+		added = _update_items_adding_a_line(so[0][0])
+		self.assertEqual(len(added), 1)
+		self.assertEqual(cint(frappe.db.get_value("Sales Order Item", added[0], "quality_required")), 1)
+		self.assertEqual(qc_line.line_quality_required(added[0], so[0][0]), 1)
+		self.assertTrue(qc_line.needs_qc_route(added[0], "Finished Goods RD - MUPL", so[0][0]))
+		# The Finish Work Order row of that line goes to Quality Inspection
+		# (team: row 3 of PEN-WO-00669 showed Finished Goods RD).
+		wo = frappe.db.get_value("Work Order", {"docstatus": 1, "fg_warehouse": ["is", "set"]},
+			["name", "fg_warehouse"], as_dict=True)
+		frappe.db.set_value("Work Order", wo.name, {"sales_order": so[0][0], "sales_order_item": added[0]})
+		fwo = frappe.new_doc("Finish Work Order")
+		fwo.company = COMPANY
+		fwo.append("pending_work_orders", {
+			"work_order": wo.name, "sales_order": so[0][0], "target_warehouse": wo.fg_warehouse})
+		fwo.apply_quality_inspection_warehouses()
+		self.assertEqual(
+			fwo.pending_work_orders[0].target_warehouse,
+			frappe.db.get_value("Company", COMPANY, "default_quality_inspection_warehouse"),
+		)
+
+	def test_new_line_on_an_order_without_qc(self):
+		so = _open_order(0)
+		if not so:
+			self.skipTest("no open order without QC and nothing delivered")
+		added = _update_items_adding_a_line(so[0][0])
+		self.assertEqual(len(added), 1)
+		self.assertEqual(cint(frappe.db.get_value("Sales Order Item", added[0], "quality_required")), 0)

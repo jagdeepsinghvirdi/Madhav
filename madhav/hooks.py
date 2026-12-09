@@ -285,6 +285,8 @@ doc_events = {
             "madhav.doc_events.delivery_note.on_submit",
             # MAD-143: a delivery that completes the order closes its open Work Orders.
             "madhav.madhav.utils.close_on_delivery.on_delivery_note_submit",
+            # MAD-159 (team answer A2): TRF / DCO / DC / DCI challans are not invoiced: Closed on Submit.
+            "madhav.madhav.utils.close_challans.close_on_submit",
         ],
         "validate": [
             "madhav.doc_events.delivery_note.validate",

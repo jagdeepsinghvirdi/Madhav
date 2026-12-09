@@ -1682,6 +1682,11 @@ def update_child_qty_rate(parent_doctype, trans_items, parent_doctype_name, chil
             items_added_or_removed = True
             check_doc_permissions(parent, "create")
             child_item = get_new_child_item(d)
+            # Team feedback 11, 1.2 (MU-SO26-00672): a line added after Submit
+            # takes the order's Quality Required, like a line added in a draft.
+            # It came in unticked, so the Finish Work Order sent it to Finished Goods.
+            if parent_doctype == "Sales Order" and child_item.meta.has_field("quality_required"):
+                child_item.quality_required = cint(parent.get("quality_required"))
         else:
             check_doc_permissions(parent, "write")
             child_item = frappe.get_doc(parent_doctype + " Item", d.get("docname"))
