@@ -22,6 +22,7 @@ from madhav.madhav.utils.production_demand import (
 	free_stock_sources_sql,
 	get_effective_planned,
 	get_production_coverage,
+	get_rejected_production,
 	lines_with_planned_reductions,
 )
 
@@ -255,7 +256,7 @@ def get_delivered_pieces(sales_order_item):
 
 
 def pending_for_new_production_plan(
-	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0
+	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0, rejected=0
 ):
 	"""Qty (or pieces) of an SO line still to put on a new Production Plan.
 
@@ -272,17 +273,23 @@ def pending_for_new_production_plan(
 	SO 100, BWRT 30 delivered, PP 70            -> 0.
 	SO 100, no PP, 20 delivered from stock      -> 80.
 	SO 10, PP 5.98, 6.435 produced and reserved   -> 3.565.
+
+	``rejected``: the line's own production sent to a rejected warehouse
+	(team answer PS1: it always goes back to the line's pending; team
+	feedback 11, 2.3). It is added back on top, but never beyond what the
+	line has left to deliver.
+	SO 2, PP 2, 2.242 made, 2 accepted, 0.242 rejected -> 0.242.
 	"""
 	return max(
 		0,
 		uncovered_for_production_plan(
-			so_qty, production_plan_qty, delivered, bwrt_open, bwrt_delivered, production_open
+			so_qty, production_plan_qty, delivered, bwrt_open, bwrt_delivered, production_open, rejected
 		),
 	)
 
 
 def uncovered_for_production_plan(
-	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0
+	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0, rejected=0
 ):
 	"""``pending_for_new_production_plan`` before it is clamped at 0.
 
@@ -290,13 +297,17 @@ def uncovered_for_production_plan(
 	go beyond the order line.
 	"""
 	delivered_outside_bwrt = max(0, flt(delivered) - flt(bwrt_delivered))
-	return flt(
+	uncovered = (
 		flt(so_qty)
 		- max(flt(production_plan_qty), delivered_outside_bwrt + flt(production_open))
 		- flt(bwrt_open)
-		- flt(bwrt_delivered),
-		6,
+		- flt(bwrt_delivered)
 	)
+	if flt(rejected) > 0:
+		# Rejected steel is rolled again; a line delivered in full needs
+		# nothing more (as the PO Sheet's Pending To Ready).
+		uncovered = min(uncovered + flt(rejected), flt(so_qty) - flt(delivered))
+	return flt(uncovered, 6)
 
 
 def remaining_qty_for_new_production_plan(
@@ -382,6 +393,8 @@ def line_plan_figures(sales_order_item, so_item=None):
 		get_already_reserved_qty(sales_order_item),
 		get_bwrt_delivered_qty(sales_order_item),
 		production_open=get_production_coverage(sales_order_item)[0],
+		# Steel rejected after it was made goes back to the line (team feedback 11, 2.3).
+		rejected=get_rejected_production(sales_order_item).qty,
 	)
 	return frappe._dict(planned=flt(effective_planned, 6), uncovered=uncovered)
 
@@ -403,6 +416,7 @@ def get_remaining_pieces_for_new_production_plan(sales_order_item, so_pieces, pr
 		get_already_reserved_pieces(sales_order_item),
 		get_bwrt_delivered_pieces(sales_order_item),
 		production_open=production_open_pieces(sales_order_item, so_pieces),
+		rejected=get_rejected_production(sales_order_item).pieces,
 	)
 	return float(math.floor(flt(pending) + 0.5))
 
@@ -428,6 +442,13 @@ class CustomProductionPlan(ERPNextProductionPlan):
 	def validate(self):
 		super().validate()
 		self.validate_production_plan()
+
+	def on_cancel(self):
+		super().on_cancel()
+		# For Mill stock reserved from this plan stays with its orders (fb11, C4).
+		from madhav.madhav.utils.for_mill_plan import note_reservations_stay
+
+		note_reservations_stay(self)
 
 	def validate_production_plan(self):
 		for row in self.get("po_items"):  # check correct child table name
