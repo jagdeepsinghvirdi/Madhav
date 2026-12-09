@@ -150,7 +150,13 @@ class TestReturnOnRealData(FrappeTestCase):
 		self.assertAlmostEqual(after["dispatch_weight"], before["dispatch_weight"] - back, places=3)
 		self.assertAlmostEqual(after["after_clr_rejected"], before["after_clr_rejected"] + back, places=3)
 		self.assertEqual(after["qc_rejected_pc"], before["qc_rejected_pc"] + pieces)
-		self.assertEqual(after["pending_ready_pc"], before["pending_ready_pc"] + pieces)
+		if before["pending_ready_pc"] > 0:
+			self.assertEqual(after["pending_ready_pc"], before["pending_ready_pc"] + pieces)
+		else:
+			# Pending To Ready is never below 0 (team feedback 11, 2.1): a line
+			# with more ready than ordered can stay at 0 after the return.
+			self.assertGreaterEqual(after["pending_ready_pc"], 0)
+			self.assertLessEqual(after["pending_ready_pc"], pieces)
 		self.assertGreaterEqual(after["pending_ready_weight"], before["pending_ready_weight"])
 		if before["clearence"] >= back:
 			# The return is not ready to dispatch (it rose by `back` before).
