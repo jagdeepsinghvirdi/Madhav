@@ -349,89 +349,15 @@ doc_events = {
     }
 }
 
-from erpnext.stock.serial_batch_bundle import SerialBatchCreation
-from madhav.madhav.monkey_patch.serial_batch_bundle import create_batch
-SerialBatchCreation.create_batch = create_batch
+# Madhav's patches to ERPNext: applied here (hooks.py import) and again in
+# every request and job, since a worker may never import hooks.py
+# (team feedback 11, 3.1). See madhav/monkey_patches.py.
+from madhav.monkey_patches import apply as _apply_monkey_patches
 
-# Backdated issues must pick up a batch's posted inward rate. Import applies the patch.
-import madhav.madhav.monkey_patch.batch_valuation  # noqa: F401
+_apply_monkey_patches()
 
-import madhav.madhav.monkey_patch.finbyz_trends  # noqa: F401
-
-from erpnext.stock.doctype.stock_reservation_entry import stock_reservation_entry as sre_module
-from madhav.madhav.monkey_patch.stock_reservation_entry import (
-	auto_reserve_serial_and_batch,
-	create_stock_reservation_entries_for_so_items as custom_create_stock_reservation_entries_for_so_items,
-)
-sre_module.StockReservationEntry.auto_reserve_serial_and_batch = auto_reserve_serial_and_batch
-sre_module.create_stock_reservation_entries_for_so_items = (
-	custom_create_stock_reservation_entries_for_so_items
-)
-
-import erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry as sre
-from madhav.madhav.monkey_patch.stock_reservation_entry import (
-    get_sre_reserved_qty_for_items_and_warehouses as custom_func
-)
-
-sre.get_sre_reserved_qty_for_items_and_warehouses = custom_func
-# from erpnext.controllers.buying_controller import BuyingController
-# from madhav.madhav.monkey_patch.buying_controller import update_stock_ledger
-# BuyingController.update_stock_ledger = update_stock_ledger
-
-# from erpnext.controllers.selling_controller import SellingController
-# from madhav.madhav.monkey_patch.selling_controller import update_stock_ledger
-# SellingController.update_stock_ledger = update_stock_ledger
-
-from erpnext.controllers.selling_controller import SellingController
-from madhav.madhav.monkey_patch.selling_controller import (
-	update_stock_reservation_entries as madhav_update_stock_reservation_entries,
-)
-
-SellingController.update_stock_reservation_entries = madhav_update_stock_reservation_entries
-
-# Close a Sales Order with reserved stock: unreserve it and move it to
-# For Mill (EXTRA) instead of refusing (team feedback 3, 21 Nov 2026).
-from erpnext.selling.doctype.sales_order.sales_order import SalesOrder
-from madhav.madhav.utils.close_sales_order import (
-	validate_no_reserved_stock as madhav_validate_no_reserved_stock,
-)
-
-SalesOrder.validate_no_reserved_stock = madhav_validate_no_reserved_stock
-
-from erpnext.stock.doctype.delivery_note.delivery_note import DeliveryNote
-from madhav.madhav.monkey_patch.delivery_note import (
-	validate_against_stock_reservation_entries as madhav_validate_against_stock_reservation_entries,
-)
-
-DeliveryNote.validate_against_stock_reservation_entries = (
-	madhav_validate_against_stock_reservation_entries
-)
-
-# from erpnext.controllers.selling_controller import SellingController
-# from madhav.madhav.monkey_patch.selling_controller import get_sle_for_source_warehouse
-# SellingController.get_sle_for_source_warehouse = get_sle_for_source_warehouse
-
-# from erpnext.controllers.selling_controller import SellingController
-# from madhav.madhav.monkey_patch.selling_controller import get_sle_for_target_warehouse
-# SellingController.get_sle_for_target_warehouse = get_sle_for_target_warehouse
-
-# from erpnext.controllers.selling_controller import SellingController
-# from madhav.madhav.monkey_patch.selling_controller import get_item_list
-# SellingController.get_item_list = get_item_list
-
-# from erpnext.controllers.stock_controller import StockController
-# from madhav.madhav.monkey_patch.stock_controller import get_sl_entries
-# StockController.get_sl_entries = get_sl_entries
-
-
-from erpnext.controllers import item_variant
-from madhav.api import custom_make_variant_item_code
-item_variant.make_variant_item_code = custom_make_variant_item_code
-
-import erpnext.manufacturing.doctype.blanket_order.blanket_order as bo
-from madhav.madhav.override.blanket_order import validate_against_blanket_order
-
-bo.validate_against_blanket_order = validate_against_blanket_order
+before_request = ["madhav.monkey_patches.apply"]
+before_job = ["madhav.monkey_patches.apply"]
 
 # Scheduled Tasks
 # ---------------
