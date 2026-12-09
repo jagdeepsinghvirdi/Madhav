@@ -842,6 +842,15 @@ class FinishWorkOrder(Document):
         item = so_items[0]
         so_detail = item.name
 
+        # Team feedback 11, 1.3 (sheet 9 T3): on an F/L / T/L line the
+        # order's own production is reserved only inside the range.
+        from madhav.madhav.utils.assorted_length import production_skip_message
+
+        skip = production_skip_message(so_detail, batch_no=batch_no, length=length, item_code=item_code)
+        if skip:
+            frappe.msgprint(skip, title=frappe._("Reservation Skipped"), indicator="orange")
+            return
+
         # Point 1: length must be within SO length_size ± 2.
         validate_length_for_so_reservation(
             so_detail,

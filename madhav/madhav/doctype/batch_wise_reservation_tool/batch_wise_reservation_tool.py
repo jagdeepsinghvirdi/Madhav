@@ -561,14 +561,14 @@ def get_auto_reserve_length_window(sales_order_item):
 	order's own production (Finish Work Order / Stock Transfer).
 
 	Team feedback 9 (4 Dec 2026), Q9-1b: the exact ordered length, like the
-	Reserve button; any length on an F/L or T/L line (min/max None). Since
-	1 Oct every own-production reservation with a single length was exact.
+	Reserve button; no exact length on an F/L or T/L line (min/max None):
+	there only bars inside the range are reserved (team feedback 11, 1.3:
+	assorted_length.production_skip_message). Since 1 Oct every
+	own-production reservation with a single length was exact.
 	Party Transfer keeps get_so_length_window (± 2 m).
 	"""
-	from madhav.madhav.monkey_patch.stock_reservation_entry import (
-		EXACT_LENGTH_TOLERANCE,
-		line_takes_any_length,
-	)
+	from madhav.madhav.monkey_patch.stock_reservation_entry import EXACT_LENGTH_TOLERANCE
+	from madhav.madhav.utils.assorted_length import is_assorted
 
 	if not sales_order_item or not frappe.db.has_column("Sales Order Item", "length_size"):
 		return None, None, 0
@@ -576,7 +576,7 @@ def get_auto_reserve_length_window(sales_order_item):
 		"Sales Order Item", sales_order_item, ["length_size", "assorted_length"], as_dict=True
 	) or frappe._dict()
 	so_length = flt(line.get("length_size"))
-	if so_length <= 0 or line_takes_any_length(line.get("assorted_length")):
+	if so_length <= 0 or is_assorted(line.get("assorted_length")):
 		return None, None, so_length
 	return so_length - EXACT_LENGTH_TOLERANCE, so_length + EXACT_LENGTH_TOLERANCE, so_length
 
@@ -759,6 +759,16 @@ class BatchWiseReservationTool(Document):
 	def validate(self):
 		self._validate_reservation_within_batch()
 		self._validate_pieces_match_qty()
+		self._validate_assorted_lengths()
+
+	def _validate_assorted_lengths(self):
+		"""Team feedback 11, 1.3: on an F/L / T/L order line only batches
+		inside its range (F/L 10-12 m, T/L 5-7 m) can be reserved."""
+		from madhav.madhav.utils.assorted_length import throw_if_out_of_range
+
+		for row in self.get("reservation_batches") or []:
+			if row.sales_order_item:
+				throw_if_out_of_range(row.sales_order_item, batch_no=row.batch_no, length=row.length, row_idx=row.idx)
 
 	def _validate_pieces_match_qty(self):
 		"""BWRT 3: a staged row's pieces and qty must agree, whichever one
@@ -1280,6 +1290,11 @@ def add_to_reservation_batches(
 	doc = frappe.get_doc("Batch Wise Reservation Tool", docname)
 	if doc.docstatus != 0:
 		frappe.throw(frappe._("Cannot modify a submitted or cancelled document."))
+
+	# Team feedback 11, 1.3: F/L / T/L lines take only lengths inside the range.
+	from madhav.madhav.utils.assorted_length import throw_if_out_of_range
+
+	throw_if_out_of_range(sales_order_item, batch_no=batch_no, length=length)
 
 	for row in doc.get("reservation_batches"):
 		if row.batch_no == batch_no and row.sales_order_item == sales_order_item:

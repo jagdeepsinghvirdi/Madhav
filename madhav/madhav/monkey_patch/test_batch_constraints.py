@@ -45,10 +45,11 @@ class TestBatchConstraints(FrappeTestCase):
 		c = self._constraints(12.0, {"LINE-1": {"picked_batches": {"B1": 1.5}}})
 		self.assertEqual(c.picked_batches, {"B1": 1.5})
 
-	def test_assorted_line_takes_any_length(self):
-		for assorted in ("F/L", "T/L", " f/l "):
-			c = self._constraints(12.0, assorted=assorted)
-			self.assertEqual((c.min_length, c.max_length, c.any_length), (None, None, 1))
+	def test_assorted_line_gets_its_range_and_takes_nothing_by_itself(self):
+		# Team feedback 11, 1.3 (was: any length, oldest first).
+		for assorted, bounds in (("F/L", (10.0, 12.0)), ("T/L", (5.0, 7.0)), (" f/l ", (10.0, 12.0))):
+			c = self._constraints(11.0, assorted=assorted)
+			self.assertEqual((c.min_length, c.max_length, c.pick_only), bounds + (1,))
 
 	def test_r_l_line_keeps_its_length(self):
 		c = self._constraints(12.0, assorted="R/L")
@@ -57,7 +58,7 @@ class TestBatchConstraints(FrappeTestCase):
 	def test_line_without_length_has_no_window(self):
 		c = self._constraints(0)
 		self.assertEqual((c.min_length, c.max_length), (None, None))
-		self.assertFalse(c.get("any_length"))
+		self.assertFalse(c.get("pick_only"))
 
 	def test_reservation_tool_is_not_filtered(self):
 		c = sre_patch._get_batch_constraints("Sales Order", "LINE-1", "FG000873", "Batch Wise Reservation Tool")
