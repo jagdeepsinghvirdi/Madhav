@@ -89,7 +89,8 @@ class TestClose(unittest.TestCase):
 		self.assertEqual(se, "MUST26-1")
 		docs["SRE-1"].cancel.assert_called_once()
 		self.assertNotIn("SRE-2", docs)
-		leftover.assert_called_once_with("SRE-2")
+		leftover.assert_called_once()
+		self.assertEqual(leftover.call_args.args, ("SRE-2",))
 		move.assert_called_once()
 
 	def test_close_logs_what_it_released(self):

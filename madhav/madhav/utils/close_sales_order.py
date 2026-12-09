@@ -274,7 +274,9 @@ def release_and_move_on_close(so):
 			sre.flags.ignore_permissions = True
 			sre.cancel()
 		else:
-			released.append(_release_leftover_on_sre(r.name))
+			# Partly delivered: keep what was delivered (its Delivery Notes link to it, so it
+			# cannot be cancelled) and the bars that went with it; the rest is released.
+			released.append(_release_leftover_on_sre(r.name, keep=_delivered_part(r.name)))
 	log_releases(released, "Sales Order", so.name, ORDER_CLOSED)
 
 	se_name = _move_to_for_mill(so, plan) if plan.moves else None
@@ -306,6 +308,24 @@ def release_and_move_on_close(so):
 	return se_name
 
 
+def _delivered_part(sre_name):
+	"""{batch entry: (delivered qty, bars delivered)} of a partly delivered reservation. The bars
+	left are those that move to For Mill (EXTRA), so if the note is cancelled after the order is
+	re-opened, the reservation holds the returned bars with their own count (9 Dec 2026)."""
+	keep = {}
+	for e in frappe.get_all(
+		"Serial and Batch Entry",
+		filters={"parent": sre_name, "parenttype": "Stock Reservation Entry"},
+		fields=["name", "qty", "delivered_qty", "pieces"],
+	):
+		open_qty = flt(e.qty) - flt(e.delivered_qty)
+		if open_qty <= QTY_EPSILON or not flt(e.qty):
+			continue
+		open_pieces = cint(round(flt(e.pieces) * open_qty / flt(e.qty)))
+		keep[e.name] = (flt(e.delivered_qty), max(0, cint(flt(e.pieces)) - open_pieces))
+	return keep
+
+
 def _move_to_for_mill(so, plan):
 	se = frappe.new_doc("Stock Entry")
 	se.stock_entry_type = "Material Transfer"
@@ -319,7 +339,17 @@ def _move_to_for_mill(so, plan):
 		se.sales_order_no = so.name
 	se.remarks = _("Reserved stock of Sales Order {0}, released when the order was closed.").format(so.name)
 	branch = so.get("branch")
-	cost_center = so.get("cost_center")
+	cost_center = so.get("cost_center") or next(
+		(i.get("cost_center") for i in (so.get("items") or []) if i.get("cost_center")), None
+	)
+	if not cost_center or not branch:
+		# MU-SO26-00459 (9 Dec 2026) has no cost center, and ERPNext refuses a move without one.
+		# Use those of the entry that made the batch, as a move to QC does.
+		from madhav.madhav.utils.qc_line import move_dimensions
+
+		batch_cost_center, batch_branch = move_dimensions(so.company, plan.moves[0].batch_no)
+		cost_center = cost_center or batch_cost_center
+		branch = branch or batch_branch
 	for m in plan.moves:
 		row = {
 			"item_code": m.item_code,
@@ -443,6 +473,7 @@ def update_status(status, name):
 
 	if status != "Closed":
 		return erpnext_update_status(status, name)
+	apply_close_patch()
 	return _retry_on_deadlock(erpnext_update_status, status, name)
 
 
@@ -455,4 +486,17 @@ def close_or_unclose_sales_orders(names, status):
 
 	if status != "Closed":
 		return erpnext_close_or_unclose(names, status)
+	apply_close_patch()
 	return _retry_on_deadlock(erpnext_close_or_unclose, names, status)
+
+
+# --- Close always goes through Madhav's release (9 Dec 2026) ----------------------------
+# MU-SO26-00459 on live got ERPNext's "has reserved stock. Unreserve it before closing." The
+# patch in hooks.py is applied only when a process imports hooks.py, and a web worker does that
+# only when the hooks cache is empty; a worker started later reads the hooks from the cache and
+# runs ERPNext's own check. Close and the list's Close come here first, so set it here too.
+def apply_close_patch():
+	from erpnext.selling.doctype.sales_order.sales_order import SalesOrder
+
+	if SalesOrder.validate_no_reserved_stock is not validate_no_reserved_stock:
+		SalesOrder.validate_no_reserved_stock = validate_no_reserved_stock
