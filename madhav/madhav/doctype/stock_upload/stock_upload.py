@@ -15,11 +15,14 @@ their stock report (Excel / CSV). On Submit:
    reservation tool;
 3. what does not match a line, or does not fit, comes in to For Mill instead,
    free, and the row says why;
-4. a row reserved on an order line with Quality Required (a QC line) then
-   moves to the line's Quality Inspection warehouse by one Material Transfer
-   and is reserved there: a QC hold, as the Batch Wise Reservation Tool makes
-   (MAD-147, the team's rule of 3 Dec 2026: every reservation on a QC line
-   goes to QC first). A row already in a QC warehouse is held where it is.
+4. a row for an order line with Quality Required (a QC line) then moves to
+   the line's Quality Inspection warehouse by one Material Transfer and is
+   held there for the line, without a reservation (MAD-147, the team's rule
+   of 3 Dec 2026: every reservation on a QC line goes to QC first; MAD-134:
+   it is reserved only after QC acceptance). The Stock Transfer that accepts
+   it reserves it for the line, as for the Batch Wise Reservation Tool. A row
+   that comes straight into a QC warehouse is held there by the Material
+   Receipt itself (QC Route For = the upload).
 
 Nothing else changes: Material Receipts, batches and the reservation tool
 work as before. Cancel takes the reservations, the move to QC and the stock
@@ -386,10 +389,13 @@ class StockUpload(Document):
 					row.sales_order_item, self.company))
 			return
 		if qc_warehouse == row.warehouse:
-			row.result += " " + _("QC line: held in {0} (Under Inspection) until a Stock Transfer accepts it.").format(qc_warehouse)
+			row.result += " " + _(
+				"QC line: held in {0} (Under Inspection); reserved for the line only when a Stock Transfer accepts it."
+			).format(qc_warehouse)
 		else:
 			row.result += " " + _(
-				"QC line: goes on to Quality Inspection ({0}) and is held there (Under Inspection) until a Stock Transfer accepts it."
+				"QC line: goes on to Quality Inspection ({0}) and is held there (Under Inspection); "
+				"reserved for the line only when a Stock Transfer accepts it."
 			).format(qc_warehouse)
 
 	def _row_error(self, row, assorted_options):
@@ -513,6 +519,7 @@ class StockUpload(Document):
 	# ------------------------------------------------------------------
 	def on_submit(self):
 		se, parts = self._make_stock_entry()
+		self._mark_receipt_as_qc_hold(se, parts)
 		se.insert()
 		se.submit()
 		self.db_set("stock_entry", se.name)
@@ -535,10 +542,13 @@ class StockUpload(Document):
 			if kind == "reserve":
 				to_reserve.append((row, batch_no))
 
-		# QC lines (MAD-147): the reserved part moves on to Quality Inspection
-		# and is reserved there, as the reservation tool does.
+		# QC lines (MAD-147, MAD-134): the reserved part moves on to Quality
+		# Inspection and is held there for the line; a Stock Transfer that
+		# accepts it reserves it, as for the reservation tool.
 		held_in = self._move_qc_rows(se, to_reserve)
 		for row, batch_no in to_reserve:
+			if held_in.get(row.name):
+				continue
 			BatchWiseReservationTool.create_fg_stock_reservation(
 				tool,
 				item_code=row.item_code,
@@ -563,12 +573,14 @@ class StockUpload(Document):
 			)
 			frappe.db.set_value("Stock Upload Item", row.name, "stock_reservation_entry", sre, update_modified=False)
 
-		if self._qc_move:
+		if held_in:
 			frappe.msgprint(
 				_(
-					"Rows for order lines with QC were moved to Quality Inspection and reserved there: {0}. "
-					"They are Under Inspection until a Stock Transfer accepts or rejects them."
-				).format(frappe.utils.get_link_to_form("Stock Entry", self._qc_move)),
+					"Rows for order lines with QC are in Quality Inspection{0}. They are Under Inspection "
+					"and are reserved for their order line only when a Stock Transfer accepts them to Finished Goods."
+				).format(
+					" (" + frappe.utils.get_link_to_form("Stock Entry", self._qc_move) + ")" if self._qc_move else ""
+				),
 				title=_("Sent to Quality Inspection"),
 				indicator="blue",
 			)
@@ -577,11 +589,24 @@ class StockUpload(Document):
 			frappe.msgprint("<br>".join(tool._reservation_warnings), title=_("Reserved less than planned"), indicator="orange")
 		self._summary_message()
 
+	def _mark_receipt_as_qc_hold(self, se, parts):
+		"""A row for a QC line that comes straight into a QC warehouse has no
+		move to QC: the Material Receipt holds it (QC Route For = this upload,
+		no row: its batch names the row)."""
+		if not se.meta.has_field("qc_for_doctype"):
+			return
+		for row, kind in parts.values():
+			if kind == "reserve" and self._qc_warehouse(row) == row.warehouse:
+				se.qc_for_doctype = self.doctype
+				se.qc_for_name = self.name
+				se.qc_for_detail = None
+				return
+
 	def _move_qc_rows(self, receipt, to_reserve):
 		"""Move the reserved part of rows on QC lines to their QC warehouse
 		(one Material Transfer, QC Route For = this upload, at the receipt's
-		date and time). Returns {row name: warehouse to reserve in} for rows on
-		QC lines; a row already in a QC warehouse stays where it is."""
+		date and time). Returns {row name: QC warehouse it is held in} for rows
+		on QC lines; a row already in a QC warehouse stays where it is."""
 		from madhav.madhav.utils.qc_line import move_to_qc, qc_warehouse_for_line
 
 		self._qc_move = None

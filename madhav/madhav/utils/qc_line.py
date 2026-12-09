@@ -44,6 +44,13 @@ counts for the line wherever a reservation would (the tool's limits and the
 order's 20 %, planning, the PO Sheet), and no other flow may take it out of
 QC (``validate_held_stock_not_taken``). Holds made before this change are
 reservations in QC and keep working as before.
+
+Stock Upload follows the same rule (MAD-147 with MAD-134): a row on a QC line
+is held by the upload's Material Transfer to QC, or by its Material Receipt
+when the row comes straight into a QC warehouse. Both carry QC Route For =
+the upload, without a row (one entry serves many rows); the row is the
+upload row with the entry's batch, as the QC Pending Clearance report reads
+it.
 """
 
 from collections import defaultdict
@@ -60,7 +67,7 @@ HOLD_DOCTYPE = "Stock Reservation Entry"
 # MAD-134: sources whose move to QC is the hold itself (no reservation until
 # a Stock Transfer accepts it). A Stock Transfer row of such a hold has the
 # Material Transfer to QC as its source document.
-PENDING_HOLD_SOURCES = ("Batch Wise Reservation Tool", "Party Transfer")
+PENDING_HOLD_SOURCES = ("Batch Wise Reservation Tool", "Party Transfer", "Stock Upload")
 MOVE_DOCTYPE = "Stock Entry"
 
 QTY_EPSILON = 0.0005
@@ -274,6 +281,8 @@ def cancel_qc_moves(qc_for_doctype, qc_for_name):
 
 	for name in qc_moves_of(qc_for_doctype, qc_for_name):
 		se = frappe.get_doc("Stock Entry", name)
+		if se.purpose != "Material Transfer":
+			continue  # a Stock Upload's Material Receipt into QC: the upload cancels it
 		_cancel_psles_for_voucher(name)
 		se.flags.ignore_permissions = True
 		se.flags.ignore_links = True
@@ -571,7 +580,7 @@ def validate_delivery_not_under_inspection(doc, method=None):
 
 def pending_holds(sales_order=None, sales_order_items=None, warehouse=None, batch_nos=None,
 		stock_entries=None, include_closed=False):
-	"""Stock the tool or a Party Transfer moved to QC for a QC order line,
+	"""Stock the tool, a Party Transfer or a Stock Upload moved to QC for a QC order line,
 	without a reservation: one row per move, with what Stock Transfers have
 	accepted or rejected of it and what is still Under Inspection (open_qty,
 	open_pieces). Fully decided moves only with include_closed.
@@ -584,8 +593,11 @@ def pending_holds(sales_order=None, sales_order_items=None, warehouse=None, batc
 	qc_whs = qc_warehouses()
 	if not qc_whs:
 		return []
-	so_sql = "coalesce(sbr.sales_order, pt.to_sales_order)"
-	line_sql = "coalesce(sbr.sales_order_item, pt.to_sales_order_item)"
+	so_sql = "coalesce(sbr.sales_order, pt.to_sales_order, sui.sales_order)"
+	line_sql = "coalesce(sbr.sales_order_item, pt.to_sales_order_item, sui.sales_order_item)"
+	# The document row the hold is for: a Stock Upload's entry names no row,
+	# its batch does (one batch per upload row).
+	detail_sql = "coalesce(se.qc_for_detail, sui.name)"
 	conditions = []
 	params = {"sources": PENDING_HOLD_SOURCES, "qc_whs": tuple(qc_whs)}
 	for value, sql, key in (
@@ -614,7 +626,7 @@ def pending_holds(sales_order=None, sales_order_items=None, warehouse=None, batc
 	rows = frappe.db.sql(
 		f"""
 		select se.name as stock_entry, se.company, se.posting_date, se.qc_for_doctype, se.qc_for_name,
-			se.qc_for_detail, sed.item_code, sed.batch_no, sed.t_warehouse as warehouse, sed.qty,
+			{detail_sql} as qc_for_detail, sed.item_code, sed.batch_no, sed.t_warehouse as warehouse, sed.qty,
 			ifnull(sed.pieces, 0) as pieces, ifnull(sed.average_length, 0) as length,
 			ifnull(sed.section_weight, 0) as section_weight, sed.stock_uom,
 			{so_sql} as sales_order, {line_sql} as sales_order_item, {tolerance} as is_tolerance
@@ -624,6 +636,10 @@ def pending_holds(sales_order=None, sales_order_items=None, warehouse=None, batc
 			on se.qc_for_doctype = 'Batch Wise Reservation Tool' and sbr.name = se.qc_for_detail
 		left join `tabParty Transfer` pt
 			on se.qc_for_doctype = 'Party Transfer' and pt.name = se.qc_for_name
+		left join `tabStock Upload Item` sui
+			on se.qc_for_doctype = 'Stock Upload' and sui.parent = se.qc_for_name
+				and sui.batch_no = sed.batch_no and sui.item_code = sed.item_code
+				and (ifnull(se.qc_for_detail, '') = '' or sui.name = se.qc_for_detail)
 		where se.docstatus = 1
 			and se.qc_for_doctype in %(sources)s
 			and sed.t_warehouse in %(qc_whs)s
@@ -631,7 +647,7 @@ def pending_holds(sales_order=None, sales_order_items=None, warehouse=None, batc
 				select 1 from `tabStock Reservation Entry` sre
 				where sre.from_voucher_type = se.qc_for_doctype
 					and sre.from_voucher_no = se.qc_for_name
-					and sre.from_voucher_detail_no = se.qc_for_detail
+					and sre.from_voucher_detail_no = {detail_sql}
 					and sre.warehouse = sed.t_warehouse
 					and sre.docstatus > 0
 			)
