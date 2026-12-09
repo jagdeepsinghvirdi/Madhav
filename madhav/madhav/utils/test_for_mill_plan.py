@@ -271,7 +271,11 @@ class TestForMillOnQcLine(ForMillCase):
 
 		res = self.reserve(1)
 		qi = qc_line.qc_warehouse_for_line(COMPANY, self.line.name)
+		# MAD-134 (fb11/reserve-qc): no reservation until QC accepts; the
+		# stock is moved to Quality Inspection and held there for the line.
 		sres = [s for s in reservations(self.line.name) if s.from_voucher_no == res.tools[0]]
-		self.assertEqual([s.warehouse for s in sres], [qi])
-		self.assertTrue(qc_line.is_hold(frappe.get_doc("Stock Reservation Entry", sres[0].name)))
-		self.assertEqual(len(qc_line.qc_moves_of("Batch Wise Reservation Tool", res.tools[0])), 1)
+		self.assertEqual(sres, [])
+		moves = qc_line.qc_moves_of("Batch Wise Reservation Tool", res.tools[0])
+		self.assertEqual(len(moves), 1)
+		targets = frappe.get_all("Stock Entry Detail", filters={"parent": moves[0]}, pluck="t_warehouse")
+		self.assertEqual(set(targets), {qi})
