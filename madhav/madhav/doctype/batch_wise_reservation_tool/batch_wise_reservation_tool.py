@@ -521,7 +521,9 @@ def get_so_line_allowance(
 	line_remaining = floor_qty(
 		remaining_qty_within_production_plan_bucket(
 			pending_stock_qty,
-			so_item.get("production_plan_qty"),
+			# Production Plan "For Mill Stock" (team feedback 11, C4): the planner
+			# covers part of what the new plan would roll, not only earlier plans.
+			0 if frappe.flags.get("reserve_outside_plan_bucket") else so_item.get("production_plan_qty"),
 			base_reserved,
 			already_staged_qty=already_staged_qty,
 		),

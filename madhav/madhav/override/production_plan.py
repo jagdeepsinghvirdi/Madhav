@@ -443,6 +443,13 @@ class CustomProductionPlan(ERPNextProductionPlan):
 		super().validate()
 		self.validate_production_plan()
 
+	def on_cancel(self):
+		super().on_cancel()
+		# For Mill stock reserved from this plan stays with its orders (fb11, C4).
+		from madhav.madhav.utils.for_mill_plan import note_reservations_stay
+
+		note_reservations_stay(self)
+
 	def validate_production_plan(self):
 		for row in self.get("po_items"):  # check correct child table name
 			if isinstance(row.length, str):

@@ -267,3 +267,168 @@ function madhav_set_sales_order_query(frm) {
 		},
 	}));
 }
+
+// Team feedback 11, C4 (MAD-177): For Mill stock that fits each plan row.
+// The planner ticks batches and pieces; only what is ticked is reserved for
+// the row's order line (Batch Wise Reservation Tool), then the plan rows are
+// worked out again. No automatic rule, nothing reserved without a tick.
+frappe.ui.form.on("Production Plan", {
+	refresh(frm) {
+		const has_rows = (frm.doc.po_items || []).some((r) => r.sales_order_item);
+		if (frm.doc.docstatus === 0 && !frm.is_new() && has_rows) {
+			frm.add_custom_button(__("For Mill Stock"), () => madhav_for_mill_stock(frm));
+		}
+	},
+});
+
+function madhav_for_mill_stock(frm) {
+	if (frm.is_dirty()) {
+		frappe.msgprint(__("Save the plan first."));
+		return;
+	}
+	frappe.call({
+		method: "madhav.madhav.utils.for_mill_plan.get_for_mill_stock",
+		args: { production_plan: frm.doc.name },
+		freeze: true,
+		callback: (r) => {
+			const data = r.message || {};
+			const rows = (data.rows || []).filter((row) => (row.batches || []).length);
+			if (!rows.length) {
+				frappe.msgprint(__("No free stock in {0} fits the rows of this plan (same item, the order's length or longer).",
+					[frappe.utils.escape_html(data.warehouse || "For Mill")]));
+				return;
+			}
+			madhav_for_mill_dialog(frm, data.warehouse, rows);
+		},
+	});
+}
+
+function madhav_for_mill_dialog(frm, warehouse, rows) {
+	const esc = frappe.utils.escape_html;
+	const fmt = (v) => format_number(flt(v), null, 3);
+	const qty_of = (b, pcs) => {
+		pcs = cint(pcs);
+		if (pcs <= 0) return 0;
+		if (pcs >= cint(b.pieces)) return flt(b.qty);
+		return Math.floor((flt(b.qty) * pcs / cint(b.pieces)) * 1000) / 1000;
+	};
+	const length_of = (row) => (row.assorted_length ? esc(row.assorted_length)
+		: (flt(row.length_size) > 0 ? `${fmt(row.length_size)} m` : __("any length")));
+
+	const body = rows.map((row, ri) => {
+		const lines = row.batches.map((b, bi) => `
+			<tr>
+				<td><input type="checkbox" class="madhav-fm-pick" data-row="${ri}" data-batch="${bi}"></td>
+				<td>${esc(b.batch_no)}</td>
+				<td>${fmt(b.length)} m${b.longer ? ` <span class="text-warning" title="${__("Longer: to be cut")}">*</span>` : ""}</td>
+				<td class="text-right">${cint(b.pieces)}</td>
+				<td class="text-right">${fmt(b.qty)}</td>
+				<td class="text-right">${b.age_days == null ? "" : cint(b.age_days)}</td>
+				<td><input type="number" min="1" step="1" max="${cint(b.pieces)}" class="form-control input-xs madhav-fm-pcs"
+					data-row="${ri}" data-batch="${bi}" value="" placeholder="0" style="width:80px"></td>
+			</tr>`).join("");
+		return `
+			<div style="margin-bottom:16px">
+				<p><b>${__("Row")} #${cint(row.idx)}: ${esc(row.item_code)}</b>, ${length_of(row)},
+					${esc(row.sales_order)} ${esc(row.customer_name || "")}.
+					${__("Plan")}: <b>${fmt(row.planned_qty)} t / ${cint(row.pieces)} ${__("pcs")}</b>.
+					${__("Ticked")}: <b class="madhav-fm-total" data-row="${ri}">0 ${__("pcs")}, 0 t</b></p>
+				<table class="table table-bordered table-sm">
+					<thead><tr>
+						<th></th><th>${__("Batch")}</th><th>${__("Length")}</th>
+						<th class="text-right">${__("Free Pcs")}</th><th class="text-right">${__("Qty")}</th>
+						<th class="text-right">${__("Age (days)")}</th><th>${__("Pieces to Reserve")}</th>
+					</tr></thead>
+					<tbody>${lines}</tbody>
+				</table>
+			</div>`;
+	}).join("");
+
+	const collect = () => {
+		const picks = [];
+		const totals = rows.map(() => ({ pcs: 0, qty: 0 }));
+		d.$wrapper.find(".madhav-fm-pick:checked").each(function () {
+			const ri = cint($(this).attr("data-row"));
+			const bi = cint($(this).attr("data-batch"));
+			const b = rows[ri].batches[bi];
+			const pcs = cint(d.$wrapper.find(`.madhav-fm-pcs[data-row="${ri}"][data-batch="${bi}"]`).val());
+			if (pcs <= 0) return;
+			totals[ri].pcs += pcs;
+			totals[ri].qty += qty_of(b, pcs);
+			picks.push({ row: rows[ri].row, batch_no: b.batch_no, pieces: pcs });
+		});
+		return { picks, totals };
+	};
+
+	const d = new frappe.ui.Dialog({
+		title: __("For Mill Stock"),
+		size: "extra-large",
+		fields: [{ fieldtype: "HTML", fieldname: "info" }],
+		primary_action_label: __("Reserve Ticked"),
+		primary_action: () => {
+			const { picks } = collect();
+			if (!picks.length) {
+				frappe.msgprint(__("Tick a batch and enter the pieces to reserve."));
+				return;
+			}
+			frappe.call({
+				method: "madhav.madhav.utils.for_mill_plan.reserve_for_mill_stock",
+				args: { production_plan: frm.doc.name, selections: picks },
+				freeze: true,
+				freeze_message: __("Reserving..."),
+				callback: (r) => {
+					d.hide();
+					madhav_for_mill_result(r.message || {});
+					frm.reload_doc();
+				},
+			});
+		},
+	});
+	d.fields_dict.info.$wrapper.html(`
+		<p>${__("Free batches in {0} of each row's item, at the order's length or longer (* longer: to be cut). Tick the batches and enter the pieces to reserve for the row's order. Nothing is reserved without a tick.", [esc(warehouse)])}</p>
+		${body}
+		<p class="text-muted">${__("The plan rows are then worked out again, so the plan rolls only what is still needed.")}</p>`);
+	d.$wrapper.on("change input", ".madhav-fm-pick, .madhav-fm-pcs", function () {
+		const ri = $(this).attr("data-row");
+		const bi = $(this).attr("data-batch");
+		const $pick = d.$wrapper.find(`.madhav-fm-pick[data-row="${ri}"][data-batch="${bi}"]`);
+		const $pcs = d.$wrapper.find(`.madhav-fm-pcs[data-row="${ri}"][data-batch="${bi}"]`);
+		if ($(this).hasClass("madhav-fm-pcs")) {
+			$pick.prop("checked", cint($pcs.val()) > 0);
+		} else if ($pick.prop("checked") && !cint($pcs.val())) {
+			// Ticking a batch offers all its free pieces; change them if needed.
+			$pcs.val(cint(rows[cint(ri)].batches[cint(bi)].pieces));
+		}
+		const { totals } = collect();
+		totals.forEach((t, i) => {
+			const over = cint(rows[i].pieces) > 0 && t.pcs > cint(rows[i].pieces);
+			d.$wrapper.find(`.madhav-fm-total[data-row="${i}"]`)
+				.text(`${t.pcs} ${__("pcs")}, ${fmt(t.qty)} t`).css("color", over ? "var(--red-500)" : "");
+		});
+	});
+	d.show();
+}
+
+function madhav_for_mill_result(res) {
+	const esc = frappe.utils.escape_html;
+	const fmt = (v) => format_number(flt(v), null, 3);
+	const tools = (res.tools || []).map((t) =>
+		`<a href="/app/batch-wise-reservation-tool/${encodeURIComponent(t)}">${esc(t)}</a>`).join(", ");
+	const rows = (res.changes || []).map((c) => `
+		<tr><td>#${cint(c.idx)}</td><td>${esc(c.item_code)}</td><td>${esc(c.sales_order)}</td>
+			<td class="text-right">${fmt(c.qty_before)} t / ${cint(c.pieces_before)}</td>
+			<td class="text-right">${c.removed ? __("taken off the plan") : `${fmt(c.qty_after)} t / ${cint(c.pieces_after)}`}</td></tr>`).join("");
+	frappe.msgprint({
+		title: __("For Mill Stock Reserved"),
+		indicator: "green",
+		message: `<p>${__("Reserved with {0}.", [tools])}</p>
+			<table class="table table-bordered table-sm">
+				<thead><tr><th>${__("Row")}</th><th>${__("Item")}</th><th>${__("Sales Order")}</th>
+					<th class="text-right">${__("Plan before (t / pcs)")}</th><th class="text-right">${__("Plan now (t / pcs)")}</th></tr></thead>
+				<tbody>${rows}</tbody>
+			</table>
+			${(res.changes || []).some((c) => c.longer && !c.removed)
+				? `<p class="text-muted">${__("Longer bars weigh more than the pieces they give, so the plan's weight dropped by more than those pieces weigh. Check the planned qty.")}</p>`
+				: ""}`,
+	});
+}
