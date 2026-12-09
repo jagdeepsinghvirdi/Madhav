@@ -253,6 +253,22 @@ class PoSheetBulk:
 		self._holds_of_line = defaultdict(list)
 		for r in _get_all("Stock Reservation Entry", "name", hold_names, None, ["name", "voucher_detail_no"]):
 			self._holds_of_line[r.voucher_detail_no].append(r.name)
+		# MAD-134: stock held in QC for a line without a reservation (its move
+		# to QC is the hold). Counted like a hold in QC: Reserved and Under
+		# Inspection; what Stock Transfers rejected of it is QC Rejected.
+		from madhav.madhav.utils.qc_line import pending_holds
+
+		self._held = defaultdict(list)
+		for h in pending_holds(sales_order_items=line_names, include_closed=True):
+			self._holds_of_line[h.sales_order_item].append(h.stock_entry)
+			self._hold_transfers[h.stock_entry] = [
+				r for r in self._transfers.get((h.item_code, h.stock_entry), ()) if (r.batch or "") == (h.batch_no or "")
+			]
+			if h.open_qty > 0:
+				self._held[h.sales_order_item].append(frappe._dict(
+					name=h.stock_entry, reserved_qty=h.open_qty, delivered_qty=0, pieces=float(h.open_pieces),
+					warehouse=h.warehouse, from_voucher_type=h.qc_for_doctype,
+				))
 
 		# Own production a Party Transfer gave to another order.
 		self._given = defaultdict(list)
@@ -275,6 +291,11 @@ class PoSheetBulk:
 	def hold_transfers(self, line):
 		"""Stock Transfer rows that accepted or rejected the line's QC holds."""
 		return [r for h in self._holds_of_line.get(line, ()) for r in self._hold_transfers.get(h, ())]
+
+	def held(self, line):
+		"""Stock held in QC for the line, not reserved yet (MAD-134), as
+		reservation-like rows for reservation_split."""
+		return self._held.get(line, [])
 
 	def given_away(self, line):
 		return self._given.get(line, [])

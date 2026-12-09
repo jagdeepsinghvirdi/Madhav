@@ -1113,7 +1113,9 @@ def _build_rows(sales_orders, filters, bulk):
             # of Ready and must be made again (added before clamping at 0, so
             # 10 ordered, 12 made, 3 rejected leaves 1).
             line_qc = cint(soi.get("quality_required"))
-            reserved, reserved_in_qc = reservation_split(sre_rows, bulk.qc_warehouses, bulk.rejected_warehouses)
+            reserved, reserved_in_qc = reservation_split(
+                list(sre_rows) + bulk.held(soi.name), bulk.qc_warehouses, bulk.rejected_warehouses
+            )
             hold_rejected = transfer_split(
                 bulk.hold_transfers(soi.name), bulk.qc_warehouses, bulk.rejected_warehouses
             )[1]

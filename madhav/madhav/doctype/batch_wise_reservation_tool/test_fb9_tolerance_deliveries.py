@@ -49,7 +49,8 @@ class _FakeSql:
 class TestToleranceCountsDeliveries(FrappeTestCase):
 	def _used(self, **kw):
 		with patch.object(bwrt.frappe.db, "sql", side_effect=_FakeSql(**kw)), \
-			patch.object(bwrt.frappe.db, "has_column", return_value=True):
+			patch.object(bwrt.frappe.db, "has_column", return_value=True), \
+			patch.object(bwrt, "_held", return_value=0), patch.object(bwrt, "held_by_line", return_value={}):
 			return round(bwrt.get_consumed_tolerance_qty("SO-1"), 3)
 
 	def test_unreserved_over_delivery_counts(self):

@@ -130,7 +130,8 @@ class TestOwnLineReservationIsNotFree(FrappeTestCase):
 			frappe._dict(batch_no="B1", voucher_detail_no="LINE-A", qty=1.0, delivered_qty=0, pieces=10),
 			frappe._dict(batch_no="B1", voucher_detail_no="LINE-B", qty=0.5, delivered_qty=0, pieces=5),
 		]
-		with patch.object(st_module.frappe.db, "sql", return_value=rows):
+		with patch.object(st_module.frappe.db, "sql", return_value=rows), \
+			patch("madhav.madhav.utils.qc_line.held_batch_map", return_value={}):
 			return st_module.get_reserved_batch_map(WH, ["B1"], own_lines)
 
 	def test_other_lines_still_count(self):

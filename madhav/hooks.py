@@ -202,6 +202,8 @@ doc_events = {
             "madhav.madhav.utils.repack_batches.release_reservations_for_repack",
             # ...then a Repack may only take free stock (team feedback 3)
             "madhav.madhav.utils.repack_batches.validate_repack_reserved_stock",
+            # MAD-134: stock held in QC for an order line leaves QC only by Stock Transfer
+            "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
         ],
         "validate": "madhav.doc_events.stock_entry.validate",
         "before_cancel": "madhav.doc_events.stock_entry.cancel_linked_psles",
@@ -296,6 +298,8 @@ doc_events = {
             "madhav.doc_events.delivery_note.validate",
             # Team feedback 7, Q5: no delivery of stock under inspection.
             "madhav.madhav.utils.qc_line.validate_delivery_not_under_inspection",
+            # MAD-134: nor of stock held in QC for another order line.
+            "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
         ],
         "before_submit":"madhav.doc_events.delivery_note.before_submit",
         "before_cancel": "madhav.doc_events.delivery_note.before_cancel",
