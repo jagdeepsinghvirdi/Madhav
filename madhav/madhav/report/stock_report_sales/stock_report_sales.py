@@ -180,13 +180,22 @@ def split_batch(stock_qty, stock_pieces, reservations):
 
 	Reservations never take more than is there (oldest data can hold more than
 	the batch); what is left is free stock.
+
+	Pieces are the batch's own (piece ledger), as on the batch and the PO
+	Sheet: a reservation that holds the rest of the batch's weight holds the
+	rest of its bars. Its own count can be a bar off, worked out from weight
+	when it was made (team feedback 11, 1.6, MU-SO26-00011: MUBT-12665 has
+	100 bars, its reservation says 99, the report showed 99).
 	"""
 	slices, qty_left, pcs_left = [], flt(stock_qty), cint(stock_pieces)
 	for r in reservations:
 		qty = min(flt(r.left_qty), qty_left)
 		if qty <= EPS:
 			continue
-		pcs = min(cint(r.left_pieces), max(pcs_left, 0))
+		if qty_left - qty <= EPS:
+			pcs = max(pcs_left, 0)
+		else:
+			pcs = min(cint(r.left_pieces), max(pcs_left, 0))
 		slices.append((r, qty, pcs))
 		qty_left -= qty
 		pcs_left -= pcs
