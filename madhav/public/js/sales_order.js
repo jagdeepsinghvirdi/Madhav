@@ -375,10 +375,12 @@ frappe.ui.form.on('Sales Order', {
 
                 if (data.items && data.items.length > 0) {
                     // Team feedback 9 (4 Dec 2026), point 1: Reserve takes only
-                    // the exact ordered length (any length on F/L / T/L). When
-                    // that is not enough, the user ticks batches of other
-                    // lengths; nothing else is taken. Closing the list or
-                    // "Only exact length" reserves just the exact length.
+                    // the exact ordered length. When that is not enough, the
+                    // user ticks batches of other lengths; nothing else is
+                    // taken. Closing the list or "Only exact length" reserves
+                    // just the exact length. Team feedback 11, 1.3: an F/L /
+                    // T/L line takes nothing by itself; the list opens with the
+                    // batches inside its range (F/L 10-12 m, T/L 5-7 m).
                     const reserve = (picks) => {
                         const items = data.items.map((row) =>
                             Object.assign({}, row, {
@@ -416,7 +418,16 @@ frappe.ui.form.on('Sales Order', {
                                 reserve({});
                                 return;
                             }
-                            madhav_pick_other_lengths(ask, reserve);
+                            // F/L / T/L rows with nothing ticked reserve nothing: when
+                            // that leaves no row at all, don't call the server.
+                            const pick_only = (r.message || []).filter((row) => cint(row.pick_only))
+                                .map((row) => row.sales_order_item);
+                            madhav_pick_other_lengths(ask, (picks) => {
+                                const left = data.items.filter((row) => !pick_only.includes(row.sales_order_item)
+                                    || (picks[row.sales_order_item] || []).length);
+                                if (!left.length) return;
+                                reserve(picks);
+                            });
                         },
                     });
                 } else {
@@ -704,6 +715,8 @@ function madhav_pieces_to_reserve(item, unreserved_qty) {
 // ticks the ones the customer approved and can change the pieces.
 // on_done(picks) with picks = {sales_order_item: [{batch_no, pieces}]};
 // "Only exact length" or closing the box gives {}.
+// Team feedback 11, 1.3: rows with pick_only (F/L / T/L lines) list only the
+// batches inside the range and nothing is taken unless ticked.
 function madhav_pick_other_lengths(rows, on_done) {
     const esc = frappe.utils.escape_html;
     const fmt = (v) => format_number(flt(v), null, 3);
@@ -734,12 +747,17 @@ function madhav_pick_other_lengths(rows, on_done) {
                     data-row="${ri}" data-batch="${bi}" value="${b.pieces == null ? "" : cint(b.pieces)}"
                     ${b.pieces == null ? "disabled" : ""} style="width:80px"></td>
             </tr>`).join("");
+        const head = cint(row.pick_only)
+            ? `${esc(row.assorted_length || "")} (${esc(row.range_text || "")}).
+                    ${__("Nothing is reserved by itself: tick the batches to reserve.")}
+                    ${__("Needed")}: <b>${fmt(row.shortfall)} ${uom}</b>.`
+            : `${fmt(row.length_size)} m.
+                    ${__("Exact length taken")}: <b>${fmt(row.inside_qty)} ${uom}</b>.
+                    ${__("Still needed")}: <b>${fmt(row.shortfall)} ${uom}</b>.`;
         return `
             <div class="madhav-pick-row" style="margin-bottom:16px">
                 <p><b>${__("Row")} #${cint(row.idx)}: ${esc(row.item_code)}</b> ${esc(row.item_name || "")},
-                    ${fmt(row.length_size)} m.
-                    ${__("Exact length taken")}: <b>${fmt(row.inside_qty)} ${uom}</b>.
-                    ${__("Still needed")}: <b>${fmt(row.shortfall)} ${uom}</b>.
+                    ${head}
                     ${__("Ticked")}: <b class="madhav-picked" data-row="${ri}">0</b> ${uom}</p>
                 <table class="table table-bordered table-sm">
                     <thead><tr>
@@ -780,11 +798,13 @@ function madhav_pick_other_lengths(rows, on_done) {
         });
     };
 
+    const any_pick_only = rows.some((row) => cint(row.pick_only));
+    const all_pick_only = rows.every((row) => cint(row.pick_only));
     const d = new frappe.ui.Dialog({
-        title: __("Not enough stock of the exact length"),
+        title: all_pick_only ? __("Pick the batches to reserve") : __("Not enough stock of the exact length"),
         size: "extra-large",
         fields: [{ fieldtype: "HTML", fieldname: "info" }],
-        primary_action_label: __("Reserve ticked batches too"),
+        primary_action_label: all_pick_only ? __("Reserve ticked batches") : __("Reserve ticked batches too"),
         primary_action: () => {
             const { picks, totals } = collect();
             const over = rows.findIndex((row, ri) => totals[ri] > flt(row.shortfall) + 0.0005);
@@ -797,17 +817,24 @@ function madhav_pick_other_lengths(rows, on_done) {
             d.hide();
             on_done(picks);
         },
-        secondary_action_label: __("Only exact length"),
+        secondary_action_label: all_pick_only ? __("Cancel") : __("Only exact length"),
         secondary_action: () => {
             answered = true;
             d.hide();
             on_done({});
         },
     });
+    const intro = all_pick_only
+        ? __("F/L and T/L lines take nothing by themselves. Only batches inside the line's range are listed. Tick the batches to reserve; you can change the pieces.")
+        : __("Reserve takes only stock of the ordered length. Tick the batches of other lengths the customer accepted; you can change the pieces. Nothing else is taken.")
+            + (any_pick_only ? " " + __("F/L and T/L lines take nothing by themselves: only batches inside their range are listed.") : "");
+    const outro = all_pick_only
+        ? __("Cancel, or closing this box, reserves nothing on these lines.")
+        : __("Only exact length, or closing this box, reserves just the stock of the ordered length.");
     d.fields_dict.info.$wrapper.html(`
-        <p>${__("Reserve takes only stock of the ordered length. Tick the batches of other lengths the customer accepted; you can change the pieces. Nothing else is taken.")}</p>
+        <p>${intro}</p>
         ${body}
-        <p class="text-muted">${__("Only exact length, or closing this box, reserves just the stock of the ordered length.")}</p>`);
+        <p class="text-muted">${outro}</p>`);
     d.$wrapper.on("change input", ".madhav-pick, .madhav-pick-pcs", function () {
         if ($(this).hasClass("madhav-pick-pcs") && cint($(this).val()) > 0) {
             d.$wrapper.find(`.madhav-pick[data-row="${$(this).attr("data-row")}"][data-batch="${$(this).attr("data-batch")}"]`)

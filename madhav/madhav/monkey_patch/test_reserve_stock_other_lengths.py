@@ -9,8 +9,11 @@ reserving the stock. No auto-selection of ±2 m." On demo, MU-SO26-00668 (5.62 m
 got 5.15 m and 10.5 m bars.
 
 - Reserve takes only batches of the exact ordered length, oldest first
-  (production date, then creation). F/L and T/L lines take any length,
-  oldest first (Q9-1a).
+  (production date, then creation).
+- Team feedback 11, 1.3 (8 Dec 2026): F/L (10-12 m) and T/L (5-7 m) lines
+  take nothing by themselves; the list opens with the batches inside the
+  range only, and a batch outside it is refused (was: any length, oldest
+  first; MU-SO26-00671 got a 3.555 m batch on an F/L line).
 - When that doesn't cover the line, the preview lists every free batch of the
   item at other lengths; the user ticks some and can change the pieces
   (``picked_batches`` on the row). Nothing else is taken.
@@ -54,7 +57,9 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		fl = frappe.db.sql(
 			f"""select soi.name, soi.parent, soi.item_code, soi.warehouse, soi.idx
 			from `tabSales Order Item` soi join tabItem i on i.name = soi.item_code
+			join `tabSales Order` so on so.name = soi.parent
 			where soi.docstatus = 1 and soi.assorted_length = 'F/L' and i.has_batch_no = 1 {no_qc}
+				and so.status not in ('Closed', 'Completed', 'On Hold')
 			order by soi.creation desc limit 1""",
 			as_dict=True,
 		)
@@ -182,12 +187,69 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		real = self.batch("B", 12.0, "2026-11-20", 2.0)
 		self.assertEqual(self.picked_order(3.0), [(real, 2.0)])
 
-	def test_assorted_line_takes_any_length_oldest_first(self):
+	# -- F/L and T/L lines (team feedback 11, 1.3) -------------------------------
+
+	def fl(self):
 		if not self.fl_line:
-			self.skipTest("no F/L batch line on this site")
-		old = self.batch("A", 7.0, "2026-09-01", 1.0, item=self.fl_line.item_code)
-		new = self.batch("B", 12.0, "2026-11-01", 1.0, item=self.fl_line.item_code)
-		self.assertEqual(self.picked_order(1.5, line=self.fl_line), [(old, 1.0), (new, 0.5)])
+			self.skipTest("no open F/L batch line on this site")
+		return self.fl_line
+
+	def test_assorted_line_takes_nothing_by_itself(self):
+		line = self.fl()
+		self.batch("A", 7.0, "2026-09-01", 1.0, item=line.item_code)
+		self.batch("B", 11.0, "2026-10-01", 1.0, item=line.item_code)
+		self.batch("C", 12.0, "2026-11-01", 1.0, item=line.item_code)
+		self.assertEqual(self.picked_order(1.5, line=line), [])
+
+	def test_assorted_line_takes_the_ticked_batch_inside_the_range(self):
+		line = self.fl()
+		self.batch("A", 11.0, "2026-09-01", 1.0, item=line.item_code)
+		ticked = self.batch("B", 10.27, "2026-11-01", 2.0, item=line.item_code)
+		self.assertEqual(self.picked_order(1.5, picked={ticked: 1.5}, line=line), [(ticked, 1.5)])
+
+	def test_assorted_line_refuses_a_batch_outside_the_range(self):
+		# MU-SO26-00671 (F/L) got MUBT batches of 10.27, 10.27, 11.75 and 3.555 m.
+		line = self.fl()
+		short = self.batch("A", 3.555, "2026-09-01", 2.0, item=line.item_code)
+		with self.assertRaises(frappe.ValidationError) as caught:
+			self.create([self.row(1.0, line=line, picked_batches=[{"batch_no": short, "qty": 1.0}])])
+		message = str(caught.exception)
+		for part in (short, "3.555 m", "F/L", "10 to 12 m"):
+			self.assertIn(part, message)
+
+	def test_assorted_line_refuses_just_past_the_range(self):
+		line = self.fl()
+		past = self.batch("A", 12.001, "2026-09-01", 2.0, item=line.item_code)
+		with self.assertRaises(frappe.ValidationError):
+			self.picked_order(1.0, picked={past: 1.0}, line=line)
+
+	def test_assorted_line_ticked_pieces_reserve_whole_bars(self):
+		line = self.fl()
+		b = self.batch("A", 10.0, "2026-09-01", 5.0, pieces=10, batch_qty=5.0, item=line.item_code)
+		_result, calls = self.create([self.row(3.0, line=line, picked_batches=[{"batch_no": b, "pieces": 4}])])
+		rows, ranges = calls[0]
+		self.assertAlmostEqual(flt(rows[0]["qty_to_reserve"]), 2.0, places=3)
+		self.assertEqual(ranges[line.name]["picked_batches"], {b: 2.0})
+
+	def test_assorted_line_more_ticked_than_needed_is_refused(self):
+		line = self.fl()
+		b = self.batch("A", 12.0, "2026-09-01", 5.0, pieces=10, batch_qty=5.0, item=line.item_code)
+		with self.assertRaises(frappe.ValidationError):
+			self.create([self.row(3.0, line=line, picked_batches=[{"batch_no": b, "pieces": 10}])])
+
+	def test_assorted_line_no_tick_reserves_nothing(self):
+		line = self.fl()
+		self.batch("A", 11.0, "2026-09-01", 5.0, item=line.item_code)
+		result, calls = self.create([self.row(3.0, line=line)])
+		self.assertEqual((calls, result.get("status")), ([], "no_eligible_items"))
+		self.assertIn("Tick the batches", result["filtered_out"][0]["message"])
+
+	def test_assorted_line_without_stock_in_range_says_so(self):
+		line = self.fl()
+		self.batch("A", 3.555, "2026-09-01", 5.0, item=line.item_code)
+		result, calls = self.create([self.row(3.0, line=line)])
+		self.assertEqual(calls, [])
+		self.assertIn("inside F/L (10 to 12 m)", result["filtered_out"][0]["message"])
 
 	# -- the Reserve button --------------------------------------------------------
 
@@ -288,16 +350,49 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		(p,) = self.preview(self.row(3.0))
 		self.assertEqual((p.needs_pick, p.other_batches), (0, []))
 
-	def test_preview_assorted_line_needs_no_ticks(self):
-		if not self.fl_line:
-			self.skipTest("no F/L batch line on this site")
-		self.batch("A", 7.0, "2026-09-01", 1.0, item=self.fl_line.item_code)
-		self.batch("B", 12.0, "2026-11-01", 1.0, item=self.fl_line.item_code)
+	def preview_fl(self, qty, assorted="F/L"):
+		line = self.fl()
+		if assorted != "F/L":
+			frappe.db.set_value("Sales Order Item", line.name, "assorted_length", assorted, update_modified=False)
 		with self.mocked():
-			(p,) = sre_patch.preview_reservation_rows(
-				frappe._dict(name=self.fl_line.parent), [self.row(3.0, line=self.fl_line)]
-			)
-		self.assertEqual((p.any_length, p.inside_qty, p.needs_pick), (1, 2.0, 0))
+			(p,) = sre_patch.preview_reservation_rows(frappe._dict(name=line.parent), [self.row(qty, line=line)])
+		return p
+
+	def test_preview_assorted_line_opens_the_list_with_the_range_only(self):
+		# Boundaries included: 10 and 12 listed; 9.999, 12.001 and 3.555 not.
+		item = self.fl().item_code
+		self.batch("A", 12.0, "2026-11-01", 1.0, item=item)
+		self.batch("B", 10.0, "2026-09-01", 1.0, item=item)
+		self.batch("C", 12.001, "2026-08-01", 1.0, item=item)
+		self.batch("D", 9.999, "2026-08-01", 1.0, item=item)
+		self.batch("E", 3.555, "2026-08-01", 1.0, item=item)
+		p = self.preview_fl(1.5)
+		self.assertEqual((p.pick_only, p.needs_pick, p.inside_qty, p.shortfall), (1, 1, 0.0, 1.5))
+		self.assertEqual([b.batch_no for b in p.other_batches], [PFX + "B", PFX + "A"])
+		self.assertEqual(p.range_text, "10 to 12 m")
+
+	def test_preview_assorted_line_lists_even_when_stock_covers_it(self):
+		# Nothing is taken by itself, however much stock there is.
+		self.batch("A", 11.0, "2026-09-01", 50.0, item=self.fl().item_code)
+		p = self.preview_fl(1.0)
+		self.assertEqual((p.needs_pick, p.inside_qty, len(p.other_batches)), (1, 0.0, 1))
+
+	def test_preview_t_l_line_lists_5_to_7_m(self):
+		item = self.fl().item_code
+		self.batch("A", 5.0, "2026-09-01", 1.0, item=item)
+		self.batch("B", 7.0, "2026-10-01", 1.0, item=item)
+		self.batch("C", 7.001, "2026-08-01", 1.0, item=item)
+		self.batch("D", 4.999, "2026-08-01", 1.0, item=item)
+		self.batch("E", 11.0, "2026-08-01", 1.0, item=item)
+		p = self.preview_fl(1.5, assorted="T/L")
+		self.assertEqual([b.batch_no for b in p.other_batches], [PFX + "A", PFX + "B"])
+		self.assertEqual(p.range_text, "5 to 7 m")
+
+	def test_preview_assorted_line_leaves_out_crumbs(self):
+		item = self.fl().item_code
+		self.batch("A", 11.0, "2026-09-01", 0.002, pieces=10, batch_qty=10, item=item)
+		p = self.preview_fl(1.0)
+		self.assertEqual((p.needs_pick, p.other_batches), (0, []))
 
 	def test_preview_refuses_a_line_of_another_order(self):
 		with self.assertRaises(frappe.ValidationError):
