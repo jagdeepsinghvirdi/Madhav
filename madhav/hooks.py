@@ -279,6 +279,10 @@ doc_events = {
             # Team answer D2 (sheet 8, 5 Dec): scrap invoices take the scrap out of stock.
             "madhav.doc_events.sales_invoice.scrap_takes_stock",
         ],
+        "validate": [
+            # Audit 12 Dec (gap 1): no direct invoice while a Delivery Note waits to be billed.
+            "madhav.doc_events.sales_invoice.refuse_direct_invoice_when_note_waits",
+        ],
     },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
