@@ -2830,46 +2830,6 @@ def _expand_entries_within_live_stock(item, batch_entries, originals, target_qty
     return desired
 
 
-def _fit_pieces_to_batch_stock(item, batch_entries, piece_alloc, weights):
-    """Keep each batch's share of the row's pieces within the bars it has.
-
-    A share above a batch's bars moves to the next batch with bars to spare
-    (entries are oldest first), so the row total stays the same. Only when no
-    batch has room does a share stay too big; the piece check after it then
-    stops the note instead of leaving a negative bar balance.
-    """
-    if not cint(frappe.get_cached_value("Item", item.item_code, "required_stock_in_pieces")):
-        return piece_alloc
-    alloc = [cint(p) for p in piece_alloc]
-    room = {}
-    for entry in batch_entries:
-        warehouse = getattr(entry, "warehouse", None) or item.warehouse
-        key = (entry.batch_no, warehouse)
-        if key not in room:
-            room[key] = max(0, cint(_batch_available_pieces_for_row(
-                frappe._dict(item_code=item.item_code, warehouse=warehouse), entry.batch_no
-            )))
-    keys = [(e.batch_no, getattr(e, "warehouse", None) or item.warehouse) for e in batch_entries]
-    over = 0
-    for i, key in enumerate(keys):
-        take = min(alloc[i], room[key])
-        over += alloc[i] - take
-        alloc[i] = take
-        room[key] -= take
-    for i, key in enumerate(keys):
-        if over <= 0:
-            break
-        if flt(weights[i]) <= 0:
-            continue
-        extra = min(over, room[key])
-        alloc[i] += extra
-        room[key] -= extra
-        over -= extra
-    if over > 0 and alloc:
-        alloc[-1] += over
-    return alloc
-
-
 def update_bundle_to_invoice_qty(item, invoice_qty, qty, deliver_as_qty, already_claimed=None):
     if not deliver_as_qty:
         return
@@ -2940,18 +2900,7 @@ def update_bundle_to_invoice_qty(item, invoice_qty, qty, deliver_as_qty, already
         item_pieces = 0
 
     if item_pieces > 0 and target_qty > 0:
-        stored = [stored_entry_pieces(entry) for entry in batch_entries]
-        if item_pieces == sum(stored) and all(
-            (stored[i] > 0) == (desired[i] > 0) for i in range(len(batch_entries))
-        ):
-            # Team feedback 11, 2.2: the same bars at the billed weight. Each
-            # batch keeps its own count; sharing the row's pieces out by weight
-            # gave MUBT-14991 99 of its 98 bars (balance -1).
-            piece_alloc = stored
-        else:
-            piece_alloc = _fit_pieces_to_batch_stock(
-                item, batch_entries, distribute_integer_pieces(item_pieces, desired), desired
-            )
+        piece_alloc = distribute_integer_pieces(item_pieces, desired)
     else:
         piece_alloc = []
         for i, entry in enumerate(batch_entries):
@@ -3148,10 +3097,6 @@ def before_submit(self, method):
             _apply_direct_batch_delivery_dimensions(i)
 
         _register_dn_row_batch_claims(claimed, i)
-
-    # Team feedback 11, 2.2: the billed weight above can share the bars out
-    # again; check them once more so no batch is left below 0 bars.
-    _validate_piece_availability(self)
 
     cancel_stock_reservations_from_so(self)
     create_stock_reconciliation(self)
