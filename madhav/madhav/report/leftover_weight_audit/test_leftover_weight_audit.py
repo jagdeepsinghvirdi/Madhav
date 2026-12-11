@@ -32,9 +32,11 @@ class TestLeftoverWeightAudit(FrappeTestCase):
 		self.assertTrue(all(r["batch_no"] and r["delivery_note"] for r in rows))
 
 	def test_reservation_released_is_weight_before_minus_now(self):
-		rows = run(event="Reservation released")
+		# A release made by a Delivery Note: the go-live cleanup's releases
+		# (12 Dec 2026, reason Cleanup) have no note.
+		rows = [r for r in run(event="Reservation released") if r.get("delivery_note")]
 		if not rows:
-			self.skipTest("no reservation releases on this site")
+			self.skipTest("no reservation releases by a Delivery Note on this site")
 		r = rows[0]
 		sre = frappe.db.get_value("Stock Reservation Entry", r["voucher_no"], ["voucher_no", "warehouse"], as_dict=True)
 		self.assertEqual((r["sales_order"], r["warehouse"]), (sre.voucher_no, sre.warehouse))
