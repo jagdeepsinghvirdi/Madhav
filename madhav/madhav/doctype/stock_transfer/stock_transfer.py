@@ -463,6 +463,8 @@ class StockTransfer(Document):
                         row.customer_po_no = so.po_no
 
     def before_submit(self):
+        # MAD-199: what the order lines still had to plan, before the move.
+        self._plan_before = self.lines_left_to_plan(self.rejected_order_lines())
         # Holds data collected while creating the Stock Entry so on_submit
         # can create the Stock Reservation Entries afterwards.
         # Build + validate reservation candidates BEFORE creating the Stock
@@ -678,6 +680,100 @@ class StockTransfer(Document):
             )
 
         self.accept_qc_holds()
+        self.notify_back_to_production_plan()
+
+    # ------------------------------------------------------------------
+    # Rejected steel back to the Production Plan (team feedback 12, MAD-199)
+    # ------------------------------------------------------------------
+
+    def rejected_order_lines(self):
+        """Order lines this transfer may give back to the Production Plan: rows
+        sent to a rejected warehouse that are the line's own production (its
+        Work Order's Manufacture entry, as production_demand counts rejected
+        production, MAD-200) or stock held in QC for the line. The message
+        shows only if what the line has left to plan really goes up."""
+        lines = set()
+        for row in self.transfer_item or []:
+            target = row.target_warehouse or self.target_warehouse
+            if not target or not frappe.db.get_value("Warehouse", target, "is_rejected_warehouse"):
+                continue
+            if row.source_document_type == HOLD_SOURCE and row.source_document_name:
+                line = frappe.db.get_value(HOLD_SOURCE, row.source_document_name, "voucher_detail_no")
+            elif self.pending_hold_of(row):
+                # Stock moved to QC for the line (MAD-134).
+                line = self.pending_hold_of(row).sales_order_item
+            elif row.source_document_type == "Stock Entry" and row.source_document_name:
+                line = frappe.db.sql(
+                    """select wo.sales_order_item from `tabStock Entry` se
+                    join `tabWork Order` wo on wo.name = se.work_order
+                        and ifnull(wo.production_plan_sub_assembly_item, '') = ''
+                    where se.name = %s and se.docstatus = 1 and se.purpose = 'Manufacture'
+                        and wo.production_item = %s""",
+                    (row.source_document_name, row.item_code),
+                )
+                line = line[0][0] if line else None
+            else:
+                line = None
+            if line:
+                lines.add(line)
+        return lines
+
+    def lines_left_to_plan(self, lines):
+        """{line: (qty, pieces)} a new Production Plan would still take, for lines of
+        submitted orders that Get Sales Orders lists (not Closed or Completed)."""
+        from madhav.madhav.override.production_plan import (
+            get_remaining_pieces_for_new_production_plan,
+            get_remaining_unreserved_stock_qty,
+        )
+
+        out = {}
+        for line in lines:
+            soi = frappe.db.sql(
+                """select soi.parent, soi.idx, soi.item_code, soi.pieces, soi.production_plan_pieces
+                from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
+                where soi.name = %s and so.docstatus = 1 and so.status not in ('Closed', 'Completed')""",
+                line, as_dict=True,
+            )
+            if not soi:
+                continue
+            soi = soi[0]
+            out[line] = frappe._dict(
+                sales_order=soi.parent, idx=soi.idx, item_code=soi.item_code,
+                qty=get_remaining_unreserved_stock_qty(line),
+                pieces=get_remaining_pieces_for_new_production_plan(line, soi.pieces, soi.production_plan_pieces),
+            )
+        return out
+
+    def back_to_production_plan(self):
+        """[(line figures, qty, pieces)] that this transfer gave back to the plan."""
+        before = getattr(self, "_plan_before", None) or {}
+        after = self.lines_left_to_plan(before.keys())
+        out = []
+        for line, old in before.items():
+            new = after.get(line)
+            if not new:
+                continue
+            qty, pieces = flt(new.qty - old.qty, 3), cint(new.pieces - old.pieces)
+            # The plan lists a line by its qty; the pieces go with it.
+            if qty > 0.0005:
+                out.append((new, qty, max(pieces, 0)))
+        return out
+
+    def notify_back_to_production_plan(self):
+        back = self.back_to_production_plan()
+        if not back:
+            return
+        rows = "".join(
+            "<li>{0} line {1} ({2}): {3} MT, {4} pcs</li>".format(
+                l.sales_order, l.idx, l.item_code, frappe.format(qty, {"fieldtype": "Float", "precision": 3}), pcs)
+            for l, qty, pcs in back
+        )
+        frappe.msgprint(
+            _("This rejected quantity will come back into the Production Plan, to be planned again:")
+            + "<ul>" + rows + "</ul>",
+            title=_("Back to Production Plan"),
+            indicator="blue",
+        )
 
     # ------------------------------------------------------------------
     # QC holds (team feedback 7, Q5)
