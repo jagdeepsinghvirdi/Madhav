@@ -30,3 +30,6 @@ madhav.patches.v1_0.delete_rdst_write_off_drafts
 madhav.patches.v1_0.disable_billet_batches_without_ledger
 madhav.patches.v1_0.selling_rate_lock
 madhav.patches.v1_0.sync_order_po_no_and_dates
+madhav.patches.v1_0.mad151_free_extra_reservations
+madhav.patches.v1_0.mad169_switch_off_imported_batches
+madhav.patches.v1_0.mad170_switch_off_general_ledger_madhav
