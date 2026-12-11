@@ -59,6 +59,7 @@ doctype_js = {
     "Journal Entry": "public/js/journal_entry.js",
     "Purchase Receipt": "public/js/purchase_receipt.js",
     "Stock Reservation Entry": "public/js/stock_reservation_entry.js",
+    "Payment Entry": "public/js/payment_entry.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
@@ -326,8 +327,11 @@ doc_events = {
     },
     "Payment Entry": {
         "validate": "madhav.doc_events.payment_entry.validate_cash_limit",
-        "on_submit": "madhav.doc_events.payment_entry.validate_cash_limit",
-        
+        "on_submit": [
+            "madhav.doc_events.payment_entry.validate_cash_limit",
+            # Audit 12 Dec (gap 4, MAD-160): money left unallocated while invoices are outstanding.
+            "madhav.doc_events.payment_entry.warn_unallocated_receipt",
+        ],
     },
     # "Material Request": {
     #     "on_submit": "madhav.doc_events.material_request.round_off_stock_qty"
