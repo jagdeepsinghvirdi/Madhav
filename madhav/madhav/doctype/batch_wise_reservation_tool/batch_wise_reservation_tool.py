@@ -886,6 +886,9 @@ class BatchWiseReservationTool(Document):
 				from_voucher_detail_no=row.name,
 			)
 
+		if self.flags.from_reserve_button:
+			return  # the Sales Order's Reserve says what happened (qc_line.send_reserve_to_qc)
+
 		if self._qc_moves:
 			frappe.msgprint(
 				frappe._(
