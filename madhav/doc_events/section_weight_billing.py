@@ -37,6 +37,7 @@ from frappe.utils import add_to_date, cint, flt, get_datetime, nowtime
 PRECISION = 3
 UNIT = 10 ** -PRECISION
 SHORTFALL_ATTR = "_madhav_section_weight_shortfall"
+BILLED_ATTR = "_madhav_section_weight_billed"
 
 
 def section_weight_qty(pieces, length, section_weight):
@@ -114,25 +115,35 @@ def bill_section_weight(doc, row, already_claimed=None):
 
 	row.qty = total
 	row.stock_qty = total * flt(row.conversion_factor or 1)
+	setattr(row, BILLED_ATTR, True)
 	setattr(row, SHORTFALL_ATTR, shortfalls or None)
 	return shortfalls or None
 
 
 def top_up_section_weight_rows(doc):
-	"""Before submit, after the note's own Deliver-as-Qty reconciliation: one
-	Stock Reconciliation 10 s before the note for the short batches. Returns
-	its name, or None."""
-	from madhav.doc_events.delivery_note import _release_shortfall_batch_reservations
+	"""Before submit, after the note's own Deliver-as-Qty reconciliation: the
+	note's Total Invoice Qty / Total as per Invoice Qty follow the billed Qty,
+	and one Stock Reconciliation 10 s before the note tops up the short
+	batches. Returns its name, or None."""
+	from madhav.doc_events.delivery_note import (
+		_release_shortfall_batch_reservations,
+		set_invoice_qty_totals,
+	)
 	from madhav.doc_events.leftover_weight import batch_weight
+
+	if any(getattr(row, BILLED_ATTR, False) for row in doc.items):
+		# Set in validate from the reserved weight; the team bills from them.
+		set_invoice_qty_totals(doc)
 
 	short = [(row, getattr(row, SHORTFALL_ATTR, None)) for row in doc.items]
 	short = [(row, s) for row, s in short if s]
 	if not short:
 		return None
 
-	at = frappe.db.get_value("Delivery Note", doc.name, ["posting_date", "posting_time"], as_dict=True)
-	posting_date = at.posting_date if at else doc.posting_date
-	posting_time = at.posting_time if at else (doc.posting_time or nowtime())
+	# The note's own time at this Submit (ERPNext sets it afresh when the
+	# posting time isn't fixed), not the last saved draft's.
+	posting_date = doc.posting_date or frappe.db.get_value("Delivery Note", doc.name, "posting_date")
+	posting_time = doc.posting_time or frappe.db.get_value("Delivery Note", doc.name, "posting_time") or nowtime()
 	before = add_to_date(get_datetime(f"{posting_date} {posting_time}"), seconds=-10)
 
 	sr = frappe.new_doc("Stock Reconciliation")
