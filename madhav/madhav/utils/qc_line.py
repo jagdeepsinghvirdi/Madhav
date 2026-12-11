@@ -28,11 +28,13 @@ Decisions taken here (reported to the team):
   accepted or rejected part of its stock: cancel that Stock Transfer first.
   Cancelled before QC, the stock goes back where it came from.
 
-MAD-147 (9 Dec 2026): a Stock Upload row reserved on a QC line follows the
-same rule (it comes in, then moves to QC and is held there). The Sales
-Order's own Reserve button is refused on a QC line and points to the tool
-(``reserve_button_refusal``): ERPNext's reservation has no document of its
-own that could undo a move to QC.
+Team feedback 12 (10 Dec 2026, MAD-147 / MAD-205): the Sales Order's own
+Reserve (and Reserve Stock on submit) on a QC line sends the stock to QC:
+it picks the batches as Reserve always does, then hands them to a Batch Wise
+Reservation Tool made for it (``send_reserve_to_qc``), which moves them to
+Quality Inspection and holds them there, as below. That tool document is
+what a user cancels to take it back, and what the Stock Transfer reserves
+from when QC accepts. A Stock Upload has no QC step any more.
 
 MAD-134 (team feedback 11, point 1.5, 8 Dec 2026): stock the tool or a Party
 Transfer sends to QC for a QC line is **reserved only after QC acceptance**.
@@ -45,12 +47,10 @@ order's 20 %, planning, the PO Sheet), and no other flow may take it out of
 QC (``validate_held_stock_not_taken``). Holds made before this change are
 reservations in QC and keep working as before.
 
-Stock Upload follows the same rule (MAD-147 with MAD-134): a row on a QC line
-is held by the upload's Material Transfer to QC, or by its Material Receipt
-when the row comes straight into a QC warehouse. Both carry QC Route For =
-the upload, without a row (one entry serves many rows); the row is the
-upload row with the entry's batch, as the QC Pending Clearance report reads
-it.
+Stock Upload holds (MAD-147 with MAD-134, 9 Dec, undone by team feedback 12)
+are still recognised: the upload's Material Transfer to QC, or its Material
+Receipt into a QC warehouse, with QC Route For = the upload and no row; the
+row is the upload row with the entry's batch. No upload makes them now.
 """
 
 from collections import defaultdict
@@ -290,25 +290,98 @@ def cancel_qc_moves(qc_for_doctype, qc_for_name):
 
 
 # ----------------------------------------------------------------------
-# The Sales Order's own Reserve button (MAD-147)
+# The Sales Order's own Reserve button (team feedback 12, MAD-147 / MAD-205)
 # ----------------------------------------------------------------------
 
-def reserve_button_refusal(so_item):
-	"""Why the order's Reserve button may not reserve this line, or None.
-
-	A QC line's reservations go to Quality Inspection first. ERPNext's
-	Reserve makes Stock Reservation Entries with no document of their own:
-	nothing could undo the move to QC when the reservation is taken back
-	(Unreserve cancels the reservation only), or refuse that once a Stock
-	Transfer has accepted the stock. So the line is reserved with the Batch
-	Wise Reservation Tool (or a Stock Upload / Party Transfer), which do.
-	"""
-	if not line_quality_required(so_item.get("name"), so_item.get("parent")):
+def reserve_from_qc_warehouse_refusal(so_item, warehouse):
+	"""Why Reserve can't send this QC line's stock to QC from ``warehouse``,
+	or None: stock already in a Quality Inspection warehouse has no move to
+	QC to hold it for the line (MAD-134, as for the tool)."""
+	if not is_qc_warehouse(warehouse):
 		return None
 	return _(
-		"Row #{0}: {1} has Quality Required. Its stock goes to Quality Inspection before it is reserved, "
-		"which Reserve cannot do. Reserve it with the Batch Wise Reservation Tool."
-	).format(so_item.get("idx"), frappe.bold(so_item.get("item_code")))
+		"Row #{0}: {1} has Quality Required and this stock is in {2}. A line with QC is reserved only "
+		"after QC acceptance: accept the stock by Stock Transfer first, or reserve from another warehouse."
+	).format(so_item.get("idx"), frappe.bold(so_item.get("item_code")), warehouse)
+
+
+def send_reserve_to_qc(sales_order, picks):
+	"""Send the batches Reserve picked for QC lines to Quality Inspection.
+
+	picks: dicts with sales_order_item, item_code, batch_no, qty, pieces,
+	length, section_weight, warehouse (what Reserve would have reserved).
+
+	A Batch Wise Reservation Tool is made for them and submitted: it moves
+	each batch to the line's QC warehouse and holds it there without a
+	reservation (MAD-134); the Stock Transfer that accepts it reserves it,
+	a rejection frees it, and cancelling the tool puts it back. Returns
+	frappe._dict(tool, moves, rows) with rows = what was moved per line.
+	"""
+	from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
+		batch_piece_limit,
+		get_batch_available_qty,
+		pieces_out_of_step,
+	)
+
+	tool = frappe.new_doc("Batch Wise Reservation Tool")
+	tool.company = sales_order.company
+	tool.posting_date = frappe.utils.today()
+	tool.sales_order = sales_order.name
+	tool.customer = sales_order.get("customer")
+	tool.customer_po_no = sales_order.get("po_no")
+	tool.sales_order_date = sales_order.get("transaction_date")
+	tool.warehouse = picks[0]["warehouse"]
+	for p in picks:
+		p = frappe._dict(p)
+		line = frappe.db.get_value(
+			"Sales Order Item", p.sales_order_item, ["qty", "item_name", "assorted_length"], as_dict=True
+		) or frappe._dict()
+		pieces = cint(p.pieces)
+		if p.batch_no and pieces:
+			# Reserve rounds bars from the weight; the tool checks qty and
+			# pieces agree. When they don't, the tool works the pieces out.
+			free = get_batch_available_qty(p.item_code, p.warehouse, p.batch_no)
+			if pieces_out_of_step(p.qty, pieces, free, batch_piece_limit(p.batch_no, free)) is not None:
+				pieces = 0
+		tool.append(
+			"reservation_batches",
+			{
+				"sales_order": sales_order.name,
+				"sales_order_item": p.sales_order_item,
+				"sales_order_item_qty": flt(line.qty),
+				"item_code": p.item_code,
+				"item_name": line.item_name,
+				"batch_no": p.batch_no,
+				"source_warehouse": p.warehouse,
+				"reserved_qty": flt(p.qty, 3),
+				"reserved_pieces": pieces,
+				"length": flt(p.length),
+				"section_weight": flt(p.section_weight),
+				"assorted_length": line.get("assorted_length"),
+				"posting_date": tool.posting_date,
+			},
+		)
+	tool.flags.ignore_permissions = True
+	tool.flags.from_reserve_button = True  # the caller says what happened
+	tool.insert()
+	tool.submit()
+	moves = list(getattr(tool, "_qc_moves", None) or [])
+	rows = frappe.db.sql(
+		"""
+		select sed.item_code, sed.t_warehouse as warehouse, sum(sed.qty) as qty,
+			sum(ifnull(sed.pieces, 0)) as pieces, se.qc_for_detail
+		from `tabStock Entry Detail` sed
+		inner join `tabStock Entry` se on se.name = sed.parent
+		where se.name in %(moves)s
+		group by se.qc_for_detail, sed.item_code, sed.t_warehouse
+		""",
+		{"moves": tuple(moves) or ("",)},
+		as_dict=True,
+	) if moves else []
+	line_of = {r.name: r.sales_order_item for r in tool.reservation_batches}
+	for r in rows:
+		r.sales_order_item = line_of.get(r.qc_for_detail)
+	return frappe._dict(tool=tool.name, moves=moves, rows=rows, warnings=list(getattr(tool, "_reservation_warnings", None) or []))
 
 
 # ----------------------------------------------------------------------
