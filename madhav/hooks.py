@@ -59,6 +59,7 @@ doctype_js = {
     "Journal Entry": "public/js/journal_entry.js",
     "Purchase Receipt": "public/js/purchase_receipt.js",
     "Stock Reservation Entry": "public/js/stock_reservation_entry.js",
+    "Payment Entry": "public/js/payment_entry.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
@@ -279,6 +280,12 @@ doc_events = {
             # Team answer D2 (sheet 8, 5 Dec): scrap invoices take the scrap out of stock.
             "madhav.doc_events.sales_invoice.scrap_takes_stock",
         ],
+        "validate": [
+            # Audit 12 Dec (gap 1): no direct invoice while a Delivery Note waits to be billed.
+            "madhav.doc_events.sales_invoice.refuse_direct_invoice_when_note_waits",
+            # Audit 12 Dec (gap 7): a stock credit note keeps the link to its invoice.
+            "madhav.doc_events.sales_invoice.credit_note_needs_its_invoice",
+        ],
     },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
@@ -320,10 +327,17 @@ doc_events = {
         
     ],
     },
+    "Customer": {
+        # Audit 12 Dec (gap 9): no second active customer with the same GSTIN.
+        "validate": "madhav.doc_events.customer.refuse_duplicate_gstin",
+    },
     "Payment Entry": {
         "validate": "madhav.doc_events.payment_entry.validate_cash_limit",
-        "on_submit": "madhav.doc_events.payment_entry.validate_cash_limit",
-        
+        "on_submit": [
+            "madhav.doc_events.payment_entry.validate_cash_limit",
+            # Audit 12 Dec (gap 4, MAD-160): money left unallocated while invoices are outstanding.
+            "madhav.doc_events.payment_entry.warn_unallocated_receipt",
+        ],
     },
     # "Material Request": {
     #     "on_submit": "madhav.doc_events.material_request.round_off_stock_qty"

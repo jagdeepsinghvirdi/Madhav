@@ -7,10 +7,17 @@ Scrap invoices take the scrap out of stock (team answer D2, sheet 8, 5 Dec 2026)
 Since June, 37 Rolling scrap invoices (372 t) were made without Update Stock and without
 a Delivery Note, so Scrap RD kept growing in the ERP (1,519 t against about 28 t in the yard).
 Every other scrap invoice already used Update Stock from its unit's scrap warehouse.
+
+A direct invoice while a Delivery Note of the same customer and item waits to be billed is
+refused (audit 12 Dec 2026, gap 1), and a stock credit note keeps the link to the invoice it
+corrects (gap 7); Finance Head may go ahead.
 """
+
+import re
 
 import frappe
 from frappe import _
+from frappe.utils import add_days, flt, formatdate, get_link_to_form, getdate, nowdate
 
 SCRAP_ITEM_GROUPS = ("SCRAP",)
 
@@ -79,3 +86,178 @@ def scrap_takes_stock(doc, method=None):
 	for d in scrap_rows:
 		if not d.get("warehouse") and default_wh:
 			d.warehouse = default_wh
+
+
+# ----------------------------------------------------------------------
+# A direct invoice while a Delivery Note waits to be billed (audit 12 Dec 2026, gap 1)
+# ----------------------------------------------------------------------
+
+NOTE_WINDOW_DAYS = 7
+OVERRIDE_ROLE = "Finance Head"  # the role that may change a locked order rate
+
+
+def notes_waiting_to_be_billed(doc):
+	"""Submitted Delivery Notes of the invoice's customer, not Closed and not fully billed,
+	posted within 7 days of the invoice, that have an item of a direct row of this invoice
+	(a row without a Delivery Note) still unbilled. Notes this invoice already bills are left out.
+	Returns [{name, posting_date, items, closed_orders}]."""
+	if doc.get("is_return") or not doc.get("customer"):
+		return []
+	direct = {d.item_code for d in doc.get("items") or [] if d.item_code and not d.get("delivery_note")}
+	if not direct:
+		return []
+	billed_here = {d.delivery_note for d in doc.get("items") or [] if d.get("delivery_note")}
+	posting_date = getdate(doc.get("posting_date") or nowdate())
+	rows = frappe.db.sql(
+		"""select dn.name, dn.posting_date, dni.item_code,
+			if(so.status = 'Closed', so.name, null) as closed_order
+		from `tabDelivery Note` dn
+		join `tabDelivery Note Item` dni on dni.parent = dn.name
+		left join `tabSales Order` so on so.name = dni.against_sales_order
+		where dn.docstatus = 1 and dn.is_return = 0 and dn.status != 'Closed'
+			and dn.per_billed < 100
+			and dn.customer = %(customer)s and dn.company = %(company)s
+			and dn.posting_date between %(from_date)s and %(to_date)s
+			and dni.item_code in %(items)s
+			and (dni.amount = 0 or dni.billed_amt < dni.amount - 0.01)
+		order by dn.posting_date, dn.name""",
+		{
+			"customer": doc.customer,
+			"company": doc.company,
+			"from_date": add_days(posting_date, -NOTE_WINDOW_DAYS),
+			"to_date": add_days(posting_date, NOTE_WINDOW_DAYS),
+			"items": tuple(direct),
+		},
+		as_dict=True,
+	)
+	notes = {}
+	for r in rows:
+		if r.name in billed_here:
+			continue
+		note = notes.setdefault(
+			r.name, frappe._dict(name=r.name, posting_date=r.posting_date, items=[], closed_orders=[])
+		)
+		if r.item_code not in note["items"]:
+			note["items"].append(r.item_code)
+		if r.closed_order and r.closed_order not in note["closed_orders"]:
+			note["closed_orders"].append(r.closed_order)
+	return list(notes.values())
+
+
+def refuse_direct_invoice_when_note_waits(doc, method=None):
+	"""Sales Invoice validate: a row typed without a Delivery Note, for an item the customer has
+	on a Delivery Note still waiting to be billed, is refused. Billing it directly leaves the note
+	"To Bill" for ever and its stock in the ERP (MAD-051). Finance Head may go ahead."""
+	if doc.docstatus != 0:
+		return
+	notes = notes_waiting_to_be_billed(doc)
+	if not notes:
+		return
+	lines = "".join(
+		"<li>{0} ({1}): {2}</li>".format(
+			get_link_to_form("Delivery Note", n.name), formatdate(n.posting_date), ", ".join(n["items"])
+		)
+		for n in notes
+	)
+	message = _(
+		"{0} has a Delivery Note waiting to be billed for the same item:<ul>{1}</ul>"
+		"Make the invoice from the note: open the Delivery Note, then <b>Create &gt; Sales Invoice</b>. "
+		"An invoice typed separately leaves the note To Bill and its stock in the ERP."
+	).format(frappe.bold(doc.customer), lines)
+	closed = sorted({o for n in notes for o in n["closed_orders"]})
+	if closed:
+		# ERPNext makes no invoice from a note whose order is Closed ("Sales Order … is Closed").
+		message += "<br><br>" + _(
+			"Order {0} is Closed: re-open it first (Sales Order &gt; Status &gt; Re-open), "
+			"make the invoice from the note, then close the order again."
+		).format(", ".join(get_link_to_form("Sales Order", o) for o in closed))
+	if OVERRIDE_ROLE in frappe.get_roles():
+		frappe.msgprint(
+			message + "<br><br>" + _("You have {0}, so this invoice is allowed.").format(OVERRIDE_ROLE),
+			title=_("Delivery Note waiting to be billed"),
+			indicator="orange",
+		)
+		return
+	frappe.throw(
+		message + "<br><br>" + _("Only {0} can invoice it directly.").format(OVERRIDE_ROLE),
+		title=_("Delivery Note waiting to be billed"),
+	)
+
+
+# ----------------------------------------------------------------------
+# Credit notes keep the link to the invoice they correct (audit 12 Dec 2026, gap 7)
+# ----------------------------------------------------------------------
+
+INVOICE_NO = re.compile(r"[A-Z0-9]+(?:/[A-Z0-9-]+){2,}")
+
+
+def _stock_items(item_codes):
+	if not item_codes:
+		return set()
+	return set(frappe.get_all("Item", {"name": ["in", list(item_codes)], "is_stock_item": 1}, pluck="name"))
+
+
+def invoices_named_in(text, customer):
+	"""Submitted Sales Invoices of the customer whose number appears in the text."""
+	candidates = set(INVOICE_NO.findall((text or "").upper()))
+	if not candidates:
+		return []
+	return frappe.get_all(
+		"Sales Invoice",
+		{"name": ["in", list(candidates)], "docstatus": 1, "is_return": 0, "customer": customer},
+		pluck="name",
+	)
+
+
+def credit_note_link_problem(doc):
+	"""Why this credit note can't be saved without a link to its invoice, or None.
+
+	* It takes quantity back on a stock item (Update Stock, or a stock-item row with Qty below
+	  0): Return Against is needed.
+	* It changes only the value (every Qty 0) of stock items, a rate-difference note: ERPNext
+	  refuses Return Against on such a note ("Atleast one item should be entered with negative
+	  quantity"), so the Remarks must name the invoice, as the team already writes it
+	  ("Agst Inv No. MU/RM/26-27/3584").
+	Credit notes on non-stock items only (service, job work) are left alone."""
+	if not doc.get("is_return") or doc.get("return_against"):
+		return None
+	rows = [d for d in doc.get("items") or [] if d.item_code]
+	stock = _stock_items({d.item_code for d in rows})
+	stock_rows = [d for d in rows if d.item_code in stock]
+	if not stock_rows:
+		return None
+	items = ", ".join(sorted({d.item_code for d in stock_rows}))
+	if doc.get("update_stock") or any(flt(d.qty) < 0 for d in stock_rows):
+		return _(
+			"This credit note takes back {0} but has no <b>Return Against</b>. Make it from the "
+			"invoice it returns (Sales Invoice &gt; Create &gt; Return / Credit Note), or fill "
+			"Return Against with that invoice."
+		).format(frappe.bold(items))
+	if all(not flt(d.qty) for d in rows) and not invoices_named_in(doc.get("remarks"), doc.customer):
+		return _(
+			"This credit note changes only the value of {0} (Qty 0), so ERPNext can't link it with "
+			"Return Against. Write the invoice it corrects in <b>Remarks</b>, for example "
+			"\"Agst Inv No. MU/RM/26-27/3584\": a submitted invoice of {1}."
+		).format(frappe.bold(items), frappe.bold(doc.customer))
+	return None
+
+
+def credit_note_needs_its_invoice(doc, method=None):
+	"""Sales Invoice validate: a stock credit note keeps the link to its invoice.
+	Finance Head may go ahead."""
+	if doc.docstatus != 0:
+		return
+	problem = credit_note_link_problem(doc)
+	if not problem:
+		return
+	if OVERRIDE_ROLE in frappe.get_roles():
+		frappe.msgprint(
+			problem + "<br><br>" + _("You have {0}, so this credit note is allowed.").format(OVERRIDE_ROLE),
+			title=_("Credit note without its invoice"),
+			indicator="orange",
+		)
+		return
+	frappe.throw(
+		problem + "<br><br>" + _("Only {0} can save it without the invoice.").format(OVERRIDE_ROLE),
+		title=_("Credit note without its invoice"),
+	)
