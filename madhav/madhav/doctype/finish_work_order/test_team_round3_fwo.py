@@ -58,7 +58,7 @@ def _fwo(rows):
 	return doc
 
 
-def _readiness_errors(rows, so_window=(10.0, 14.0, 12.0)):
+def _readiness_errors(rows, so_window=(11.995, 12.005, 12.0)):
 	"""Run validate_stock_readiness in Save (collect) mode; return the errors."""
 	doc = _fwo(rows)
 	doc._set_validation_mode(collect=True)
@@ -79,41 +79,53 @@ def _readiness_errors(rows, so_window=(10.0, 14.0, 12.0)):
 		patch.object(FinishWorkOrder, "_raise_collected_save_errors", return_value=None), \
 		patch.object(fwo_module.frappe, "get_precision", return_value=3), \
 		patch.object(fwo_module.frappe.db, "get_value", side_effect=get_value), \
-		patch(f"{BWRT}.get_so_length_window", return_value=so_window):
+		patch(f"{BWRT}.get_auto_reserve_length_window", return_value=so_window):
 		doc.validate_stock_readiness()
 	return doc.flags.get("fwo_save_errors") or []
 
 
 class TestFwoLengthCheckForQualityRows(FrappeTestCase):
+	"""The row length must be the Sales Order line's (team feedback 9, Q9-1b:
+	exact, was ±2 m); F/L and T/L lines have no length rule."""
+
 	def test_qi_row_outside_window_is_blocked(self):
 		errors = _readiness_errors([_pwo(length_size=6.0)])
-		self.assertTrue(any("outside the allowed range" in e for e in errors), errors)
+		self.assertTrue(any("is not the Sales Order" in e for e in errors), errors)
 
 	def test_qi_row_longer_than_window_is_blocked(self):
 		errors = _readiness_errors([_pwo(length_size=16.5)])
-		self.assertTrue(any("outside the allowed range" in e for e in errors), errors)
+		self.assertTrue(any("is not the Sales Order" in e for e in errors), errors)
+
+	def test_row_within_two_metres_is_now_blocked(self):
+		# 12.5 m for a 12 m line passed the old ±2 m window.
+		errors = _readiness_errors([_pwo(length_size=12.5)])
+		self.assertTrue(any("is not the Sales Order" in e and "Make it unplanned" in e for e in errors), errors)
 
 	def test_row_to_so_warehouse_still_blocked(self):
 		row = _pwo(length_size=6.0, quality_required=0, target_warehouse="Finished Goods RD - MUPL")
 		errors = _readiness_errors([row])
-		self.assertTrue(any("outside the allowed range" in e for e in errors), errors)
+		self.assertTrue(any("is not the Sales Order" in e for e in errors), errors)
 
 	def test_row_inside_window_passes(self):
-		errors = _readiness_errors([_pwo(length_size=12.0), _pwo(idx=6, length_size=10.0)])
-		self.assertFalse(any("allowed range" in e for e in errors), errors)
+		errors = _readiness_errors([_pwo(length_size=12.0), _pwo(idx=6, length_size=12.004)])
+		self.assertFalse(any("is not the Sales Order" in e for e in errors), errors)
 
 	def test_line_without_length_is_not_checked(self):
 		errors = _readiness_errors([_pwo(length_size=6.0)], so_window=(None, None, 0))
-		self.assertFalse(any("allowed range" in e for e in errors), errors)
+		self.assertFalse(any("is not the Sales Order" in e for e in errors), errors)
+
+	def test_assorted_line_is_not_checked(self):
+		errors = _readiness_errors([_pwo(length_size=6.0)], so_window=(None, None, 12.0))
+		self.assertFalse(any("is not the Sales Order" in e for e in errors), errors)
 
 	def test_row_without_sales_order_is_not_checked(self):
 		errors = _readiness_errors([_pwo(sales_order=None, length_size=6.0)])
-		self.assertFalse(any("allowed range" in e for e in errors), errors)
+		self.assertFalse(any("is not the Sales Order" in e for e in errors), errors)
 
 	def test_submit_mode_throws(self):
 		doc = _fwo([_pwo(length_size=6.0)])
 		doc._set_validation_mode(collect=False)
-		with patch(f"{BWRT}.get_so_length_window", return_value=(10.0, 14.0, 12.0)):
+		with patch(f"{BWRT}.get_auto_reserve_length_window", return_value=(11.995, 12.005, 12.0)):
 			with self.assertRaises(frappe.ValidationError):
 				doc._validate_row_length_against_so(doc.pending_work_orders[0], "9dfbiunqvh")
 

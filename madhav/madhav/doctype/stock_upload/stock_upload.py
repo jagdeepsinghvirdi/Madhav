@@ -14,10 +14,20 @@ their stock report (Excel / CSV). On Submit:
    fully delivered only the order's shared 20 % is left, as in the
    reservation tool;
 3. what does not match a line, or does not fit, comes in to For Mill instead,
-   free, and the row says why.
+   free, and the row says why;
+4. a row for an order line with Quality Required (a QC line) then moves to
+   the line's Quality Inspection warehouse by one Material Transfer and is
+   held there for the line, without a reservation (MAD-147, the team's rule
+   of 3 Dec 2026: every reservation on a QC line goes to QC first; MAD-134:
+   it is reserved only after QC acceptance). The Stock Transfer that accepts
+   it reserves it for the line, as for the Batch Wise Reservation Tool. A row
+   that comes straight into a QC warehouse is held there by the Material
+   Receipt itself (QC Route For = the upload).
 
 Nothing else changes: Material Receipts, batches and the reservation tool
-work as before. Cancel takes the reservations and the stock back out.
+work as before. Cancel takes the reservations, the move to QC and the stock
+back out; it is refused once a Stock Transfer has accepted or rejected stock
+the upload sent to QC (cancel that Stock Transfer first), as for the tool.
 """
 
 import re
@@ -255,6 +265,8 @@ class StockUpload(Document):
 	def cancel(self):
 		if len(self.items) <= QUEUE_ABOVE_ROWS:
 			return self._cancel()
+		# Checked here so the refusal shows at once, not in the job.
+		self._throw_if_qc_decided()
 		frappe.msgprint(
 			_("Cancelling in the background. You can leave this page; the form updates when it is done."),
 			indicator="blue", alert=True,
@@ -345,11 +357,49 @@ class StockUpload(Document):
 			else:
 				row.result = _("To For Mill: {0}").format(reason or _("the order cannot take more."))
 
+			if row.reserve_qty > EPS:
+				self._note_qc_route(row)
+
 		self.total_qty = sum(flt(r.qty) for r in self.items)
 		self.reserve_qty = sum(flt(r.reserve_qty) for r in self.items)
 		self.for_mill_qty = sum(flt(r.for_mill_qty) for r in self.items)
 		self.free_qty = sum(flt(r.qty) for r in self.items if not r.sales_order and not (r.result or "").startswith("Error"))
 		self.error_rows = sum(1 for r in self.items if (r.result or "").startswith("Error"))
+
+	def _qc_warehouse(self, row):
+		"""Where a row reserved on a QC line is held: its own warehouse when
+		that is a QC warehouse, else the line's QC warehouse; None for a line
+		without QC. False when the company has no QC warehouse for the line."""
+		from madhav.madhav.utils.qc_line import is_qc_warehouse, line_quality_required, qc_warehouse_for_line
+		from madhav.release_holds import HOLD_QC_STOCK_UPLOAD
+
+		if HOLD_QC_STOCK_UPLOAD:
+			return None  # live release hold (MAD-147): reserved directly, as before
+		if not row.sales_order_item or not line_quality_required(row.sales_order_item, row.sales_order):
+			return None
+		if is_qc_warehouse(row.warehouse):
+			return row.warehouse
+		return qc_warehouse_for_line(self.company, row.sales_order_item, throw=False) or False
+
+	def _note_qc_route(self, row):
+		"""Preview: a row reserved on a QC line says it goes to Quality Inspection."""
+		qc_warehouse = self._qc_warehouse(row)
+		if qc_warehouse is None:
+			return
+		if qc_warehouse is False:
+			row.result = _("Error: {0}").format(
+				_("order line {0} has Quality Required and company {1} has no Quality Inspection warehouse for it.").format(
+					row.sales_order_item, self.company))
+			return
+		if qc_warehouse == row.warehouse:
+			row.result += " " + _(
+				"QC line: held in {0} (Under Inspection); reserved for the line only when a Stock Transfer accepts it."
+			).format(qc_warehouse)
+		else:
+			row.result += " " + _(
+				"QC line: goes on to Quality Inspection ({0}) and is held there (Under Inspection); "
+				"reserved for the line only when a Stock Transfer accepts it."
+			).format(qc_warehouse)
 
 	def _row_error(self, row, assorted_options):
 		if not row.item_code or not frappe.db.exists("Item", row.item_code):
@@ -395,6 +445,13 @@ class StockUpload(Document):
 		lines = [l for l in lines if abs(flt(l.length_size) - flt(row.length)) <= LENGTH_MATCH]
 		if not lines:
 			return _("the order has no line for {0} at {1} m.").format(row.item_code, flt(row.length)), None
+		# Team feedback 11, 1.3: an F/L / T/L line takes only its range.
+		from madhav.madhav.utils.assorted_length import batch_refusal
+
+		refusals = [batch_refusal(l.name, length=row.length, subject=_("The row"), bold=False) for l in lines]
+		if all(refusals):
+			return refusals[0], None
+		lines = [l for l, refusal in zip(lines, refusals) if not refusal]
 
 		undelivered = []
 		for line in lines:
@@ -472,6 +529,7 @@ class StockUpload(Document):
 	# ------------------------------------------------------------------
 	def on_submit(self):
 		se, parts = self._make_stock_entry()
+		self._mark_receipt_as_qc_hold(se, parts)
 		se.insert()
 		se.submit()
 		self.db_set("stock_entry", se.name)
@@ -484,18 +542,27 @@ class StockUpload(Document):
 		tool = frappe.new_doc("Batch Wise Reservation Tool")
 		tool.company = self.company
 		tool._reservation_warnings = []
+		to_reserve = []
 		for se_idx, (row, kind) in parts.items():
 			batch_no = batches.get(se_idx)
 			if kind == "for_mill":
 				frappe.db.set_value("Stock Upload Item", row.name, "for_mill_batch_no", batch_no, update_modified=False)
 				continue
 			frappe.db.set_value("Stock Upload Item", row.name, "batch_no", batch_no, update_modified=False)
-			if kind != "reserve":
+			if kind == "reserve":
+				to_reserve.append((row, batch_no))
+
+		# QC lines (MAD-147, MAD-134): the reserved part moves on to Quality
+		# Inspection and is held there for the line; a Stock Transfer that
+		# accepts it reserves it, as for the reservation tool.
+		held_in = self._move_qc_rows(se, to_reserve)
+		for row, batch_no in to_reserve:
+			if held_in.get(row.name):
 				continue
 			BatchWiseReservationTool.create_fg_stock_reservation(
 				tool,
 				item_code=row.item_code,
-				warehouse=row.warehouse,
+				warehouse=held_in.get(row.name) or row.warehouse,
 				qty=flt(row.reserve_qty, 3),
 				so_qty=frappe.db.get_value("Sales Order Item", row.sales_order_item, "qty"),
 				stock_uom=frappe.get_cached_value("Item", row.item_code, "stock_uom"),
@@ -516,10 +583,67 @@ class StockUpload(Document):
 			)
 			frappe.db.set_value("Stock Upload Item", row.name, "stock_reservation_entry", sre, update_modified=False)
 
+		if held_in:
+			frappe.msgprint(
+				_(
+					"Rows for order lines with QC are in Quality Inspection{0}. They are Under Inspection "
+					"and are reserved for their order line only when a Stock Transfer accepts them to Finished Goods."
+				).format(
+					" (" + frappe.utils.get_link_to_form("Stock Entry", self._qc_move) + ")" if self._qc_move else ""
+				),
+				title=_("Sent to Quality Inspection"),
+				indicator="blue",
+			)
 		if tool._reservation_warnings:
 			# Should not happen: the preview used the same limits. Say so rather than hide it.
 			frappe.msgprint("<br>".join(tool._reservation_warnings), title=_("Reserved less than planned"), indicator="orange")
 		self._summary_message()
+
+	def _mark_receipt_as_qc_hold(self, se, parts):
+		"""A row for a QC line that comes straight into a QC warehouse has no
+		move to QC: the Material Receipt holds it (QC Route For = this upload,
+		no row: its batch names the row)."""
+		if not se.meta.has_field("qc_for_doctype"):
+			return
+		for row, kind in parts.values():
+			if kind == "reserve" and self._qc_warehouse(row) == row.warehouse:
+				se.qc_for_doctype = self.doctype
+				se.qc_for_name = self.name
+				se.qc_for_detail = None
+				return
+
+	def _move_qc_rows(self, receipt, to_reserve):
+		"""Move the reserved part of rows on QC lines to their QC warehouse
+		(one Material Transfer, QC Route For = this upload, at the receipt's
+		date and time). Returns {row name: QC warehouse it is held in} for rows
+		on QC lines; a row already in a QC warehouse stays where it is."""
+		from madhav.madhav.utils.qc_line import move_to_qc, qc_warehouse_for_line
+
+		self._qc_move = None
+		held_in, moves = {}, []
+		for row, batch_no in to_reserve:
+			qc_warehouse = self._qc_warehouse(row)
+			if qc_warehouse is None:
+				continue
+			if qc_warehouse is False:
+				qc_warehouse_for_line(self.company, row.sales_order_item)  # says what is missing
+			held_in[row.name] = qc_warehouse
+			if qc_warehouse == row.warehouse:
+				continue
+			batch = frappe.db.get_value("Batch", batch_no, ["average_length", "section_weight"], as_dict=True) or {}
+			moves.append({
+				"item_code": row.item_code, "batch_no": batch_no,
+				"qty": flt(row.reserve_qty, 3), "pieces": cint(row.reserve_pieces),
+				"length": flt(batch.get("average_length")) or flt(row.length),
+				"section_weight": flt(batch.get("section_weight")) or flt(row.section_weight),
+				"s_warehouse": row.warehouse, "t_warehouse": qc_warehouse,
+			})
+		if moves:
+			self._qc_move = move_to_qc(
+				self.company, moves, self.doctype, self.name,
+				posting_date=receipt.posting_date, posting_time=receipt.posting_time,
+			)
+		return held_in
 
 	def _make_stock_entry(self):
 		se = frappe.new_doc("Stock Entry")
@@ -609,14 +733,28 @@ class StockUpload(Document):
 		# The reservations (and the Material Receipt) are cancelled in
 		# on_cancel; their links to this upload must not block it first.
 		self.ignore_linked_doctypes = ["Stock Reservation Entry", "Stock Entry"]
+		# Before the cancel is written (MAD-147).
+		self._throw_if_qc_decided()
+
+	def _throw_if_qc_decided(self):
+		"""A Stock Transfer that accepted or rejected stock this upload sent
+		to QC must be cancelled first, as for the reservation tool."""
+		from madhav.madhav.utils.qc_line import throw_if_decided
+
+		throw_if_decided(self.doctype, self.name)
 
 	def on_cancel(self):
+		from madhav.madhav.utils.qc_line import cancel_qc_moves
+
 		for name in frappe.get_all(
 			"Stock Reservation Entry",
 			filters={"from_voucher_type": self.doctype, "from_voucher_no": self.name, "docstatus": 1},
 			pluck="name",
 		):
 			frappe.get_doc("Stock Reservation Entry", name).cancel()
+		# Not yet inspected: back from Quality Inspection to the row's
+		# warehouse, so the Material Receipt can take it out.
+		cancel_qc_moves(self.doctype, self.name)
 		if self.stock_entry and frappe.db.get_value("Stock Entry", self.stock_entry, "docstatus") == 1:
 			frappe.get_doc("Stock Entry", self.stock_entry).cancel()
 

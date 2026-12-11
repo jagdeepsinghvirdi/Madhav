@@ -119,20 +119,25 @@ def made_for_orders(batches):
 	Batch -> its Manufacture Stock Entry -> Work Order -> Sales Order (and
 	line); a Finish Work Order line that names the same Stock Entry fills in
 	when the entry has no Work Order. Closed and cancelled orders are left out.
+
+	A line made unplanned (variation) keeps its order in Old Sales Order; the
+	PO Sheet counts it for that order, so this does too (team feedback 9,
+	4 Dec 2026, point 2: MUBT-14717 of MU-SO26-00498 showed as free stock).
 	"""
 	if not batches:
 		return {}
 	rows = frappe.db.sql(
 		"""
 		select b.name as batch_no,
-			coalesce(wo.sales_order, pwo.sales_order) as sales_order,
-			case when wo.sales_order is not null then wo.sales_order_item end as so_detail
+			coalesce(nullif(wo.sales_order, ''), nullif(pwo.sales_order, ''),
+				nullif(pwo.old_sales_order, '')) as sales_order,
+			case when nullif(wo.sales_order, '') is not null then wo.sales_order_item end as so_detail
 		from `tabBatch` b
 		join `tabStock Entry` se on se.name = b.reference_name and b.reference_doctype = 'Stock Entry'
 		left join `tabWork Order` wo on wo.name = se.work_order
 		left join `tabPending Work Orders` pwo
 			on pwo.stock_entry_reference = se.name and pwo.parenttype = 'Finish Work Order'
-			and ifnull(pwo.sales_order, '') != ''
+			and (ifnull(pwo.sales_order, '') != '' or ifnull(pwo.old_sales_order, '') != '')
 		where b.name in %(batches)s
 		""",
 		{"batches": tuple(batches)},
@@ -175,13 +180,22 @@ def split_batch(stock_qty, stock_pieces, reservations):
 
 	Reservations never take more than is there (oldest data can hold more than
 	the batch); what is left is free stock.
+
+	Pieces are the batch's own (piece ledger), as on the batch and the PO
+	Sheet: a reservation that holds the rest of the batch's weight holds the
+	rest of its bars. Its own count can be a bar off, worked out from weight
+	when it was made (team feedback 11, 1.6, MU-SO26-00011: MUBT-12665 has
+	100 bars, its reservation says 99, the report showed 99).
 	"""
 	slices, qty_left, pcs_left = [], flt(stock_qty), cint(stock_pieces)
 	for r in reservations:
 		qty = min(flt(r.left_qty), qty_left)
 		if qty <= EPS:
 			continue
-		pcs = min(cint(r.left_pieces), max(pcs_left, 0))
+		if qty_left - qty <= EPS:
+			pcs = max(pcs_left, 0)
+		else:
+			pcs = min(cint(r.left_pieces), max(pcs_left, 0))
 		slices.append((r, qty, pcs))
 		qty_left -= qty
 		pcs_left -= pcs

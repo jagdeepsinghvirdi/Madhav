@@ -75,17 +75,28 @@ class PartyTransfer(Document):
 				),
 			)
 			self.reduce_source_reservation(row)
-			self.create_destination_reservation(row, self.move_row_to_qc(row))
+			warehouse = self.move_row_to_qc(row)
+			if warehouse == row.warehouse:
+				self.create_destination_reservation(row, warehouse)
+			# else MAD-134: held in QC for the receiving line, reserved for it
+			# only when a Stock Transfer accepts it.
 		self.report_destination_excess()
 		self.refresh_totals_after_commit()
 
 	def move_row_to_qc(self, row):
 		"""Team feedback 7, Q5 / BWRT 2: stock moved to a line with QC goes to
-		Quality Inspection first and is reserved there (inspected again even
-		when it passed QC for the giving order: customer inspection is per
-		order). Returns the warehouse to reserve in."""
-		from madhav.madhav.utils.qc_line import move_to_qc, needs_qc_route, qc_warehouse_for_line
+		Quality Inspection first (inspected again even when it passed QC for
+		the giving order: customer inspection is per order). MAD-134: it is
+		held there for the receiving line, not reserved, until a Stock
+		Transfer accepts it. Returns the warehouse the stock is in now."""
+		from madhav.madhav.utils.qc_line import (
+			move_to_qc,
+			needs_qc_route,
+			qc_warehouse_for_line,
+			refuse_qc_line_from_qc_warehouse,
+		)
 
+		refuse_qc_line_from_qc_warehouse(self.to_sales_order_item, row.warehouse, self.to_sales_order, idx=row.idx)
 		if not needs_qc_route(self.to_sales_order_item, row.warehouse, self.to_sales_order):
 			return row.warehouse
 		qc_warehouse = qc_warehouse_for_line(self.company, self.to_sales_order_item)
@@ -99,9 +110,10 @@ class PartyTransfer(Document):
 			self.doctype, self.name, row.name,
 		)
 		frappe.msgprint(
-			_("Row #{0}: {1} has QC, so the stock was moved to {2} ({3}) and is Under Inspection there.").format(
-				row.idx, self.to_sales_order, qc_warehouse, frappe.utils.get_link_to_form("Stock Entry", se)
-			),
+			_(
+				"Row #{0}: {1} has QC, so the stock was moved to {2} ({3}). It is Under Inspection there and is "
+				"reserved for {1} only when a Stock Transfer accepts it."
+			).format(row.idx, self.to_sales_order, qc_warehouse, frappe.utils.get_link_to_form("Stock Entry", se)),
 			title=_("Sent to Quality Inspection"),
 			indicator="blue",
 		)
@@ -336,6 +348,10 @@ class PartyTransfer(Document):
 
 			# Same item, any length: the team moves stock of another length
 			# too. Rows outside the receiving line's length ± 2 are marked.
+			# An F/L / T/L line takes only its range (team feedback 11, 1.3).
+			from madhav.madhav.utils.assorted_length import throw_if_out_of_range
+
+			throw_if_out_of_range(self.to_sales_order_item, batch_no=row.batch_no, length=row.length, row_idx=row.idx)
 			row.other_length = 0 if length_fits(self.to_sales_order_item, row.length, row.batch_no) else 1
 
 	@staticmethod
@@ -1061,6 +1077,10 @@ def get_available_reservations(to_sales_order, to_sales_order_item):
 		frappe.throw(_("Pick a line of {0}.").format(to_sales_order))
 	company = frappe.db.get_value("Sales Order", to_sales_order, "company")
 	min_len, max_len, _so_len = get_so_length_window(to_sales_order_item)
+	# F/L / T/L line: only stock inside its range is listed (team feedback 11, 1.3).
+	from madhav.madhav.utils.assorted_length import batch_length, length_in_range, line_assorted
+
+	assorted = line_assorted(to_sales_order_item)
 
 	rows = frappe.db.sql(
 		"""
@@ -1108,6 +1128,8 @@ def get_available_reservations(to_sales_order, to_sales_order_item):
 			continue
 		if is_hold(r):
 			# Under Inspection for its order: accept or reject it first.
+			continue
+		if assorted and not length_in_range(batch_length(r.batch_no, length), assorted):
 			continue
 		length_ok = min_len is None or (length and min_len <= length <= max_len)
 		out.append(

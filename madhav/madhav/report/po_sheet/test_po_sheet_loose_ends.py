@@ -150,7 +150,13 @@ class TestReturnOnRealData(FrappeTestCase):
 		self.assertAlmostEqual(after["dispatch_weight"], before["dispatch_weight"] - back, places=3)
 		self.assertAlmostEqual(after["after_clr_rejected"], before["after_clr_rejected"] + back, places=3)
 		self.assertEqual(after["qc_rejected_pc"], before["qc_rejected_pc"] + pieces)
-		self.assertEqual(after["pending_ready_pc"], before["pending_ready_pc"] + pieces)
+		if before["pending_ready_pc"] > 0:
+			self.assertEqual(after["pending_ready_pc"], before["pending_ready_pc"] + pieces)
+		else:
+			# Pending To Ready is never below 0 (team feedback 11, 2.1): a line
+			# with more ready than ordered can stay at 0 after the return.
+			self.assertGreaterEqual(after["pending_ready_pc"], 0)
+			self.assertLessEqual(after["pending_ready_pc"], pieces)
 		self.assertGreaterEqual(after["pending_ready_weight"], before["pending_ready_weight"])
 		if before["clearence"] >= back:
 			# The return is not ready to dispatch (it rose by `back` before).
@@ -176,8 +182,9 @@ class TestExportTotalRow(FrappeTestCase):
 		return [
 			dict(common, sales_order_item="L1", pcs=10, total_weight=5.0, ready_weight=3.0, pending_ready_weight=2.0,
 				dispatch_weight=1.0, balance_weight=4.0, rfd=2.0, clearence=3.0),
+			# Dispatch is per batch row since team feedback 10 (3.2): this batch sent nothing.
 			dict(common, sales_order_item="L1", pcs=10, total_weight=5.0, ready_weight=1.5, pending_ready_weight=3.5,
-				dispatch_weight=1.0, balance_weight=4.0, rfd=0.5, clearence=1.5),
+				dispatch_weight=0, balance_weight=4.0, rfd=1.5, clearence=1.5),
 			dict(common, sales_order_item="L2", pcs=4, total_weight=2.0, ready_weight=2.0, pending_ready_weight=0,
 				dispatch_weight=2.0, balance_weight=0, rfd=0, clearence=2.0),
 		]
@@ -296,10 +303,14 @@ class TestReadyMatchedByOrderLine(FrappeTestCase):
 			self.skipTest("no order with one item and length on two lines made by their own Work Orders")
 		c = case[0]
 		finish = frappe.db.sql(
-			"""select wo.sales_order_item line, wo.sales_order wo_so, pwo.ready_qty from `tabPending Work Orders` pwo
+			"""select wo.sales_order_item line, wo.sales_order wo_so, pwo.ready_qty, pwo.calculated_qty,
+				pwo.deliver_as_qty, pwo.make_it_unplanned, pwo.sales_order from `tabPending Work Orders` pwo
 			left join `tabWork Order` wo on wo.name = pwo.work_order
 			where pwo.docstatus = 1 and pwo.sales_order = %s and pwo.item = %s and ifnull(pwo.variation, 0) = 0
 				and pwo.length_size = %s""", (c.so, c.item_code, c.length_size), as_dict=True)
+		for f in finish:
+			# Ready is the weight posted to stock (team feedback 9, point 5).
+			f.ready_qty = po_bulk.posted_ready_qty(f)
 		rows = [r for r in po_sheet.get_data(frappe._dict(sales_order=c.so, type="Manufacturing",
 			item_code=[c.item_code])) if flt(r["length"]) == flt(c.length_size)]
 		self.assertGreater(len(rows), 1)

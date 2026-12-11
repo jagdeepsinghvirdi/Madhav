@@ -4,6 +4,7 @@
 import math
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import now, nowdate, nowtime
 from frappe.utils import flt, cint
@@ -14,6 +15,10 @@ from madhav.api import FINISHED_ORDER_STATUSES
 # Finished output is treated as 97.5% of input. Required RM is therefore
 # (Total Work Order Qty + Scrap Qty) / 0.975; entered RM must be >= that.
 RM_YIELD_FACTOR = 0.975
+
+# Where every Finish Work Order is posted (MAD-062).
+DEFAULT_FWO_COST_CENTER = "Rolling Division - MUPL"
+DEFAULT_FWO_BRANCH = "Rolling Division"
 
 
 def _pwo_basis_qty(row):
@@ -30,6 +35,26 @@ def _pwo_basis_qty(row):
 	):
 		return flt(getattr(row, "ready_qty", 0))
 	return flt(getattr(row, "calculated_qty", 0))
+
+
+def weight_follows_pieces(row):
+	"""Team feedback 9 (4 Dec 2026), point 5 / Q9-3: on a Sales Order row with
+	Deliver as Qty off the weight can't be changed. Actual Ready Qty is the
+	section weight (Ready Pieces × Length × Standard Weight / 1000), the same
+	Calculated Qty that is posted to stock. Extra pieces stay allowed."""
+	from madhav.release_holds import HOLD_WEIGHT_LOCK
+
+	if HOLD_WEIGHT_LOCK:
+		return False  # live release hold (MAD-188 / 198): the weight can be typed
+	return bool(
+		getattr(row, "sales_order", None)
+		and not cint(getattr(row, "deliver_as_qty", 0))
+		and not cint(getattr(row, "make_it_unplanned", 0))
+	)
+
+
+def section_weight_qty(row):
+	return (flt(row.ready_pieces) * flt(row.standard_weight) * flt(row.length_size)) / 1000
 
 
 def qty_needed_to_cover_fg(wo_qty, produced_qty, fg_qty, precision=3, overproduction_pct=0):
@@ -128,11 +153,12 @@ def work_order_pending_qty(wo_qty, produced_qty, precision=3):
 
 
 def so_length_error_for_row(row_idx, item_code, sales_order, length, window):
-	"""Message when an FWO row's length is outside the Sales Order line ±2.
+	"""Message when an FWO row's length is not the Sales Order line's.
 
 	``window`` is ``(min_length, max_length, so_length)`` from
-	``get_so_length_window``. Returns None when the line has no length
-	(no check) or the row length is inside the window.
+	``get_auto_reserve_length_window``: the exact length (team feedback 9,
+	Q9-1b), none on F/L / T/L lines. Returns None when the line has no
+	length rule (no check) or the row length matches.
 	"""
 	min_length, max_length, so_length = window
 	if min_length is None:
@@ -140,22 +166,18 @@ def so_length_error_for_row(row_idx, item_code, sales_order, length, window):
 	length = flt(length)
 	if length <= 0:
 		return frappe._(
-			"Row {0}: Length is missing for item {1}. Sales Order {2} line length is {3} "
-			"(allowed {4} to {5})."
-		).format(row_idx, frappe.bold(item_code), frappe.bold(sales_order), so_length, min_length, max_length)
+			"Row {0}: Length is missing for item {1}. Sales Order {2} line length is {3}."
+		).format(row_idx, frappe.bold(item_code), frappe.bold(sales_order), so_length)
 	if length < min_length or length > max_length:
 		return frappe._(
-			"Row {0}: Length {1} for item {2} is outside the allowed range {3} to {4} "
-			"(Sales Order {5} line length {6} ± {7})."
+			"Row {0}: Length {1} for item {2} is not the Sales Order {3} line length {4}. "
+			"If another length was rolled, tick Make it unplanned on the row."
 		).format(
 			row_idx,
 			frappe.bold(length),
 			frappe.bold(item_code),
-			min_length,
-			max_length,
 			frappe.bold(sales_order),
 			so_length,
-			flt(max_length) - flt(so_length),
 		)
 	return None
 
@@ -304,6 +326,110 @@ class FinishWorkOrder(Document):
         self.flags.fwo_save_errors = []
         self.flags.fwo_collect_errors = bool(collect)
 
+    def set_row_calculations(self):
+        for row in self.pending_work_orders:
+            if not row.sales_order:
+                row.deliver_as_qty = 1
+            if weight_follows_pieces(row):
+                row.ready_qty = flt(section_weight_qty(row), 3)
+            if row.ready_qty and row.ready_pieces and row.length_size:
+                row.calculated_section_weight = (flt(row.ready_qty) * 1000)/(flt(row.ready_pieces) * flt(row.length_size))
+                row.calculated_qty = (flt(row.ready_pieces) * flt(row.standard_weight) * flt(row.length_size)) /1000
+            if row.make_it_unplanned:
+                row.qty = row.ready_qty
+                row.pieces = row.ready_pieces
+
+    def fill_raw_material_batches(self):
+        """Team feedback 9 (4 Dec 2026), point 8 / Q9-6: billet batches are filled
+        by the ERP, oldest first, never typed.
+
+        A raw-material row of a batch item with a qty and no Batch No takes the
+        oldest batches with free stock in its Source Warehouse (production
+        date, then creation; a Supplier on the row limits it to that
+        supplier's batches). When a batch runs short the row splits: the next
+        rows take the next batches, pieces shared by weight. If the stock is
+        not enough, the row keeps what there is and Save says how much is
+        missing. Since 1 Nov, 86 of 121 billet picks were not the oldest and 24
+        were split by hand.
+        """
+        from madhav.madhav.utils.stock_piece_utils import distribute_integer_pieces
+
+        precision = frappe.get_precision("Stock Entry Detail", "qty") or 3
+        taken = {}  # (item, warehouse, batch) -> qty already on this FWO
+        for rm in self.raw_materials or []:
+            if rm.batch_no and flt(rm.qty) > 0:
+                key = (rm.item_code, rm.source_warehouse, rm.batch_no)
+                taken[key] = flt(taken.get(key)) + flt(rm.qty)
+
+        new_rows = []
+        for rm in list(self.raw_materials or []):
+            if rm.batch_no or flt(rm.qty) <= 0 or not rm.item_code or not rm.source_warehouse:
+                continue
+            if not frappe.get_cached_value("Item", rm.item_code, "has_batch_no"):
+                continue
+            needed = flt(rm.qty, precision)
+            parts = []
+            for batch in oldest_free_batches(rm.item_code, rm.source_warehouse, rm.get("supplier")):
+                key = (rm.item_code, rm.source_warehouse, batch.batch_no)
+                free = flt(flt(batch.qty) - flt(taken.get(key)), precision)
+                if free <= 0:
+                    continue
+                take = flt(min(free, needed), precision)
+                parts.append((batch, take))
+                taken[key] = flt(taken.get(key)) + take
+                needed = flt(needed - take, precision)
+                if needed <= 0:
+                    break
+            self.flags.setdefault("rm_batch_reported", set())
+            if not parts:
+                self.flags.rm_batch_reported.add(rm.idx)
+                self._collect_save_error(
+                    frappe._("Row #{0}: no free stock of {1} in {2}{3}.").format(
+                        rm.idx,
+                        frappe.bold(rm.item_code),
+                        frappe.bold(rm.source_warehouse),
+                        frappe._(" from supplier {0}").format(frappe.bold(rm.supplier)) if rm.get("supplier") else "",
+                    ),
+                    title=frappe._("Raw Material Stock"),
+                )
+                continue
+            if needed > 0:
+                self._collect_save_error(
+                    frappe._("Row #{0}: only {1} of {2} free in {3}{4}; {5} more is needed.").format(
+                        rm.idx,
+                        flt(flt(rm.qty) - needed, precision),
+                        frappe.bold(rm.item_code),
+                        frappe.bold(rm.source_warehouse),
+                        frappe._(" from supplier {0}").format(frappe.bold(rm.supplier)) if rm.get("supplier") else "",
+                        needed,
+                    ),
+                    title=frappe._("Raw Material Stock"),
+                )
+            pieces = distribute_integer_pieces(cint(rm.pieces), [q for _b, q in parts]) if cint(rm.pieces) else [0] * len(parts)
+            for i, (batch, take) in enumerate(parts):
+                row = rm if i == 0 else frappe._dict(
+                    {f: rm.get(f) for f in ("source_warehouse", "item_code", "item_name", "uom", "work_order", "required_qty")}
+                )
+                row.batch_no = batch.batch_no
+                row.qty = take
+                row.available_qty = flt(batch.qty)
+                row.length = batch.average_length
+                row.section_weight = batch.section_weight
+                row.supplier = batch.supplier or rm.get("supplier")
+                row.supplier_name = batch.supplier_name or rm.get("supplier_name")
+                if cint(rm.pieces):
+                    row.pieces = pieces[i]
+                if i:
+                    new_rows.append((rm, row))
+        for after, row in reversed(new_rows):
+            child = self.append("raw_materials", dict(row))
+            # Keep the split rows right after the row they came from.
+            self.raw_materials.remove(child)
+            self.raw_materials.insert(self.raw_materials.index(after) + 1, child)
+        if new_rows:
+            for i, rm in enumerate(self.raw_materials, 1):
+                rm.idx = i
+
     def validate(self):
         # Fetch auto-save only persists QI warehouse / row calcs.
         # Manual Save collects every business error at once.
@@ -312,19 +438,24 @@ class FinishWorkOrder(Document):
         submitting = getattr(self, "_action", None) == "submit"
         self._set_validation_mode(collect=not silent and not submitting)
         self.apply_quality_inspection_warehouses()
-        for row in self.pending_work_orders:
-            if row.ready_qty and row.ready_pieces and row.length_size:
-                row.calculated_section_weight = (flt(row.ready_qty) * 1000)/(flt(row.ready_pieces) * flt(row.length_size))
-                row.calculated_qty = (flt(row.ready_pieces) * flt(row.standard_weight) * flt(row.length_size)) /1000
-            if not row.sales_order:
-                row.deliver_as_qty = 1
-            if row.make_it_unplanned:
-                row.qty = row.ready_qty
-                row.pieces = row.ready_pieces
+        self.set_default_cost_center()
+        self.set_row_calculations()
         self.update_totals()
         if silent:
             return
 
+        self.fill_raw_material_batches()
+        self.check_raw_material_batches()
+        # Row-level entry checks. The browser shows some of these as popups /
+        # red rows only; enforce them here so Save lists them and Submit
+        # (validate runs again) still blocks anything that slipped through.
+        self.validate_entry_values()
+        # RM is user-entered and split by ready/basis qty. All stock-readiness
+        # errors (RM pool, scrap, WH, dimensions) run on manual Save below —
+        # not on Fetch auto-save, and not delayed until Approve.
+        self.validate_stock_readiness()
+
+    def check_raw_material_batches(self):
         for row in self.raw_materials:
             if not row.item_code:
                 continue
@@ -332,7 +463,14 @@ class FinishWorkOrder(Document):
             # Do not hard-block the whole FWO — unused / extra BOM lines with
             # qty 0 were previously allowed and must stay allowed on demo.
             has_batch_no = frappe.get_cached_value("Item", row.item_code, "has_batch_no")
-            if has_batch_no and not row.batch_no and flt(row.qty) > 0:
+            # A row without a Source Warehouse gets the "set the Source
+            # Warehouse" message instead: the batch can't be typed any more, it
+            # is filled on Save once the warehouse is there (feedback 9).
+            if (
+                has_batch_no and not row.batch_no and flt(row.qty) > 0
+                and row.source_warehouse
+                and row.idx not in (self.flags.get("rm_batch_reported") or ())
+            ):
                 self._collect_save_error(
                     frappe._("Row #{0}: Batch No is required for item {1} (batch-tracked item).").format(
                         row.idx, row.item_code
@@ -353,14 +491,16 @@ class FinishWorkOrder(Document):
                         ),
                         title=frappe._("Batch / Item Mismatch"),
                     )
-        # Row-level entry checks. The browser shows some of these as popups /
-        # red rows only; enforce them here so Save lists them and Submit
-        # (validate runs again) still blocks anything that slipped through.
-        self.validate_entry_values()
-        # RM is user-entered and split by ready/basis qty. All stock-readiness
-        # errors (RM pool, scrap, WH, dimensions) run on manual Save below —
-        # not on Fetch auto-save, and not delayed until Approve.
-        self.validate_stock_readiness()
+
+    def set_default_cost_center(self):
+        """Every Finish Work Order is posted to the Rolling Division (all 154 since
+        September). The company has no default cost center, so a blank header used
+        to fail deep in the Stock Entry with "Cost Center is mandatory for Item
+        RM000085" (WO MFG-WO-2026-05117, 21 Nov). Fill the usual values when blank."""
+        if not self.cost_center and frappe.db.exists("Cost Center", DEFAULT_FWO_COST_CENTER):
+            self.cost_center = DEFAULT_FWO_COST_CENTER
+        if not self.branch and frappe.db.exists("Branch", DEFAULT_FWO_BRANCH):
+            self.branch = DEFAULT_FWO_BRANCH
 
     def validate_entry_values(self):
         """Reject invalid user entries on Pending WO, Raw Material and Scrap rows.
@@ -705,6 +845,15 @@ class FinishWorkOrder(Document):
 
         item = so_items[0]
         so_detail = item.name
+
+        # Team feedback 11, 1.3 (sheet 9 T3): on an F/L / T/L line the
+        # order's own production is reserved only inside the range.
+        from madhav.madhav.utils.assorted_length import production_skip_message
+
+        skip = production_skip_message(so_detail, batch_no=batch_no, length=length, item_code=item_code)
+        if skip:
+            frappe.msgprint(skip, title=frappe._("Reservation Skipped"), indicator="orange")
+            return
 
         # Point 1: length must be within SO length_size ± 2.
         validate_length_for_so_reservation(
@@ -1114,18 +1263,18 @@ class FinishWorkOrder(Document):
             if not warehouse and rm.batch_no:
                 warehouse = _warehouse_for_batch_stock(rm.item_code, rm.batch_no)
             if not warehouse:
-                self._collect_save_error(
-                    frappe._(
+                if rm.batch_no:
+                    message = frappe._(
                         "Row #{0}: Source Warehouse is missing for raw material {1}. "
                         "Batch {2} has no live stock warehouse to auto-fill from — "
                         "set Source Warehouse on the Raw Materials row."
-                    ).format(
-                        rm.idx,
-                        frappe.bold(rm.item_code),
-                        frappe.bold(rm.batch_no or "—"),
-                    ),
-                    title=frappe._("Missing Source Warehouse"),
-                )
+                    ).format(rm.idx, frappe.bold(rm.item_code), frappe.bold(rm.batch_no))
+                else:
+                    message = frappe._(
+                        "Row #{0}: set the Source Warehouse for raw material {1}. "
+                        "The batches are then filled on Save, oldest first."
+                    ).format(rm.idx, frappe.bold(rm.item_code))
+                self._collect_save_error(message, title=frappe._("Missing Source Warehouse"))
                 continue
             rm_pool.append(
                 {
@@ -1201,12 +1350,12 @@ class FinishWorkOrder(Document):
 
     def _validate_row_length_against_so(self, pwo, so_item):
         from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
-            get_so_length_window,
+            get_auto_reserve_length_window,
         )
 
         message = so_length_error_for_row(
             pwo.idx, pwo.item, pwo.sales_order, pwo.length_size,
-            get_so_length_window(so_item),
+            get_auto_reserve_length_window(so_item),
         )
         if message:
             self._collect_save_error(
@@ -1467,6 +1616,12 @@ class FinishWorkOrder(Document):
         # Stock Entry / reservation failures still throw from the posting loop.
         self._set_validation_mode(collect=False)
         self.apply_quality_inspection_warehouses()
+        self.set_default_cost_center()
+        if not self.cost_center:
+            frappe.throw(
+                _("Please set the Cost Center before submitting. The stock entries for the raw materials and the finished goods need it."),
+                title=_("Cost Center missing"),
+            )
         self.update_remarks_from_so()
         # Refresh consumption / scrap shares before building the SE pool.
         self.update_totals()
@@ -1934,6 +2089,76 @@ def _sanitize_fwo_manufacture_stock_entry(se, work_order):
             ).format(frappe.bold(work_order), extra),
             title=frappe._("Raw Materials Required"),
         )
+
+
+def oldest_free_batches(item_code, warehouse, supplier=None):
+    """Batches of the item with stock in the warehouse, oldest first.
+
+    Oldest: Batch production date, then creation (Madhav's FIFO everywhere).
+    Free: ledger stock less open reservations. ``supplier`` keeps only
+    batches received on that supplier's Purchase Receipts. Disabled batches
+    and batches with no ledger stock (the 70 imported ones) never appear."""
+    from madhav.madhav.utils.reserved_length_groups import fifo_sort_key
+
+    if not item_code or not warehouse:
+        return []
+    rows = frappe.db.sql(
+        """
+        select moves.batch_no, sum(moves.qty) as qty
+        from (
+            select sbe.batch_no, sign(sle.actual_qty) * abs(sbe.qty) as qty
+            from `tabStock Ledger Entry` sle
+            join `tabSerial and Batch Entry` sbe on sbe.parent = sle.serial_and_batch_bundle
+            where sle.item_code = %(item)s and sle.warehouse = %(wh)s and sle.is_cancelled = 0
+            union all
+            select sle.batch_no, sle.actual_qty as qty
+            from `tabStock Ledger Entry` sle
+            where sle.item_code = %(item)s and sle.warehouse = %(wh)s and sle.is_cancelled = 0
+                and ifnull(sle.serial_and_batch_bundle, '') = '' and ifnull(sle.batch_no, '') != ''
+        ) moves
+        group by moves.batch_no
+        having sum(moves.qty) > 0.0005
+        """,
+        {"item": item_code, "wh": warehouse},
+        as_dict=True,
+    )
+    if not rows:
+        return []
+    stock = {r.batch_no: flt(r.qty) for r in rows}
+    reserved = dict(
+        frappe.db.sql(
+            """
+            select sbe.batch_no, sum(sbe.qty - ifnull(sbe.delivered_qty, 0))
+            from `tabStock Reservation Entry` sre
+            join `tabSerial and Batch Entry` sbe on sbe.parent = sre.name
+            where sre.docstatus = 1 and sre.status not in ('Delivered', 'Cancelled')
+                and sre.warehouse = %(wh)s and sbe.batch_no in %(b)s
+            group by sbe.batch_no
+            """,
+            {"wh": warehouse, "b": tuple(stock)},
+        )
+    )
+    batches = frappe.db.sql(
+        """
+        select b.name as batch_no, b.manufacturing_date as batch_date, b.creation,
+            b.average_length, b.section_weight, pr.supplier, pr.supplier_name
+        from `tabBatch` b
+        left join `tabPurchase Receipt` pr
+            on pr.name = b.reference_name and b.reference_doctype = 'Purchase Receipt'
+        where b.name in %(b)s and ifnull(b.disabled, 0) = 0 and b.item = %(item)s
+        """,
+        {"b": tuple(stock), "item": item_code},
+        as_dict=True,
+    )
+    out = []
+    for b in batches:
+        if supplier and b.supplier != supplier:
+            continue
+        b.qty = flt(stock.get(b.batch_no)) - flt(reserved.get(b.batch_no))
+        if b.qty > 0.0005:
+            out.append(b)
+    out.sort(key=fifo_sort_key)
+    return out
 
 
 def _warehouse_for_batch_stock(item_code, batch_no):

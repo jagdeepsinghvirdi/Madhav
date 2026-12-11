@@ -23,6 +23,8 @@ pieces. Re-opening the order does not re-open them.
 """
 from __future__ import annotations
 
+import time
+
 import frappe
 from frappe import _
 from frappe.utils import cint, flt, nowdate, nowtime
@@ -50,7 +52,9 @@ def _open_reservations(sales_order):
 			"status": ["not in", ["Delivered", "Cancelled"]],
 		},
 		fields=["name", "item_code", "warehouse", "reserved_qty", "delivered_qty", "reservation_based_on"],
-		order_by="creation",
+		# Item and warehouse first: every Close then writes the stock balance (Bin) rows in the
+		# same order, so two people closing at once queue instead of deadlocking (8 Dec 2026).
+		order_by="item_code, warehouse, creation",
 	)
 
 
@@ -113,7 +117,7 @@ def plan_release(sales_order):
 	return frappe._dict(
 		target=target,
 		reservations=reservations,
-		moves=[m for m in moves.values() if m.qty > QTY_EPSILON],
+		moves=sorted((m for m in moves.values() if m.qty > QTY_EPSILON), key=lambda m: (m.item_code, m.warehouse, m.batch_no)),
 		unreserve_only=unreserve_only,
 	)
 
@@ -256,13 +260,24 @@ def release_and_move_on_close(so):
 	if plan.moves and not plan.target:
 		frappe.throw(_("Warehouse {0} not found for {1}.").format(frappe.bold(FOR_MILL), so.company))
 
+	from madhav.madhav.utils.reservation_release_log import (
+		ORDER_CLOSED,
+		cancelled_reservation_record,
+		log_releases,
+	)
+
+	released = []
 	for r in plan.reservations:
 		if flt(r.delivered_qty) <= QTY_EPSILON:
+			released.append(cancelled_reservation_record(r.name))
 			sre = frappe.get_doc("Stock Reservation Entry", r.name)
 			sre.flags.ignore_permissions = True
 			sre.cancel()
 		else:
-			_release_leftover_on_sre(r.name)
+			# Partly delivered: keep what was delivered (its Delivery Notes link to it, so it
+			# cannot be cancelled) and the bars that went with it; the rest is released.
+			released.append(_release_leftover_on_sre(r.name, keep=_delivered_part(r.name)))
+	log_releases(released, "Sales Order", so.name, ORDER_CLOSED)
 
 	se_name = _move_to_for_mill(so, plan) if plan.moves else None
 
@@ -293,6 +308,24 @@ def release_and_move_on_close(so):
 	return se_name
 
 
+def _delivered_part(sre_name):
+	"""{batch entry: (delivered qty, bars delivered)} of a partly delivered reservation. The bars
+	left are those that move to For Mill (EXTRA), so if the note is cancelled after the order is
+	re-opened, the reservation holds the returned bars with their own count (9 Dec 2026)."""
+	keep = {}
+	for e in frappe.get_all(
+		"Serial and Batch Entry",
+		filters={"parent": sre_name, "parenttype": "Stock Reservation Entry"},
+		fields=["name", "qty", "delivered_qty", "pieces"],
+	):
+		open_qty = flt(e.qty) - flt(e.delivered_qty)
+		if open_qty <= QTY_EPSILON or not flt(e.qty):
+			continue
+		open_pieces = cint(round(flt(e.pieces) * open_qty / flt(e.qty)))
+		keep[e.name] = (flt(e.delivered_qty), max(0, cint(flt(e.pieces)) - open_pieces))
+	return keep
+
+
 def _move_to_for_mill(so, plan):
 	se = frappe.new_doc("Stock Entry")
 	se.stock_entry_type = "Material Transfer"
@@ -306,7 +339,17 @@ def _move_to_for_mill(so, plan):
 		se.sales_order_no = so.name
 	se.remarks = _("Reserved stock of Sales Order {0}, released when the order was closed.").format(so.name)
 	branch = so.get("branch")
-	cost_center = so.get("cost_center")
+	cost_center = so.get("cost_center") or next(
+		(i.get("cost_center") for i in (so.get("items") or []) if i.get("cost_center")), None
+	)
+	if not cost_center or not branch:
+		# MU-SO26-00459 (9 Dec 2026) has no cost center, and ERPNext refuses a move without one.
+		# Use those of the entry that made the batch, as a move to QC does.
+		from madhav.madhav.utils.qc_line import move_dimensions
+
+		batch_cost_center, batch_branch = move_dimensions(so.company, plan.moves[0].batch_no)
+		cost_center = cost_center or batch_cost_center
+		branch = branch or batch_branch
 	for m in plan.moves:
 		row = {
 			"item_code": m.item_code,
@@ -402,3 +445,58 @@ def skip_reservation_for_closed_order(sales_order, item_code=None):
 		alert=True,
 	)
 	return True
+
+
+# --- Close tried again after a deadlock (8 Dec 2026) -------------------------------------
+# 8 Dec, 11:00 on live: two users closing orders at the same moment wrote the same Bin rows
+# and MariaDB stopped one Close with "Deadlock found" (Error Log 2mm3cproe7). A deadlock undoes
+# that whole Close, so running it again is what the user would do by clicking Close again.
+DEADLOCK_TRIES = 3
+
+
+def _retry_on_deadlock(fn, *args, **kwargs):
+	for attempt in range(DEADLOCK_TRIES):
+		try:
+			return fn(*args, **kwargs)
+		except frappe.QueryDeadlockError:
+			if attempt == DEADLOCK_TRIES - 1:
+				raise
+			frappe.db.rollback()
+			frappe.local.message_log = []  # the next try shows its own messages
+			time.sleep(1 + attempt)
+
+
+@frappe.whitelist()
+def update_status(status, name):
+	"""Sales Order form: Close / Hold / Re-open (ERPNext's), with Close tried again after a deadlock."""
+	from erpnext.selling.doctype.sales_order.sales_order import update_status as erpnext_update_status
+
+	if status != "Closed":
+		return erpnext_update_status(status, name)
+	apply_close_patch()
+	return _retry_on_deadlock(erpnext_update_status, status, name)
+
+
+@frappe.whitelist()
+def close_or_unclose_sales_orders(names, status):
+	"""Sales Order list: Close / Re-open selected (ERPNext's), with Close tried again after a deadlock."""
+	from erpnext.selling.doctype.sales_order.sales_order import (
+		close_or_unclose_sales_orders as erpnext_close_or_unclose,
+	)
+
+	if status != "Closed":
+		return erpnext_close_or_unclose(names, status)
+	apply_close_patch()
+	return _retry_on_deadlock(erpnext_close_or_unclose, names, status)
+
+
+# --- Close always goes through Madhav's release (9 Dec 2026) ----------------------------
+# MU-SO26-00459 on live got ERPNext's "has reserved stock. Unreserve it before closing." The
+# patch in hooks.py is applied only when a process imports hooks.py, and a web worker does that
+# only when the hooks cache is empty; a worker started later reads the hooks from the cache and
+# runs ERPNext's own check. Close and the list's Close come here first, so set it here too.
+def apply_close_patch():
+	from erpnext.selling.doctype.sales_order.sales_order import SalesOrder
+
+	if SalesOrder.validate_no_reserved_stock is not validate_no_reserved_stock:
+		SalesOrder.validate_no_reserved_stock = validate_no_reserved_stock

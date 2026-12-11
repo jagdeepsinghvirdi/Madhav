@@ -350,8 +350,15 @@ class FakeBulk:
 	def hold_transfers(self, line):
 		return self._hold_transfers.get(line, [])
 
+	def held(self, line):
+		# Stock held in QC without a reservation (MAD-134): none here.
+		return getattr(self, "_held", {}).get(line, [])
+
 	def given_away(self, line):
 		return self._given.get(line, [])
+
+	def written_off(self, batch_no):
+		return getattr(self, "_written_off", {}).get(batch_no, 0)
 
 	def so_items(self, so):
 		return [l for l in self._lines if l.parent == so]
@@ -389,6 +396,9 @@ class FakeBulk:
 
 	def dispatch(self, line):
 		return self._dispatch.get(line, (0, 0))
+
+	def dispatch_by_batch(self, line):
+		return getattr(self, "_dispatch_by_batch", {}).get(line, {})
 
 	def returned(self, line):
 		return self._returned.get(line, (0, 0))

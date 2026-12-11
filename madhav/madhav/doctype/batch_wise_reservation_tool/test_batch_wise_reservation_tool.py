@@ -237,6 +237,11 @@ def free_batch_for_open_line(min_pieces=3):
 			for b in batches[key]:
 				if cint(b["pieces"]) < min_pieces:
 					continue
+				# Team feedback 11, 1.3: an F/L / T/L line takes only its range.
+				from madhav.madhav.utils.assorted_length import batch_refusal
+
+				if batch_refusal(line.line, batch_no=b["batch"], length=b["length"]):
+					continue
 				if allowance is None:
 					allowance = bwrt.get_so_line_allowance(line.so, line.line)
 				if 0 < flt(b["available_qty"]) <= allowance:

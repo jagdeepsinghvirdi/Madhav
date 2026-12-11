@@ -1182,6 +1182,7 @@ def populate_pending_work_orders(filters=None):
             wo.qty,
             wo.sales_order,
             wo.produced_qty,
+            so.deliver_as_qty,
             i.weight_per_meter
 
         FROM `tabWork Order` wo
@@ -1681,6 +1682,11 @@ def update_child_qty_rate(parent_doctype, trans_items, parent_doctype_name, chil
             items_added_or_removed = True
             check_doc_permissions(parent, "create")
             child_item = get_new_child_item(d)
+            # Team feedback 11, 1.2 (MU-SO26-00672): a line added after Submit
+            # takes the order's Quality Required, like a line added in a draft.
+            # It came in unticked, so the Finish Work Order sent it to Finished Goods.
+            if parent_doctype == "Sales Order" and child_item.meta.has_field("quality_required"):
+                child_item.quality_required = cint(parent.get("quality_required"))
         else:
             check_doc_permissions(parent, "write")
             child_item = frappe.get_doc(parent_doctype + " Item", d.get("docname"))
@@ -1718,6 +1724,11 @@ def update_child_qty_rate(parent_doctype, trans_items, parent_doctype_name, chil
 
             pieces_unchanged = prev_pieces == new_pieces
             length_unchanged = prev_length == new_length
+            # Team feedback 11, 1.3: the dialog's Assorted Length is kept too.
+            assorted_unchanged = (
+                "assorted_length" not in d
+                or (child_item.get("assorted_length") or "") == (d.get("assorted_length") or "")
+            )
             if (
                 rate_unchanged
                 and qty_unchanged
@@ -1727,6 +1738,7 @@ def update_child_qty_rate(parent_doctype, trans_items, parent_doctype_name, chil
                 and date_unchanged
                 and pieces_unchanged
                 and length_unchanged
+                and assorted_unchanged
             ):
                 continue
 
@@ -1770,6 +1782,20 @@ def update_child_qty_rate(parent_doctype, trans_items, parent_doctype_name, chil
 
         if hasattr(child_item, "length_size"):
             child_item.length_size = flt(d.get("length_size"))
+        if parent_doctype == "Sales Order" and "assorted_length" in d and hasattr(child_item, "assorted_length"):
+            child_item.assorted_length = d.get("assorted_length") or ""
+        if parent_doctype == "Sales Order":
+            # Team feedback 11, 1.3 (MAD-181): F/L 10-12 m, T/L 5-7 m, on the
+            # lines this Update Items adds or changes (old lines untouched).
+            from madhav.madhav.utils.assorted_length import line_length_error
+
+            length_error = line_length_error(frappe._dict(
+                idx=d.get("idx") or child_item.idx,
+                assorted_length=child_item.get("assorted_length"),
+                length_size=child_item.get("length_size"),
+            ))
+            if length_error:
+                frappe.throw(length_error, title=_("Length outside F/L / T/L range"))
         rate_precision = child_item.precision("rate") or 2
         conv_fac_precision = child_item.precision("conversion_factor") or 2
         qty_precision = child_item.precision("qty") or 2

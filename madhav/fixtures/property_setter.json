@@ -46,5 +46,53 @@
   "property_type": "Check",
   "row_name": null,
   "value": "0"
+ },
+ {
+  "default_value": null,
+  "doc_type": "Production Plan",
+  "docstatus": 0,
+  "doctype": "Property Setter",
+  "doctype_or_field": "DocType",
+  "field_name": null,
+  "is_system_generated": 0,
+  "modified": "2026-12-08 19:00:00.000000",
+  "module": "Madhav",
+  "name": "Production Plan-main-track_changes",
+  "property": "track_changes",
+  "property_type": "Check",
+  "row_name": null,
+  "value": "1"
+ },
+ {
+  "default_value": null,
+  "doc_type": "Material Request",
+  "docstatus": 0,
+  "doctype": "Property Setter",
+  "doctype_or_field": "DocType",
+  "field_name": null,
+  "is_system_generated": 0,
+  "modified": "2026-12-08 19:00:00.000000",
+  "module": "Madhav",
+  "name": "Material Request-main-track_changes",
+  "property": "track_changes",
+  "property_type": "Check",
+  "row_name": null,
+  "value": "1"
+ },
+ {
+  "default_value": null,
+  "doc_type": "Quality Inspection",
+  "docstatus": 0,
+  "doctype": "Property Setter",
+  "doctype_or_field": "DocType",
+  "field_name": null,
+  "is_system_generated": 0,
+  "modified": "2026-12-08 19:00:00.000000",
+  "module": "Madhav",
+  "name": "Quality Inspection-main-track_changes",
+  "property": "track_changes",
+  "property_type": "Check",
+  "row_name": null,
+  "value": "1"
  }
 ]

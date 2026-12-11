@@ -45,7 +45,6 @@ app_license = "gpl-3.0"
 # include js in doctype views
 # doctype_js = {"doctype" : "public/js/doctype.js"}
 doctype_js = {
-    "Attendance" : "public/js/attendance.js",
     "Stock Entry": "public/js/stock_entry.js",
     "BOM": "public/js/bom.js",
     "Sales Order": "public/js/sales_order.js",
@@ -63,13 +62,11 @@ doctype_js = {
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
-    "Attendance" : "public/js/attendance_list.js",
     "Work Order" : "public/js_list/work_order_list.js",
     # "Purchase Order" : "public/js/purchase_order_list.js"
 }
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
-doctype_calendar_js = {"Shift Assignment":"public/js/shift_assignment_calendar.js"}
 
 auto_cancel_exempted_doctypes = [
 	"Work Order",
@@ -160,7 +157,6 @@ auto_cancel_exempted_doctypes = [
 # }
 
 override_doctype_class = {
-    "Attendance":"madhav.madhav.override.attendance.Attendance",
     "BOM":"madhav.madhav.override.bom.BOM",
     "Production Plan":"madhav.madhav.override.production_plan.CustomProductionPlan",
     "Purchase Receipt": "madhav.madhav.override.purchase_receipt.PurchaseReceipt",
@@ -202,6 +198,8 @@ doc_events = {
             "madhav.madhav.utils.repack_batches.release_reservations_for_repack",
             # ...then a Repack may only take free stock (team feedback 3)
             "madhav.madhav.utils.repack_batches.validate_repack_reserved_stock",
+            # MAD-134: stock held in QC for an order line leaves QC only by Stock Transfer
+            "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
         ],
         "validate": "madhav.doc_events.stock_entry.validate",
         "before_cancel": "madhav.doc_events.stock_entry.cancel_linked_psles",
@@ -260,6 +258,12 @@ doc_events = {
         "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne",
         # Team feedback 7, Q5: QC is per line; the header sets every line.
         "validate":"madhav.madhav.utils.qc_line.apply_header_to_lines",
+        # Audit 8 Dec (MAD-172): PO number and delivery dates follow the order.
+        "on_update_after_submit":"madhav.madhav.utils.order_reference_sync.on_update_after_submit",
+        # Team feedback 11, 1.3 (MAD-181): F/L 10-12 m, T/L 5-7 m. Drafts and
+        # submit only; Update Items checks the lines it changes.
+        "before_save":"madhav.madhav.utils.assorted_length.validate_sales_order_lengths",
+        "before_submit":"madhav.madhav.utils.assorted_length.validate_sales_order_lengths",
     },
     "Stock Reservation Entry": {
         "on_submit": "madhav.doc_events.stock_reservation_entry.on_submit",
@@ -270,26 +274,37 @@ doc_events = {
 
     "Sales Invoice": {
         # A partial return with Update Stock takes back its share of the pieces (team feedback 7, Q6)
-        "before_validate": "madhav.madhav.override.sales_return.scale_invoice_return_pieces",
+        "before_validate": [
+            "madhav.madhav.override.sales_return.scale_invoice_return_pieces",
+            # Team answer D2 (sheet 8, 5 Dec): scrap invoices take the scrap out of stock.
+            "madhav.doc_events.sales_invoice.scrap_takes_stock",
+        ],
     },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
         "before_validate":"madhav.doc_events.delivery_note.before_validate",
-        "on_submit": "madhav.doc_events.delivery_note.on_submit",
+        "on_submit": [
+            "madhav.doc_events.delivery_note.on_submit",
+            # MAD-143: a delivery that completes the order closes its open Work Orders.
+            "madhav.madhav.utils.close_on_delivery.on_delivery_note_submit",
+            # MAD-159 (team answer A2): TRF / DCO / DC / DCI challans are not invoiced: Closed on Submit.
+            "madhav.madhav.utils.close_challans.close_on_submit",
+        ],
         "validate": [
             "madhav.doc_events.delivery_note.validate",
             # Team feedback 7, Q5: no delivery of stock under inspection.
             "madhav.madhav.utils.qc_line.validate_delivery_not_under_inspection",
+            # MAD-134: nor of stock held in QC for another order line.
+            "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
         ],
         "before_submit":"madhav.doc_events.delivery_note.before_submit",
-        "on_cancel": "madhav.doc_events.delivery_note.on_cancel",
+        "before_cancel": "madhav.doc_events.delivery_note.before_cancel",
+        "on_cancel": [
+            "madhav.doc_events.delivery_note.on_cancel",
+            "madhav.madhav.utils.close_on_delivery.on_delivery_note_cancel",
+        ],
     },
 
-    "Attendance":{
-      "validate":"madhav.doc_events.attendance.set_status",
-      "after_insert":"madhav.doc_events.attendance.set_short_leave_count",
-      "on_update_after_submit": "madhav.doc_events.attendance.set_short_leave_count"     
-    },
    "Production Plan": {
     "before_save": [
         "madhav.doc_events.production_plan.duplicate_po_items_to_assembly_items_without_consolidate",
@@ -325,89 +340,15 @@ doc_events = {
     }
 }
 
-from erpnext.stock.serial_batch_bundle import SerialBatchCreation
-from madhav.madhav.monkey_patch.serial_batch_bundle import create_batch
-SerialBatchCreation.create_batch = create_batch
+# Madhav's patches to ERPNext: applied here (hooks.py import) and again in
+# every request and job, since a worker may never import hooks.py
+# (team feedback 11, 3.1). See madhav/monkey_patches.py.
+from madhav.monkey_patches import apply as _apply_monkey_patches
 
-# Backdated issues must pick up a batch's posted inward rate. Import applies the patch.
-import madhav.madhav.monkey_patch.batch_valuation  # noqa: F401
+_apply_monkey_patches()
 
-import madhav.madhav.monkey_patch.finbyz_trends  # noqa: F401
-
-from erpnext.stock.doctype.stock_reservation_entry import stock_reservation_entry as sre_module
-from madhav.madhav.monkey_patch.stock_reservation_entry import (
-	auto_reserve_serial_and_batch,
-	create_stock_reservation_entries_for_so_items as custom_create_stock_reservation_entries_for_so_items,
-)
-sre_module.StockReservationEntry.auto_reserve_serial_and_batch = auto_reserve_serial_and_batch
-sre_module.create_stock_reservation_entries_for_so_items = (
-	custom_create_stock_reservation_entries_for_so_items
-)
-
-import erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry as sre
-from madhav.madhav.monkey_patch.stock_reservation_entry import (
-    get_sre_reserved_qty_for_items_and_warehouses as custom_func
-)
-
-sre.get_sre_reserved_qty_for_items_and_warehouses = custom_func
-# from erpnext.controllers.buying_controller import BuyingController
-# from madhav.madhav.monkey_patch.buying_controller import update_stock_ledger
-# BuyingController.update_stock_ledger = update_stock_ledger
-
-# from erpnext.controllers.selling_controller import SellingController
-# from madhav.madhav.monkey_patch.selling_controller import update_stock_ledger
-# SellingController.update_stock_ledger = update_stock_ledger
-
-from erpnext.controllers.selling_controller import SellingController
-from madhav.madhav.monkey_patch.selling_controller import (
-	update_stock_reservation_entries as madhav_update_stock_reservation_entries,
-)
-
-SellingController.update_stock_reservation_entries = madhav_update_stock_reservation_entries
-
-# Close a Sales Order with reserved stock: unreserve it and move it to
-# For Mill (EXTRA) instead of refusing (team feedback 3, 21 Nov 2026).
-from erpnext.selling.doctype.sales_order.sales_order import SalesOrder
-from madhav.madhav.utils.close_sales_order import (
-	validate_no_reserved_stock as madhav_validate_no_reserved_stock,
-)
-
-SalesOrder.validate_no_reserved_stock = madhav_validate_no_reserved_stock
-
-from erpnext.stock.doctype.delivery_note.delivery_note import DeliveryNote
-from madhav.madhav.monkey_patch.delivery_note import (
-	validate_against_stock_reservation_entries as madhav_validate_against_stock_reservation_entries,
-)
-
-DeliveryNote.validate_against_stock_reservation_entries = (
-	madhav_validate_against_stock_reservation_entries
-)
-
-# from erpnext.controllers.selling_controller import SellingController
-# from madhav.madhav.monkey_patch.selling_controller import get_sle_for_source_warehouse
-# SellingController.get_sle_for_source_warehouse = get_sle_for_source_warehouse
-
-# from erpnext.controllers.selling_controller import SellingController
-# from madhav.madhav.monkey_patch.selling_controller import get_sle_for_target_warehouse
-# SellingController.get_sle_for_target_warehouse = get_sle_for_target_warehouse
-
-# from erpnext.controllers.selling_controller import SellingController
-# from madhav.madhav.monkey_patch.selling_controller import get_item_list
-# SellingController.get_item_list = get_item_list
-
-# from erpnext.controllers.stock_controller import StockController
-# from madhav.madhav.monkey_patch.stock_controller import get_sl_entries
-# StockController.get_sl_entries = get_sl_entries
-
-
-from erpnext.controllers import item_variant
-from madhav.api import custom_make_variant_item_code
-item_variant.make_variant_item_code = custom_make_variant_item_code
-
-import erpnext.manufacturing.doctype.blanket_order.blanket_order as bo
-from madhav.madhav.override.blanket_order import validate_against_blanket_order
-
-bo.validate_against_blanket_order = validate_against_blanket_order
+before_request = ["madhav.monkey_patches.apply"]
+before_job = ["madhav.monkey_patches.apply"]
 
 # Scheduled Tasks
 # ---------------
@@ -445,11 +386,11 @@ override_whitelisted_methods = {
     "erpnext.manufacturing.doctype.production_plan.production_plan.sales_order_query":"madhav.madhav.override.production_plan.sales_order_query",
     "erpnext.manufacturing.doctype.blanket_order.blanket_order.make_order":"madhav.madhav.override.blanket_order.make_order",
     # Customer returns of order lines go to the Rejected warehouse (team feedback 7, Q6)
-    # Customer returns to Rejected (team feedback 7, Q6): held on demo for the
-    # live release of 5 Dec 2026, the team has not tested it yet (feedback 9,
-    # Part B 2). Returns go back to the warehouse they left, as before.
-    # "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return": "madhav.madhav.override.sales_return.make_delivery_note_return",
-    # "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return": "madhav.madhav.override.sales_return.make_sales_invoice_return",
+    "erpnext.stock.doctype.delivery_note.delivery_note.make_sales_return": "madhav.madhav.override.sales_return.make_delivery_note_return",
+    "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_sales_return": "madhav.madhav.override.sales_return.make_sales_invoice_return",
+    # Sales Order Close tried again after a deadlock (8 Dec 2026 bulk closes)
+    "erpnext.selling.doctype.sales_order.sales_order.update_status": "madhav.madhav.utils.close_sales_order.update_status",
+    "erpnext.selling.doctype.sales_order.sales_order.close_or_unclose_sales_orders": "madhav.madhav.utils.close_sales_order.close_or_unclose_sales_orders",
 }
 
 # after_migrate = [

@@ -1,4 +1,12 @@
 frappe.ui.form.on('Sales Order', {
+    setup(frm) {
+        // Audit 8 Dec 2026 (MAD-172): Create > Work Order was never used (every Work Order
+        // comes from a Production Plan), and its sync would give every Work Order of the item,
+        // Completed ones too, the last line's pieces and length. Work Orders come from the plan.
+        // ERPNext adds the button in its own refresh, which runs after this file's refresh;
+        // Frappe runs cscript.custom_refresh after both.
+        frm.cscript.custom_refresh = () => frm.remove_custom_button(__("Work Order"), __("Create"));
+    },
     cost_center: function(frm) {
         update_taxes_fields(frm);
     },
@@ -262,8 +270,7 @@ frappe.ui.form.on('Sales Order', {
                                             item_name: item.item_name,
                                             warehouse: dialog.get_value("set_warehouse") || item.warehouse,
                                             length_size: item.length_size,
-                                            max_length: flt(item.length_size) + 1.5,
-                                            pieces: item.pieces,
+                                            pieces: madhav_pieces_to_reserve(item, Math.max(unreserved_qty, 0)),
                                             total_length: flt(item.pieces) * flt(item.length_size),
                                             section_weight: flt(r.message.weight_per_meter),
                                             max_section_weight: null,
@@ -337,25 +344,9 @@ frappe.ui.form.on('Sales Order', {
                             columns: 1
                         },
                         {
-                            fieldname: "min_length",
-                            fieldtype: "Float",
-                            label: __("Min Length"),
-                            in_list_view: 1,
-                            columns: 1
-
-                        },
-                        {
-                            fieldname: "max_length",
-                            fieldtype: "Float",
-                            label: __("Max Length"),
-                            in_list_view: 1,
-                            columns: 1
-
-                        },
-                        {
                             fieldname: "pieces",
                             fieldtype: "Float",
-                            label: __("Pieces"),
+                            label: __("Pieces to Reserve"),
                             read_only: 1,
                             in_list_view: 1,
                             columns: 1
@@ -383,14 +374,19 @@ frappe.ui.form.on('Sales Order', {
                 var data = { items: dialog.fields_dict.items.grid.get_selected_children() };
 
                 if (data.items && data.items.length > 0) {
-                    // Team feedback 7 Q2: ask before stock outside the length
-                    // range is reserved. Accept → those rows carry
-                    // allow_outside_window; decline or close → only the stock
-                    // within the range is reserved.
-                    const reserve = (allowed_rows) => {
+                    // Team feedback 9 (4 Dec 2026), point 1: Reserve takes only
+                    // the exact ordered length. When that is not enough, the
+                    // user ticks batches of other lengths; nothing else is
+                    // taken. Closing the list or "Only exact length" reserves
+                    // just the exact length. Team feedback 11, 1.3: an F/L /
+                    // T/L line takes nothing by itself; the list opens with the
+                    // batches inside its range (F/L 10-12 m, T/L 5-7 m).
+                    const reserve = (picks) => {
                         const items = data.items.map((row) =>
                             Object.assign({}, row, {
-                                allow_outside_window: allowed_rows.includes(row.sales_order_item) ? 1 : 0,
+                                min_length: null,
+                                max_length: null,
+                                picked_batches: picks[row.sales_order_item] || [],
                             })
                         );
                         frappe.call({
@@ -417,13 +413,20 @@ frappe.ui.form.on('Sales Order', {
                         freeze: true,
                         freeze_message: __("Checking stock..."),
                         callback: (r) => {
-                            const ask = (r.message || []).filter((row) => row.needs_confirm);
+                            const ask = (r.message || []).filter((row) => row.needs_pick);
                             if (!ask.length) {
-                                reserve([]);
+                                reserve({});
                                 return;
                             }
-                            madhav_confirm_other_lengths(ask, (accepted) => {
-                                reserve(accepted ? ask.map((row) => row.sales_order_item) : []);
+                            // F/L / T/L rows with nothing ticked reserve nothing: when
+                            // that leaves no row at all, don't call the server.
+                            const pick_only = (r.message || []).filter((row) => cint(row.pick_only))
+                                .map((row) => row.sales_order_item);
+                            madhav_pick_other_lengths(ask, (picks) => {
+                                const left = data.items.filter((row) => !pick_only.includes(row.sales_order_item)
+                                    || (picks[row.sales_order_item] || []).length);
+                                if (!left.length) return;
+                                reserve(picks);
                             });
                         },
                     });
@@ -474,9 +477,7 @@ frappe.ui.form.on('Sales Order', {
                                 item_name: item.item_name,
                                 warehouse: item.warehouse,
                                 length_size: item.length_size,
-                                min_length: flt(item.length_size) - 2,
-                                max_length: flt(item.length_size) + 2,
-                                pieces: item.pieces,
+                                pieces: madhav_pieces_to_reserve(item, unreserved_qty),
                                 total_length: flt(item.pieces) * flt(item.length_size),
                                 section_weight: flt(weights[item.item_code] || 0),
                                 max_section_weight: null,
@@ -700,72 +701,151 @@ function calculate_qty(frm, cdt, cdn) {
     }
 }
 
-// Team feedback 7 Q2 (3 Dec 2026): before Reserve Stock takes stock outside
-// the line's length range, list what it would take and ask. on_answer(true)
-// only from the accept button; the other button or closing the box is a no.
-function madhav_confirm_other_lengths(rows, on_answer) {
+// Pieces of the line still to reserve, shown in the Reserve dialog (team
+// feedback 9, point 1: it showed the whole line's pieces, 1,187, next to the
+// remaining 93.095 t). Display only: the ERP reserves by weight.
+function madhav_pieces_to_reserve(item, unreserved_qty) {
+    const qty = flt(item.qty);
+    if (!flt(item.pieces) || qty <= 0) return 0;
+    return Math.max(0, Math.round((flt(item.pieces) * flt(unreserved_qty)) / qty));
+}
+
+// Team feedback 9 (4 Dec 2026), point 1: the exact length does not cover
+// these rows. List every free batch of the item at other lengths; the user
+// ticks the ones the customer approved and can change the pieces.
+// on_done(picks) with picks = {sales_order_item: [{batch_no, pieces}]};
+// "Only exact length" or closing the box gives {}.
+// Team feedback 11, 1.3: rows with pick_only (F/L / T/L lines) list only the
+// batches inside the range and nothing is taken unless ticked.
+function madhav_pick_other_lengths(rows, on_done) {
     const esc = frappe.utils.escape_html;
     const fmt = (v) => format_number(flt(v), null, 3);
-    const length_label = (g) => {
-        if (g.assorted_length) return esc(g.assorted_length);
-        return flt(g.length) > 0 ? `${fmt(g.length)} m` : __("length not set");
+    const length_label = (b) => {
+        if (b.assorted_length) return esc(b.assorted_length);
+        return flt(b.length) > 0 ? `${fmt(b.length)} m` : __("not set");
+    };
+    const per_piece = (b) => (cint(b.pieces) > 0 ? flt(b.qty) / cint(b.pieces) : 0);
+    const qty_of = (b, pcs) => {
+        pcs = cint(pcs);
+        if (pcs <= 0) return 0;
+        if (!cint(b.pieces) || pcs >= cint(b.pieces)) return flt(b.qty);
+        return Math.floor(per_piece(b) * pcs * 1000) / 1000;
     };
 
-    const body = rows.map((row) => {
+    const body = rows.map((row, ri) => {
         const uom = esc(row.stock_uom || "");
-        const lengths = (row.outside_lengths || []).map((g) => {
-            const pcs = cint(g.pieces) ? ` (${cint(g.pieces)} ${__("pcs")})` : "";
-            return `<li>${length_label(g)}: ${fmt(g.qty)} ${uom}${pcs}</li>`;
-        }).join("");
-        const uncovered = flt(row.shortfall) - flt(row.outside_qty);
-        return `
+        const lines = (row.other_batches || []).map((b, bi) => `
             <tr>
-                <td>${__("Row")} #${cint(row.idx)}<br><b>${esc(row.item_code)}</b></td>
-                <td>${fmt(row.length_size)} m<br>
-                    <span class="text-muted">${__("Range")} ${fmt(row.min_length)}–${fmt(row.max_length)} m</span></td>
-                <td class="text-right">${fmt(row.requested_qty)} ${uom}</td>
-                <td class="text-right">${fmt(row.inside_qty)} ${uom}</td>
-                <td><b>${fmt(row.outside_qty)} ${uom}</b><ul style="margin:4px 0 0 16px;padding:0">${lengths}</ul>
-                    ${uncovered > 0.0005
-                        ? `<span class="text-muted">${__("Still short")}: ${fmt(uncovered)} ${uom}</span>`
-                        : ""}</td>
-            </tr>`;
+                <td><input type="checkbox" class="madhav-pick" data-row="${ri}" data-batch="${bi}"></td>
+                <td>${esc(b.batch_no)}</td>
+                <td>${length_label(b)}</td>
+                <td class="text-right">${b.pieces == null ? "" : cint(b.pieces)}</td>
+                <td class="text-right">${fmt(b.qty)}</td>
+                <td>${esc(b.warehouse || "")}</td>
+                <td>${b.batch_date ? frappe.datetime.str_to_user(b.batch_date) : ""}</td>
+                <td><input type="number" min="1" step="1" class="form-control input-xs madhav-pick-pcs"
+                    data-row="${ri}" data-batch="${bi}" value="${b.pieces == null ? "" : cint(b.pieces)}"
+                    ${b.pieces == null ? "disabled" : ""} style="width:80px"></td>
+            </tr>`).join("");
+        const head = cint(row.pick_only)
+            ? `${esc(row.assorted_length || "")} (${esc(row.range_text || "")}).
+                    ${__("Nothing is reserved by itself: tick the batches to reserve.")}
+                    ${__("Needed")}: <b>${fmt(row.shortfall)} ${uom}</b>.`
+            : `${fmt(row.length_size)} m.
+                    ${__("Exact length taken")}: <b>${fmt(row.inside_qty)} ${uom}</b>.
+                    ${__("Still needed")}: <b>${fmt(row.shortfall)} ${uom}</b>.`;
+        return `
+            <div class="madhav-pick-row" style="margin-bottom:16px">
+                <p><b>${__("Row")} #${cint(row.idx)}: ${esc(row.item_code)}</b> ${esc(row.item_name || "")},
+                    ${head}
+                    ${__("Ticked")}: <b class="madhav-picked" data-row="${ri}">0</b> ${uom}</p>
+                <table class="table table-bordered table-sm">
+                    <thead><tr>
+                        <th></th><th>${__("Batch")}</th><th>${__("Length")}</th>
+                        <th class="text-right">${__("Free Pcs")}</th><th class="text-right">${__("Weight")}</th>
+                        <th>${__("Warehouse")}</th><th>${__("Date")}</th><th>${__("Pieces to Reserve")}</th>
+                    </tr></thead>
+                    <tbody>${lines}</tbody>
+                </table>
+            </div>`;
     }).join("");
 
     let answered = false;
+    const collect = () => {
+        const picks = {};
+        const totals = rows.map(() => 0);
+        d.$wrapper.find(".madhav-pick:checked").each(function () {
+            const ri = cint($(this).attr("data-row"));
+            const bi = cint($(this).attr("data-batch"));
+            const b = rows[ri].other_batches[bi];
+            const $pcs = d.$wrapper.find(`.madhav-pick-pcs[data-row="${ri}"][data-batch="${bi}"]`);
+            const pcs = b.pieces == null ? null : cint($pcs.val());
+            const qty = b.pieces == null ? flt(b.qty) : qty_of(b, pcs);
+            if (qty <= 0) return;
+            totals[ri] += qty;
+            const key = rows[ri].sales_order_item;
+            (picks[key] = picks[key] || []).push(
+                b.pieces == null ? { batch_no: b.batch_no, qty: qty } : { batch_no: b.batch_no, pieces: pcs }
+            );
+        });
+        return { picks, totals };
+    };
+    const refresh_totals = () => {
+        const { totals } = collect();
+        totals.forEach((t, ri) => {
+            const over = t > flt(rows[ri].shortfall) + 0.0005;
+            d.$wrapper.find(`.madhav-picked[data-row="${ri}"]`).text(fmt(t)).css("color", over ? "var(--red-500)" : "");
+        });
+    };
+
+    const any_pick_only = rows.some((row) => cint(row.pick_only));
+    const all_pick_only = rows.every((row) => cint(row.pick_only));
     const d = new frappe.ui.Dialog({
-        title: __("Length outside the range"),
-        size: "large",
+        title: all_pick_only ? __("Pick the batches to reserve") : __("Not enough stock of the exact length"),
+        size: "extra-large",
         fields: [{ fieldtype: "HTML", fieldname: "info" }],
-        primary_action_label: __("Reserve other lengths too"),
+        primary_action_label: all_pick_only ? __("Reserve ticked batches") : __("Reserve ticked batches too"),
         primary_action: () => {
+            const { picks, totals } = collect();
+            const over = rows.findIndex((row, ri) => totals[ri] > flt(row.shortfall) + 0.0005);
+            if (over >= 0) {
+                frappe.msgprint(__("Row #{0}: the ticked batches are more than still needed ({1}). Reduce the pieces.",
+                    [cint(rows[over].idx), fmt(rows[over].shortfall)]));
+                return;
+            }
             answered = true;
             d.hide();
-            on_answer(true);
+            on_done(picks);
         },
-        secondary_action_label: __("Only within range"),
+        secondary_action_label: all_pick_only ? __("Cancel") : __("Only exact length"),
         secondary_action: () => {
             answered = true;
             d.hide();
-            on_answer(false);
+            on_done({});
         },
     });
+    const intro = all_pick_only
+        ? __("F/L and T/L lines take nothing by themselves. Only batches inside the line's range are listed. Tick the batches to reserve; you can change the pieces.")
+        : __("Reserve takes only stock of the ordered length. Tick the batches of other lengths the customer accepted; you can change the pieces. Nothing else is taken.")
+            + (any_pick_only ? " " + __("F/L and T/L lines take nothing by themselves: only batches inside their range are listed.") : "");
+    const outro = all_pick_only
+        ? __("Cancel, or closing this box, reserves nothing on these lines.")
+        : __("Only exact length, or closing this box, reserves just the stock of the ordered length.");
     d.fields_dict.info.$wrapper.html(`
-        <p>${__("The stock within the length range does not cover these rows. The rest would come from other lengths, oldest stock first:")}</p>
-        <table class="table table-bordered table-sm">
-            <thead><tr>
-                <th>${__("Item")}</th><th>${__("Length")}</th>
-                <th class="text-right">${__("To Reserve")}</th>
-                <th class="text-right">${__("Within Range")}</th>
-                <th>${__("From Other Lengths")}</th>
-            </tr></thead>
-            <tbody>${body}</tbody>
-        </table>
-        <p class="text-muted">${__("Only within range, or closing this box, reserves just the stock within the range.")}</p>`);
+        <p>${intro}</p>
+        ${body}
+        <p class="text-muted">${outro}</p>`);
+    d.$wrapper.on("change input", ".madhav-pick, .madhav-pick-pcs", function () {
+        if ($(this).hasClass("madhav-pick-pcs") && cint($(this).val()) > 0) {
+            d.$wrapper.find(`.madhav-pick[data-row="${$(this).attr("data-row")}"][data-batch="${$(this).attr("data-batch")}"]`)
+                .prop("checked", true);
+        }
+        refresh_totals();
+    });
     d.onhide = () => {
         if (!answered) {
             answered = true;
-            on_answer(false);
+            on_done({});
         }
     };
     d.show();

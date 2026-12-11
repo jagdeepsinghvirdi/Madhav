@@ -24,7 +24,22 @@ DEFAULT_INVOICE_QTY_TOLERANCE_PERCENT = 3
 def on_submit(doc, method=None):
     if not doc.items:
         return
+    _on_submit(doc)
+    # After the release above and the bar counts: weight left on a batch with
+    # no bar is taken out (team answer 4.8 / sheet 7 Q8, 5 Dec 2026).
+    from madhav.doc_events.leftover_weight import remove_leftover_weight
 
+    remove_leftover_weight(doc)
+
+
+def before_cancel(doc, method=None):
+    """Cancel the note's leftover removal before its stock comes back."""
+    from madhav.doc_events.leftover_weight import cancel_leftover_removal
+
+    cancel_leftover_removal(doc)
+
+
+def _on_submit(doc):
     release_fully_delivered_so_reservations(doc)
 
     keys = {
@@ -2565,8 +2580,6 @@ def _delivery_tolerance_percent():
 # the invoice weight is often ~9 % over. R/L keeps the check until the team
 # says otherwise.
 NO_TOLERANCE_ASSORTED_LENGTHS = ("T/L", "F/L")
-# Live release of 5 Dec 2026: held until the team tests it on demo.
-HOLD_TL_FL_EXEMPTION = True
 
 
 def _row_assorted_length(row):
@@ -2594,12 +2607,7 @@ def _skips_invoice_qty_tolerance(row):
     """T/L and F/L rows: Invoice Qty may differ from Qty by any percent.
 
     A few old order lines say "FL" / "TL"; they count the same.
-
-    Held on demo for live (5 Dec 2026): the team has not tested it yet
-    (feedback 9, Part B 1), so T/L and F/L keep the 3 % check on live.
     """
-    if HOLD_TL_FL_EXEMPTION:
-        return False
     value = _row_assorted_length(row).replace("/", "").replace(" ", "").upper()
     return value in {v.replace("/", "") for v in NO_TOLERANCE_ASSORTED_LENGTHS}
 
@@ -5654,6 +5662,9 @@ def release_fully_delivered_so_reservations(doc):
             "reference_name": doc.name,
             "content": RELEASED_SRE_COMMENT_PREFIX + json.dumps(released),
         }).insert(ignore_permissions=True)
+        from madhav.madhav.utils.reservation_release_log import ALL_BARS_DELIVERED, log_releases
+
+        log_releases(released, "Delivery Note", doc.name, ALL_BARS_DELIVERED)
 
 
 def restore_released_so_reservations(doc):
@@ -5714,6 +5725,10 @@ def restore_released_so_reservations(doc):
         frappe.db.set_value(
             "Comment", c.name, "content", RESTORED_SRE_COMMENT_PREFIX + json.dumps(records),
         )
+    if comments:
+        from madhav.madhav.utils.reservation_release_log import mark_restored
+
+        mark_restored("Delivery Note", doc.name)
     return restored
 
 
@@ -5757,9 +5772,10 @@ def keep_released_weight_taken_by_later_plans(doc, restored):
             if to_hold <= 1e-6:
                 break
             taken = 0.0
+            taken_entries = []
             for e in rec["entries"]:
                 row = frappe.db.get_value(
-                    "Serial and Batch Entry", e["name"], ["qty", "delivered_qty"], as_dict=True
+                    "Serial and Batch Entry", e["name"], ["qty", "delivered_qty", "batch_no"], as_dict=True
                 )
                 if not row:
                     continue
@@ -5771,8 +5787,17 @@ def keep_released_weight_taken_by_later_plans(doc, restored):
                     update_modified=False,
                 )
                 taken += take
+                taken_entries.append(
+                    {"name": e["name"], "qty": flt(row.qty), "batch_no": row.batch_no, "released": take}
+                )
             if taken <= 1e-9:
                 continue
+            from madhav.madhav.utils.reservation_release_log import PLANNED_AFTER, log_releases
+
+            log_releases(
+                [{"sre": rec["sre"], "so_detail": so_detail, "entries": taken_entries}],
+                "Delivery Note", doc.name, PLANNED_AFTER,
+            )
             reserved = flt(frappe.db.get_value("Stock Reservation Entry", rec["sre"], "reserved_qty"))
             frappe.db.set_value(
                 "Stock Reservation Entry", rec["sre"], "reserved_qty", flt(reserved - taken, 6),
@@ -5831,7 +5856,11 @@ def release_stuck_reservations_on_delivered_so_lines(dry_run=1):
             row = {"sre": sre_name, "sales_order": v.voucher_no,
                    "leftover": flt(v.reserved_qty) - flt(v.delivered_qty)}
             if not dry_run:
-                _release_leftover_on_sre(sre_name)
+                from madhav.madhav.utils.reservation_release_log import CLEANUP, log_releases
+
+                log_releases(
+                    [_release_leftover_on_sre(sre_name)], "Stock Reservation Entry", sre_name, CLEANUP
+                )
             out.append(row)
     if not dry_run:
         frappe.db.commit()

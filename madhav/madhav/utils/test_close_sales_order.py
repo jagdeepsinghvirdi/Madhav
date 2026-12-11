@@ -89,8 +89,23 @@ class TestClose(unittest.TestCase):
 		self.assertEqual(se, "MUST26-1")
 		docs["SRE-1"].cancel.assert_called_once()
 		self.assertNotIn("SRE-2", docs)
-		leftover.assert_called_once_with("SRE-2")
+		leftover.assert_called_once()
+		self.assertEqual(leftover.call_args.args, ("SRE-2",))
 		move.assert_called_once()
+
+	def test_close_logs_what_it_released(self):
+		"""Answer 4.8, 4c-i (5 Dec 2026): the release is kept in the Reservation Release Log."""
+		plan = frappe._dict(target=MILL, unreserve_only=[], moves=[],
+			reservations=[frappe._dict(_sre("SRE-1", 2.0), open_qty=2.0), frappe._dict(_sre("SRE-2", 3.0, 1.0), open_qty=2.0)])
+		log = "madhav.madhav.utils.reservation_release_log"
+		with patch(f"{log}.log_releases") as log_releases, \
+			patch(f"{log}.cancelled_reservation_record", side_effect=lambda n: {"sre": n, "whole": True}):
+			self._close(plan)
+		log_releases.assert_called_once()
+		records, source_doctype, source_name, reason = log_releases.call_args.args
+		self.assertEqual((source_doctype, source_name, reason), ("Sales Order", SO.name, "Order closed"))
+		self.assertEqual(records[0], {"sre": "SRE-1", "whole": True})
+		self.assertEqual(len(records), 2)
 
 	def test_nothing_reserved_closes_as_usual(self):
 		se, docs, leftover, move = self._close(frappe._dict(target=MILL, reservations=[], moves=[], unreserve_only=[]))

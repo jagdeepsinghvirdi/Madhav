@@ -49,6 +49,20 @@ def get_tolerance_pool(sales_order):
 	return flt(total_so_qty * tolerance_pct / 100)
 
 
+def _held(sales_order=None, sales_order_item=None, tolerance=None):
+	"""Stock held in QC for the order / line and not reserved yet (MAD-134):
+	counted wherever its reservation would be, so it can't be given twice."""
+	from madhav.madhav.utils.qc_line import held_qty
+
+	return held_qty(sales_order=sales_order, sales_order_item=sales_order_item, tolerance=tolerance)
+
+
+def held_by_line(sales_order=None, sales_order_items=None):
+	from madhav.madhav.utils import qc_line
+
+	return qc_line.held_by_line(sales_order=sales_order, sales_order_items=sales_order_items)
+
+
 def get_used_tolerance_qty(sales_order, exclude_sre=None):
 	"""SO-wide tolerance already used, identified by custom_is_tolerance flag
 	(NOT warehouse). Delivered tolerance SREs still count as used - the
@@ -67,7 +81,7 @@ def get_used_tolerance_qty(sales_order, exclude_sre=None):
 			{"so": sales_order, "exclude": exclude_sre},
 		)[0][0]
 		or 0
-	)
+	) + _held(sales_order=sales_order, tolerance=1)
 
 
 def get_active_tolerance_qty(sales_order, exclude_sre=None):
@@ -92,7 +106,7 @@ def get_active_tolerance_qty(sales_order, exclude_sre=None):
 			{"so": sales_order, "exclude": exclude_sre},
 		)[0][0]
 		or 0
-	)
+	) + _held(sales_order=sales_order, tolerance=1)
 
 
 def get_base_reserved_qty(sales_order_item, exclude_sre=None):
@@ -115,7 +129,7 @@ def get_base_reserved_qty(sales_order_item, exclude_sre=None):
 			{"sod": sales_order_item, "exclude": exclude_sre},
 		)[0][0]
 		or 0
-	)
+	) + _held(sales_order_item=sales_order_item, tolerance=0)
 
 
 def get_so_base_reserved_qty(sales_order, exclude_sre=None):
@@ -138,7 +152,7 @@ def get_so_base_reserved_qty(sales_order, exclude_sre=None):
 			{"so": sales_order, "exclude": exclude_sre},
 		)[0][0]
 		or 0
-	)
+	) + _held(sales_order=sales_order, tolerance=0)
 
 
 def get_so_pending_stock_qty(sales_order):
@@ -205,13 +219,38 @@ def get_consumed_tolerance_qty(sales_order, exclude_sre=None):
 	# reservation - which made an exactly-reserved line look over-reserved by
 	# the delivered amount and wrongly burned that much tolerance a second
 	# time.  Ordered qty vs gross base reservation is delivery-independent.
+	#
+	# Team feedback 9 (4 Dec 2026), point 6 / Q9-4: a line is also over its
+	# order by what was DELIVERED above it.  QC lines are not reserved at
+	# production and ship straight from accepted stock, so an over-delivery
+	# there never used the 20 % (MU-SO26-00498 line 13: 18.879 delivered
+	# against 18.105 ordered, no reservation; 117 lines on 37 open orders).
+	# So the line's overflow is the larger of base reserved and delivered,
+	# above the ordered qty.  Delivered is net of returns; what shipped
+	# against a tolerance reservation is left out, because that reservation
+	# is already counted above.
 	lines = frappe.db.sql(
 		"""
-		select name, stock_qty as ordered
+		select name, stock_qty as ordered,
+			ifnull(delivered_qty, 0) * ifnull(nullif(conversion_factor, 0), 1) as delivered
 		from `tabSales Order Item` where parent=%s and docstatus=1
 		""",
 		sales_order,
 		as_dict=True,
+	)
+	delivered_on_tolerance = dict(
+		frappe.db.sql(
+			"""
+			select voucher_detail_no, sum(delivered_qty)
+			from `tabStock Reservation Entry`
+			where voucher_type='Sales Order' and voucher_no=%(so)s
+				and docstatus=1 and ifnull(custom_is_tolerance,0)=1
+			group by voucher_detail_no
+			""",
+			{"so": sales_order},
+		)
+		if frappe.db.has_column("Stock Reservation Entry", "custom_is_tolerance")
+		else []
 	)
 	reserved_by_line = dict(
 		frappe.db.sql(
@@ -228,8 +267,12 @@ def get_consumed_tolerance_qty(sales_order, exclude_sre=None):
 		)
 		or []
 	)
+	# Stock held in QC for a line (MAD-134) counts as reserved on it.
+	held = held_by_line(sales_order=sales_order)
 	for line in lines:
-		overflow = flt(reserved_by_line.get(line.name)) - flt(line.ordered)
+		delivered = flt(line.delivered) - flt(delivered_on_tolerance.get(line.name))
+		reserved = flt(reserved_by_line.get(line.name)) + flt((held.get(line.name) or {}).get("base"))
+		overflow = max(reserved, delivered) - flt(line.ordered)
 		if overflow > 0:
 			used += overflow
 
@@ -273,6 +316,10 @@ def get_batch_available_qty(item_code, warehouse, batch_no, exclude_sre=None):
 		)[0][0]
 		or 0
 	)
+	# Held in QC for an order line, not reserved yet (MAD-134): not free.
+	from madhav.madhav.utils.qc_line import held_batch_map
+
+	reserved_qty += flt((held_batch_map(warehouse, [batch_no]).get(batch_no) or {}).get("qty"))
 
 	return max(0, floor_qty(actual_qty - reserved_qty, 3))
 
@@ -495,7 +542,9 @@ def get_so_line_allowance(
 	line_remaining = floor_qty(
 		remaining_qty_within_production_plan_bucket(
 			pending_stock_qty,
-			so_item.get("production_plan_qty"),
+			# Production Plan "For Mill Stock" (team feedback 11, C4): the planner
+			# covers part of what the new plan would roll, not only earlier plans.
+			0 if frappe.flags.get("reserve_outside_plan_bucket") else so_item.get("production_plan_qty"),
 			base_reserved,
 			already_staged_qty=already_staged_qty,
 		),
@@ -530,6 +579,35 @@ def get_so_length_window(sales_order_item):
 	)
 
 
+def get_auto_reserve_length_window(sales_order_item):
+	"""(min_length, max_length, so_length) for the automatic reservation of the
+	order's own production (Finish Work Order / Stock Transfer).
+
+	Team feedback 9 (4 Dec 2026), Q9-1b: the exact ordered length, like the
+	Reserve button; no exact length on an F/L or T/L line (min/max None):
+	there only bars inside the range are reserved (team feedback 11, 1.3:
+	assorted_length.production_skip_message). Since 1 Oct every
+	own-production reservation with a single length was exact.
+	Party Transfer keeps get_so_length_window (± 2 m).
+	"""
+	from madhav.madhav.monkey_patch.stock_reservation_entry import EXACT_LENGTH_TOLERANCE
+	from madhav.madhav.utils.assorted_length import is_assorted
+	from madhav.release_holds import HOLD_FWO_EXACT_LENGTH
+
+	if HOLD_FWO_EXACT_LENGTH:
+		# Live release hold (MAD-182): the Sales Order length +/- 2 m, as before.
+		return get_so_length_window(sales_order_item)
+	if not sales_order_item or not frappe.db.has_column("Sales Order Item", "length_size"):
+		return None, None, 0
+	line = frappe.db.get_value(
+		"Sales Order Item", sales_order_item, ["length_size", "assorted_length"], as_dict=True
+	) or frappe._dict()
+	so_length = flt(line.get("length_size"))
+	if so_length <= 0 or is_assorted(line.get("assorted_length")):
+		return None, None, so_length
+	return so_length - EXACT_LENGTH_TOLERANCE, so_length + EXACT_LENGTH_TOLERANCE, so_length
+
+
 def resolve_reservation_length(length=None, batch_no=None):
 	"""Prefer the explicit row length, else Batch.average_length."""
 	resolved = flt(length)
@@ -547,12 +625,13 @@ def validate_length_for_so_reservation(
 	item_code=None,
 	batch_no=None,
 ):
-	"""Block SO reservation when length is outside Sales Order length ±2.
+	"""Block SO reservation when the length is not the Sales Order line's
+	(exact; any length on F/L / T/L lines; team feedback 9, Q9-1b).
 
 	Throws a clear ValidationError so Stock Transfer / FWO submit cannot
 	silently reserve the wrong length against the Sales Order.
 	"""
-	min_length, max_length, so_length = get_so_length_window(sales_order_item)
+	min_length, max_length, so_length = get_auto_reserve_length_window(sales_order_item)
 	if min_length is None:
 		return
 
@@ -561,13 +640,11 @@ def validate_length_for_so_reservation(
 		frappe.throw(
 			frappe._(
 				"Cannot reserve against Sales Order {0}: length is missing for item {1}. "
-				"Sales Order length is {2} (allowed {3} to {4})."
+				"Sales Order length is {2}."
 			).format(
 				frappe.bold(sales_order or ""),
 				frappe.bold(item_code or ""),
 				frappe.bold(so_length),
-				frappe.bold(min_length),
-				frappe.bold(max_length),
 			)
 		)
 
@@ -575,16 +652,13 @@ def validate_length_for_so_reservation(
 		frappe.throw(
 			frappe._(
 				"Cannot reserve against Sales Order {0}: length {1} for item {2} "
-				"is outside the allowed range {3} to {4} "
-				"(Sales Order length {5} ± {6})."
+				"is not the Sales Order length {3}. Make the row unplanned (variation) "
+				"if another length was rolled."
 			).format(
 				frappe.bold(sales_order or ""),
 				frappe.bold(resolved_length),
 				frappe.bold(item_code or ""),
-				frappe.bold(min_length),
-				frappe.bold(max_length),
 				frappe.bold(so_length),
-				frappe.bold(SO_LENGTH_TOLERANCE),
 			)
 		)
 
@@ -627,7 +701,7 @@ def get_auto_reserve_available_qty(sales_order, exclude_sre=None):
 			""",
 			(sales_order, exclude_sre, exclude_sre),
 		)[0][0]
-	)
+	) + _held(sales_order=sales_order)
 	return max(0, floor_qty(max_reserved_qty - already_reserved, 3))
 
 
@@ -712,6 +786,28 @@ class BatchWiseReservationTool(Document):
 	def validate(self):
 		self._validate_reservation_within_batch()
 		self._validate_pieces_match_qty()
+		self._validate_assorted_lengths()
+		self._validate_qc_lines_not_from_qc_warehouse()
+
+	def _validate_assorted_lengths(self):
+		"""Team feedback 11, 1.3: on an F/L / T/L order line only batches
+		inside its range (F/L 10-12 m, T/L 5-7 m) can be reserved."""
+		from madhav.madhav.utils.assorted_length import throw_if_out_of_range
+
+		for row in self.get("reservation_batches") or []:
+			if row.sales_order_item:
+				throw_if_out_of_range(row.sales_order_item, batch_no=row.batch_no, length=row.length, row_idx=row.idx)
+
+	def _validate_qc_lines_not_from_qc_warehouse(self):
+		"""MAD-134: a QC line is reserved only after QC acceptance; stock
+		already in Quality Inspection can't be held for it from there."""
+		from madhav.madhav.utils.qc_line import refuse_qc_line_from_qc_warehouse
+
+		for row in self.get("reservation_batches") or []:
+			if row.sales_order_item:
+				refuse_qc_line_from_qc_warehouse(
+					row.sales_order_item, row.source_warehouse or self.warehouse, row.sales_order, idx=row.idx
+				)
 
 	def _validate_pieces_match_qty(self):
 		"""BWRT 3: a staged row's pieces and qty must agree, whichever one
@@ -773,11 +869,11 @@ class BatchWiseReservationTool(Document):
 			warehouse, qty, pieces = row.source_warehouse, round(row.reserved_qty, 3), row.reserved_pieces
 			if row.sales_order and needs_qc_route(row.sales_order_item, warehouse, row.sales_order):
 				# Team feedback 7, Q5 / BWRT 2: on a QC line the stock goes to
-				# Quality Inspection first and is reserved there (a QC hold).
-				routed = self.move_row_to_qc(row)
-				if not routed:
-					continue
-				warehouse, qty, pieces = routed
+				# Quality Inspection first. MAD-134 (feedback 11, 1.5): it is
+				# held there for the line and reserved only when a Stock
+				# Transfer accepts it.
+				self.move_row_to_qc(row)
+				continue
 			self.create_fg_stock_reservation(
 				item_code=row.item_code,
 				warehouse=warehouse,
@@ -797,8 +893,9 @@ class BatchWiseReservationTool(Document):
 		if self._qc_moves:
 			frappe.msgprint(
 				frappe._(
-					"Stock for order lines with QC was moved to Quality Inspection and reserved there: {0}. "
-					"It is Under Inspection until a Stock Transfer accepts or rejects it."
+					"Stock for order lines with QC was moved to Quality Inspection: {0}. "
+					"It is Under Inspection there and is reserved for the order line only when a Stock Transfer "
+					"accepts it to Finished Goods."
 				).format(", ".join(frappe.utils.get_link_to_form("Stock Entry", n) for n in self._qc_moves)),
 				title=frappe._("Sent to Quality Inspection"),
 				indicator="blue",
@@ -816,10 +913,11 @@ class BatchWiseReservationTool(Document):
 			)
 
 	def move_row_to_qc(self, row):
-		"""Move what this row may reserve to the QC warehouse.
+		"""Move what this row may reserve to the QC warehouse, where it is
+		held for the line until a Stock Transfer accepts it (MAD-134).
 
-		Returns (QC warehouse, qty, pieces) to reserve there, or None when
-		nothing can be reserved (a warning is shown, as for any row)."""
+		Returns (QC warehouse, qty, pieces) moved, or None when nothing can
+		be reserved (a warning is shown, as for any row)."""
 		from madhav.madhav.utils.qc_line import move_to_qc, qc_warehouse_for_line
 
 		if not hasattr(self, "_reservation_warnings"):
@@ -1116,7 +1214,11 @@ def get_reserved_pieces_map(so_details):
 	)
 	# Bars still reserved and not yet delivered, as whole bars (team feedback 4:
 	# a partly delivered reservation showed its delivered bars as reserved).
-	return {d.sales_order_item: cint(math.floor(flt(d.pieces) + 0.5)) for d in rows}
+	# Bars held in QC for the line (MAD-134) are given to it too.
+	pieces = {d.sales_order_item: flt(d.pieces) for d in rows}
+	for line, held in held_by_line(sales_order_items=so_details).items():
+		pieces[line] = pieces.get(line, 0) + flt(held.pieces)
+	return {line: cint(math.floor(flt(p) + 0.5)) for line, p in pieces.items()}
 
 
 @frappe.whitelist()
@@ -1233,6 +1335,11 @@ def add_to_reservation_batches(
 	doc = frappe.get_doc("Batch Wise Reservation Tool", docname)
 	if doc.docstatus != 0:
 		frappe.throw(frappe._("Cannot modify a submitted or cancelled document."))
+
+	# Team feedback 11, 1.3: F/L / T/L lines take only lengths inside the range.
+	from madhav.madhav.utils.assorted_length import throw_if_out_of_range
+
+	throw_if_out_of_range(sales_order_item, batch_no=batch_no, length=length)
 
 	for row in doc.get("reservation_batches"):
 		if row.batch_no == batch_no and row.sales_order_item == sales_order_item:
@@ -1400,6 +1507,11 @@ def fetch_available_batches(item_code, warehouse, pending_qty=0, reserve_qty=0):
 		{"warehouse": warehouse, "batch_names": tuple(batch_names)}, as_dict=True,
 	)
 	reserved_map = {d.batch_no: flt(d.reserved_qty) for d in reserved_qty_map}
+	# Held in QC for an order line, not reserved yet (MAD-134): not free.
+	from madhav.madhav.utils.qc_line import held_batch_map
+
+	for batch_no, held in held_batch_map(warehouse, batch_names).items():
+		reserved_map[batch_no] = reserved_map.get(batch_no, 0) + flt(held["qty"])
 
 	result = []
 	for row in batch_stock:
@@ -1483,6 +1595,21 @@ def get_reserved_batches(docname):
 				"status": sre.status,
 				"is_tolerance": cint(tolerance_by_name.get(sre.name, 0)),
 			})
+
+	# MAD-134: stock held in QC for a QC line is not reserved yet.
+	from madhav.madhav.utils.qc_line import pending_holds, qc_moves_of
+
+	moves = qc_moves_of("Batch Wise Reservation Tool", docname)
+	for h in pending_holds(stock_entries=moves) if moves else []:
+		reserved_batches.append({
+			"sales_order": h.sales_order,
+			"item_code": h.item_code,
+			"batch_no": h.batch_no,
+			"reserved_qty": h.open_qty,
+			"warehouse": frappe._("{0} (Under Inspection: reserved after QC acceptance)").format(h.warehouse),
+			"status": "Under Inspection",
+			"is_tolerance": cint(h.is_tolerance),
+		})
 
 	return reserved_batches
 

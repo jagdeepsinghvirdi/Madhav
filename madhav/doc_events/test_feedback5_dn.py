@@ -157,7 +157,8 @@ class TestRestoreReportsWhatItPutBack(FrappeTestCase):
 		p = db.patches()
 		with p[0], p[1], p[2], p[3], \
 			patch.object(dn.frappe, "get_all", return_value=[comment]), \
-			patch.object(dn.frappe, "delete_doc"):
+			patch.object(dn.frappe, "delete_doc"), \
+			patch("madhav.madhav.utils.reservation_release_log.mark_restored"):
 			out = dn.restore_released_so_reservations(SimpleNamespace(name="DCA/26-27/1592"))
 		return db, out
 

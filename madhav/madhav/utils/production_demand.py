@@ -20,7 +20,9 @@ without touching the plan itself:
   does not open anything.
 
 Effective planned = planned - released - given away. The Production Plan
-remaining-quantity rule uses the effective figure. Nothing is stored: every
+remaining-quantity rule uses the effective figure. Production sent to a
+rejected warehouse (``get_rejected_production``) is added back to what is
+still to plan on top of it (team feedback 11, 2.3). Nothing is stored: every
 figure is read from Work Orders, plan rows, reservations and transfers, so
 cancelling a transfer corrects it automatically.
 
@@ -261,8 +263,100 @@ def get_effective_planned(sales_order_item, production_plan_qty=None, production
 	return out
 
 
+# Rejected production (team answer PS1, 30 Nov 2026, MAD-045; team feedback
+# 11, 2.3, MAD-200): the line's own production sent to a rejected warehouse
+# goes back to the line's pending, in qty and pieces, so a new Production Plan
+# can plan it again. Two ways in:
+# * a Stock Transfer of the line's manufacture entry to a rejected warehouse
+#   (from Quality Inspection, or later from Finished Goods once unreserved);
+# * the Finish Work Order made it straight into a rejected warehouse.
+# Read live from submitted documents: cancelling the Stock Transfer undoes it.
+_REJECTED_BY_TRANSFER_SQL = """
+	select wo.sales_order_item as line, sum(sti.qty) as qty,
+		sum(cast(ifnull(nullif(sti.pieces, ''), '0') as decimal(18, 6))) as pieces
+	from `tabStock Transfer Item` sti
+	inner join `tabStock Transfer` st on st.name = sti.parent and st.docstatus = 1
+	inner join `tabStock Entry` se on se.name = sti.source_document_name
+		and se.docstatus = 1 and se.purpose = 'Manufacture'
+	inner join `tabWork Order` wo on wo.name = se.work_order
+		and ifnull(wo.production_plan_sub_assembly_item, '') = ''
+	inner join `tabWarehouse` w
+		on w.name = ifnull(nullif(sti.target_warehouse, ''), st.target_warehouse)
+		and w.is_rejected_warehouse = 1
+	{join_open}
+	where sti.source_document_type = 'Stock Entry'
+		and sti.item_code = wo.production_item
+		and ifnull(wo.sales_order_item, '') != ''
+		{cond}
+	group by wo.sales_order_item
+"""
+
+_REJECTED_AT_MILL_SQL = """
+	select wo.sales_order_item as line, sum(sed.transfer_qty) as qty, sum(ifnull(sed.pieces, 0)) as pieces
+	from `tabStock Entry Detail` sed
+	inner join `tabStock Entry` se on se.name = sed.parent
+		and se.docstatus = 1 and se.purpose = 'Manufacture'
+	inner join `tabWork Order` wo on wo.name = se.work_order
+		and ifnull(wo.production_plan_sub_assembly_item, '') = ''
+	inner join `tabWarehouse` w on w.name = sed.t_warehouse and w.is_rejected_warehouse = 1
+	{join_open}
+	where sed.is_finished_item = 1
+		and sed.item_code = wo.production_item
+		and ifnull(wo.sales_order_item, '') != ''
+		{cond}
+	group by wo.sales_order_item
+"""
+
+_OPEN_ORDER_JOIN = """inner join `tabSales Order` so on so.name = wo.sales_order
+	and so.docstatus = 1 and so.status not in ('Closed', 'Completed', 'Cancelled')"""
+
+
+def _rejected_rows(sales_order_items=None, open_orders_only=False):
+	"""{line: _dict(qty, pieces)} of rejected production, by line."""
+	params = {}
+	cond = ""
+	if sales_order_items is not None:
+		if not sales_order_items:
+			return {}
+		params["lines"] = tuple(sales_order_items)
+		cond = "and wo.sales_order_item in %(lines)s"
+	join_open = _OPEN_ORDER_JOIN if open_orders_only else ""
+	out = {}
+	for query in (_REJECTED_BY_TRANSFER_SQL, _REJECTED_AT_MILL_SQL):
+		for r in frappe.db.sql(query.format(join_open=join_open, cond=cond), params, as_dict=True):
+			cur = out.setdefault(r.line, frappe._dict(qty=0.0, pieces=0.0))
+			cur.qty += flt(r.qty)
+			cur.pieces += flt(r.pieces)
+	return out
+
+
+def get_rejected_production(sales_order_item):
+	"""Qty and pieces of the line's own production sent to a rejected warehouse.
+
+	Only production of Work Orders made for this line (same item) counts:
+	stock reserved from elsewhere and rejected in QC gives its reservation
+	back instead, which already reopens the line.
+	"""
+	empty = frappe._dict(qty=0.0, pieces=0.0)
+	if not sales_order_item:
+		return empty
+	reduced = frappe.flags.get("pp_reduced_lines")
+	if reduced is not None and sales_order_item not in reduced:
+		return empty
+	cache = frappe.flags.get("pp_demand_cache")
+	key = ("rejected", sales_order_item)
+	if cache is not None and key in cache:
+		return cache[key]
+	out = _rejected_rows([sales_order_item]).get(sales_order_item) or empty
+	out = frappe._dict(qty=flt(out.qty, 6), pieces=flt(out.pieces, 6))
+	if cache is not None:
+		cache[key] = out
+	return out
+
+
 def lines_with_planned_reductions(sales_order_items=None, open_orders_only=False):
-	"""SO line names that have a Work Order release or a production transfer-out.
+	"""SO line names that have a Work Order release, a production transfer-out
+	or rejected production.
 
 	Used to widen the Production Plan's SQL pre-filters, which only look at
 	``qty > production_plan_qty`` / ``qty > work_order_qty``.
@@ -309,4 +403,8 @@ def lines_with_planned_reductions(sales_order_items=None, open_orders_only=False
 				params,
 			)
 		)
+	names.update(
+		line for line, r in _rejected_rows(sales_order_items, open_orders_only).items()
+		if r.qty > QTY_EPSILON or r.pieces > 0
+	)
 	return names

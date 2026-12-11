@@ -93,11 +93,13 @@
   },
   {
    "columns": 2,
+   "description": "Filled on Save: the oldest batches with free stock (team feedback 9).",
    "fieldname": "batch_no",
    "fieldtype": "Link",
    "in_list_view": 1,
    "label": "Batch No",
-   "options": "Batch"
+   "options": "Batch",
+   "read_only": 1
   },
   {
    "fieldname": "column_break_izxi",
@@ -124,8 +126,7 @@
    "fieldname": "pieces",
    "fieldtype": "Float",
    "in_list_view": 1,
-   "label": "Pieces",
-   "reqd": 1
+   "label": "Pieces"
   },
   {
    "columns": 1,
@@ -159,7 +160,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-10-05 00:00:00.000000",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Madhav",
  "name": "Raw Material Items",

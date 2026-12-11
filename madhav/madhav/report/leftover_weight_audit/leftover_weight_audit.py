@@ -3,27 +3,36 @@
 """Leftover Weight Audit (team answer 4.8, 1 Dec 2026: "we need report of such
 transactions for audit").
 
-Three kinds of row:
+Kinds of row:
 - Weight added by Delivery Note: the Stock Reconciliation a Deliver-as-Qty
   note posts when the bars weigh more than the batch holds.
+- Leftover weight removed: the Stock Reconciliation a note posts when it took
+  the last bars of a batch and up to 3 % of the batch's weight was left
+  (from 5 Dec 2026); "Leftover removal cancelled" when the note was cancelled.
 - Reservation released: weight a Delivery Note freed from a reservation once
-  every reserved bar of the batch was delivered (the note's release comment).
+  every reserved bar of the batch was delivered; "(order closed)" for what
+  closing an order released. From the Reservation Release Log (5 Dec 2026 on)
+  and, before it, the note's release comment.
 - Reservation restored (note cancelled): the same weight put back when that
   note was cancelled (negative), from 2 Dec 2026 on.
-- Leftover pending: batches with 0 bars that still hold weight, today. The
-  ERP does not issue this weight out; it is listed here for stores to check.
+- Leftover pending: batches with 0 bars that still hold weight, today, with
+  why the ERP did not remove it (above 3 %, still reserved, older than the
+  automatic removal). It is listed here for stores to check.
 
-The date filters apply to the first two; Leftover pending is always as of now.
+The date filters apply to all but Leftover pending, which is always as of now.
 """
 
 import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import flt, getdate
 
 ADDED = "Weight added by Delivery Note"
+REMOVED = "Leftover weight removed"
+REMOVAL_CANCELLED = "Leftover removal cancelled (note cancelled)"
 RELEASED = "Reservation released"
+RELEASED_CLOSED = "Reservation released (order closed)"
 RESTORED = "Reservation restored (note cancelled)"
 PENDING = "Leftover pending"
 EPS = 0.0005
@@ -34,8 +43,11 @@ def execute(filters=None):
 	data = []
 	if filters.get("event") in (None, "", ADDED):
 		data += weight_added(filters)
-	if filters.get("event") in (None, "", RELEASED, RESTORED):
-		events = (RELEASED, RESTORED) if not filters.get("event") else (filters.event,)
+	if filters.get("event") in (None, "", REMOVED, REMOVAL_CANCELLED):
+		events = (REMOVED, REMOVAL_CANCELLED) if not filters.get("event") else (filters.event,)
+		data += weight_removed(filters, events)
+	if filters.get("event") in (None, "", RELEASED, RELEASED_CLOSED, RESTORED):
+		events = (RELEASED, RELEASED_CLOSED, RESTORED) if not filters.get("event") else (filters.event,)
 		data += reservations_released(filters, events)
 	if filters.get("event") in (None, "", PENDING):
 		data += leftover_pending(filters)
@@ -61,6 +73,7 @@ def get_columns():
 		{"label": _("Leftover (t)"), "fieldname": "leftover_qty", "fieldtype": "Float", "precision": 3, "width": 95},
 		{"label": _("Bars"), "fieldname": "bars", "fieldtype": "Float", "precision": 0, "width": 60},
 		{"label": _("User"), "fieldname": "user", "fieldtype": "Link", "options": "User", "width": 170},
+		{"label": _("Note"), "fieldname": "note", "fieldtype": "Data", "width": 260},
 	]
 
 
@@ -132,6 +145,55 @@ def weight_added(filters):
 	return out
 
 
+def weight_removed(filters, events=(REMOVED, REMOVAL_CANCELLED)):
+	"""Removal vouchers of Delivery Notes (cancelled ones give both rows)."""
+	from madhav.doc_events.leftover_weight import NOTE_FIELD
+
+	if not frappe.get_meta("Stock Reconciliation").has_field(NOTE_FIELD):
+		return []
+	rows = frappe.db.sql(
+		f"""
+		select sr.posting_date, date(sr.modified) as cancelled_date, sr.docstatus, sr.name as voucher_no,
+			sr.owner as user, sr.modified_by, sr.{NOTE_FIELD} as delivery_note,
+			sri.item_code, sri.batch_no, sri.warehouse, sri.current_qty as weight_before
+		from `tabStock Reconciliation Item` sri
+		inner join `tabStock Reconciliation` sr on sr.name = sri.parent
+		where sr.docstatus in (1, 2) and ifnull(sr.{NOTE_FIELD}, '') != ''
+		""",
+		as_dict=True,
+	)
+	out = []
+	for r in rows:
+		base = dict(
+			voucher_type="Stock Reconciliation", voucher_no=r.voucher_no, delivery_note=r.delivery_note,
+			item_code=r.item_code, batch_no=r.batch_no, warehouse=r.warehouse, weight_before=flt(r.weight_before),
+			customer=frappe.db.get_value("Delivery Note", r.delivery_note, "customer"),
+			sales_order=_dn_order(r.delivery_note, r.item_code, r.batch_no),
+		)
+		found = []
+		if REMOVED in events:
+			found.append(frappe._dict(base, event=REMOVED, posting_date=r.posting_date,
+				weight_change=-flt(r.weight_before, 3), user=r.user))
+		if r.docstatus == 2 and REMOVAL_CANCELLED in events:
+			found.append(frappe._dict(base, event=REMOVAL_CANCELLED, posting_date=r.cancelled_date,
+				weight_change=flt(r.weight_before, 3), user=r.modified_by,
+				note=_cancelled_with(r.voucher_no)))
+		out += [x for x in found if _in_dates(x.posting_date, filters) and _keep(x, filters)]
+	return out
+
+
+def _cancelled_with(sr_name):
+	"""A removal cancelled by an earlier note's cancel says which note."""
+	from madhav.doc_events.leftover_weight import CANCELLED_WITH
+
+	return frappe.db.get_value(
+		"Comment",
+		{"reference_doctype": "Stock Reconciliation", "reference_name": sr_name,
+			"content": ["like", CANCELLED_WITH + "%"]},
+		"content",
+	)
+
+
 def _in_dates(date, filters):
 	date = str(date or "")
 	if filters.get("from_date") and date < str(filters.from_date):
@@ -141,9 +203,48 @@ def _in_dates(date, filters):
 	return True
 
 
-def reservations_released(filters, events=(RELEASED, RESTORED)):
-	"""Release records of Delivery Notes. A cancelled note's record is kept
-	(since 2 Dec 2026) and gives both the release and its restore."""
+def reservations_released(filters, events=(RELEASED, RELEASED_CLOSED, RESTORED)):
+	"""Releases from the Reservation Release Log, and before it the release
+	comments of Delivery Notes. A cancelled note's record is kept (since
+	2 Dec 2026) and gives both the release and its restore."""
+	out, logged_notes = released_from_log(filters, events)
+	return out + released_from_comments(filters, events, logged_notes)
+
+
+def released_from_log(filters, events):
+	from madhav.madhav.utils.reservation_release_log import DOCTYPE, ORDER_CLOSED
+
+	if not frappe.db.table_exists(DOCTYPE):
+		return [], set()
+	logs = frappe.get_all(DOCTYPE, fields=[
+		"name", "release_date", "reason", "status", "source_doctype", "source_name", "sales_order",
+		"stock_reservation_entry", "item_code", "batch_no", "warehouse", "reserved_before", "released",
+		"owner", "restored_by", "restored_on"])
+	out, logged_notes = [], set()
+	for g in logs:
+		note = g.source_name if g.source_doctype == "Delivery Note" else None
+		if note:
+			logged_notes.add(note)
+		base = dict(
+			voucher_type="Stock Reservation Entry", voucher_no=g.stock_reservation_entry,
+			delivery_note=note, sales_order=g.sales_order,
+			customer=frappe.db.get_value("Sales Order", g.sales_order, "customer") if g.sales_order else None,
+			item_code=g.item_code, batch_no=g.batch_no, warehouse=g.warehouse,
+			weight_before=flt(g.reserved_before), note=_(g.reason),
+		)
+		event = RELEASED_CLOSED if g.reason == ORDER_CLOSED else RELEASED
+		rows = []
+		if event in events:
+			rows.append(frappe._dict(base, event=event, posting_date=getdate(g.release_date),
+				released_qty=flt(g.released, 3), user=g.owner))
+		if g.status == "Restored" and RESTORED in events:
+			rows.append(frappe._dict(base, event=RESTORED, posting_date=getdate(g.restored_on),
+				released_qty=-flt(g.released, 3), user=g.restored_by))
+		out += [r for r in rows if _in_dates(r.posting_date, filters) and _keep(r, filters)]
+	return out, logged_notes
+
+
+def released_from_comments(filters, events, logged_notes=()):
 	from madhav.doc_events.delivery_note import RELEASED_SRE_COMMENT_PREFIX, RESTORED_SRE_COMMENT_PREFIX
 
 	comments = frappe.db.sql(
@@ -157,6 +258,8 @@ def reservations_released(filters, events=(RELEASED, RESTORED)):
 	)
 	out = []
 	for c in comments:
+		if c.reference_name in logged_notes:
+			continue
 		restored = c.content.startswith(RESTORED_SRE_COMMENT_PREFIX)
 		prefix = RESTORED_SRE_COMMENT_PREFIX if restored else RELEASED_SRE_COMMENT_PREFIX
 		try:
@@ -244,5 +347,24 @@ def leftover_pending(filters):
 			row.sales_order = _dn_order(row.delivery_note, row.item_code, row.batch_no)
 			row.customer = frappe.db.get_value("Delivery Note", row.delivery_note, "customer")
 		if _keep(row, filters):
+			row.note = _why_pending(row, weight)
 			out.append(row)
 	return out
+
+
+def _why_pending(row, weight):
+	"""Why the automatic removal did not take this weight out."""
+	from madhav.doc_events import leftover_weight as lw
+
+	if lw.reserved_on_batch(row.warehouse, row.batch_no) > EPS:
+		return _("Still reserved: release or deliver the reservation first")
+	came_in = lw.weight_in(row.item_code, row.warehouse, row.batch_no)
+	limit = lw.limit_percent()
+	if came_in <= EPS:
+		return _("No receipt of this batch in this warehouse")
+	percent = flt(weight * 100 / came_in, 1)
+	if percent > limit:
+		return _("{0} % of the {1} t that came in, above {2} %: check the bar count").format(
+			percent, flt(came_in, 3), flt(limit))
+	return _("{0} % of the weight that came in. Not removed automatically: the last bars left "
+		"before 5 Dec 2026, or not by a Delivery Note").format(percent)

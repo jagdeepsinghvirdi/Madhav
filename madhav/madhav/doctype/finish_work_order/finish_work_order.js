@@ -150,6 +150,10 @@ frappe.ui.form.on("Finish Work Order", {
                         row.remaining_qty = wo.qty - wo.produced_qty;
 
                         row.sales_order = wo.sales_order;
+                        row.deliver_as_qty = cint(wo.deliver_as_qty);
+                        if (fwo_weight_follows_pieces(row)) {
+                            row.ready_qty = fwo_section_weight_qty(row);
+                        }
 
                         set_fwo_row_calculations(row);
 
@@ -375,6 +379,15 @@ function fetch_missing_titles(frm) {
 frappe.ui.form.on("Pending Work Orders", {
     ready_qty(frm, cdt, cdn) {
         let row = locals[cdt][cdn];
+        // Team feedback 9, Q9-3: Deliver as Qty off → the weight is the
+        // section weight and can't be changed (the server sets it too).
+        if (fwo_weight_follows_pieces(row)) {
+            const section_qty = fwo_section_weight_qty(row);
+            if (flt(row.ready_qty, 3) !== section_qty) {
+                frappe.model.set_value(cdt, cdn, "ready_qty", section_qty);
+                return;
+            }
+        }
         update_fwo_work_order_totals(frm);
 
         frappe.db.get_single_value("Manufacturing Settings",
@@ -417,6 +430,9 @@ frappe.ui.form.on("Pending Work Orders", {
             update_fwo_work_order_totals(frm);
         });
         frappe.model.set_value(cdt, cdn, "calculated_qty", row.ready_pieces * row.length_size * row.standard_weight / 1000);
+        if (fwo_weight_follows_pieces(row)) {
+            frappe.model.set_value(cdt, cdn, "ready_qty", fwo_section_weight_qty(row));
+        }
         update_fwo_work_order_totals(frm);
     },
 
@@ -461,6 +477,22 @@ frappe.ui.form.on("Pending Work Orders", {
         update_fwo_work_order_totals(frm);
     }
 });
+
+// Team feedback 9 (4 Dec 2026), Q9-3: a Sales Order row with Deliver as Qty
+// off takes the section weight; the weight can't be typed. Same rule as
+// weight_follows_pieces() in finish_work_order.py.
+// Live release hold (MAD-188 / 198, madhav/release_holds.py HOLD_WEIGHT_LOCK):
+// the weight can be typed, as before.
+const FWO_WEIGHT_LOCK_HELD = true;
+
+function fwo_weight_follows_pieces(row) {
+    if (FWO_WEIGHT_LOCK_HELD) return false;
+    return !!(row && row.sales_order && !cint(row.deliver_as_qty) && !cint(row.make_it_unplanned));
+}
+
+function fwo_section_weight_qty(row) {
+    return flt((flt(row.ready_pieces) * flt(row.length_size) * flt(row.standard_weight)) / 1000, 3);
+}
 
 function set_fwo_row_calculations(row) {
     // Mirror server validate() (finish_work_order.py): same formula and the

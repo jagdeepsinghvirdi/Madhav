@@ -205,6 +205,7 @@
    "label": "Excess RM Qty"
   },
   {
+   "default": "Rolling Division - MUPL",
    "fieldname": "cost_center",
    "fieldtype": "Link",
    "label": "Cost Center",
@@ -218,6 +219,7 @@
    "reqd": 1
   },
   {
+   "default": "Rolling Division",
    "fieldname": "branch",
    "fieldtype": "Link",
    "label": "Branch",
@@ -228,7 +230,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-04-08 09:54:43.061286",
+ "modified": "2026-12-08 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Madhav",
  "name": "Finish Work Order",
@@ -252,5 +254,6 @@
  "rows_threshold_for_grid_search": 20,
  "sort_field": "modified",
  "sort_order": "DESC",
- "states": []
+ "states": [],
+ "track_changes": 1
 }
