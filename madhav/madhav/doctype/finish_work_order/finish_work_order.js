@@ -39,6 +39,7 @@ frappe.ui.form.on("Finish Work Order", {
     },
 
     refresh(frm) {
+        add_correct_button(frm);
         set_unplanned_checkbox_lock(frm);
         set_batch_query(frm);
         apply_work_order_filters(frm);
@@ -654,4 +655,34 @@ function set_empty_filters(frm) {
     frm.set_query('sales_order', () => ({ filters: { name: ['in', ['']] } }));
     frm.set_query('wo_number',   () => ({ filters: { name: ['in', ['']] } }));
     frm.set_query('customer',    () => ({ filters: { name: ['in', ['']] } }));
+}
+// Team feedback 12, MAD-208: "Correction should be allowed upto 72 hours to
+// change quantity, pieces, length, batch." Correct cancels this order's own
+// entries and opens an amended copy to correct and submit again.
+function add_correct_button(frm) {
+    if (frm.doc.docstatus !== 1 || frm.is_new()) return;
+    const method = "madhav.madhav.doctype.finish_work_order.correction";
+    frappe.call({
+        method: `${method}.get_correction_status`,
+        args: { name: frm.doc.name },
+        callback(r) {
+            const s = r.message || {};
+            if (!s.allowed || frm.doc.docstatus !== 1) return;
+            const left = s.hours_left == null ? "" : __(" ({0} h left)", [s.hours_left]);
+            frm.add_custom_button(__("Correct") + left, () => {
+                frappe.confirm(
+                    __("Correct {0}? Its stock entries and reservations are cancelled, and an amended copy opens. Correct quantity, pieces, length or batch there and submit it to book the production again.", [frm.doc.name]),
+                    () => frappe.call({
+                        method: `${method}.correct_finish_work_order`,
+                        args: { name: frm.doc.name },
+                        freeze: true,
+                        freeze_message: __("Cancelling and making the amended copy..."),
+                        callback(res) {
+                            if (res.message) frappe.set_route("Form", "Finish Work Order", res.message);
+                        },
+                    })
+                );
+            });
+        },
+    });
 }
