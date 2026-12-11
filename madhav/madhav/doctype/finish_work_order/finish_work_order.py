@@ -213,6 +213,13 @@ def required_rm_from_wo_and_scrap(total_work_order_qty, scrap_qty, precision=3):
 
 
 class FinishWorkOrder(Document):
+    def before_cancel(self):
+        # Team feedback 12, MAD-208: corrections (and cancels) within 72 hours,
+        # and only while the batches made are untouched.
+        from madhav.madhav.doctype.finish_work_order.correction import check_correction_allowed
+
+        check_correction_allowed(self)
+
     def on_cancel(self):
         for row in self.pending_work_orders:
             # Cancel SRE first (filter docstatus=1 so a previously-cancelled
@@ -241,7 +248,10 @@ class FinishWorkOrder(Document):
                 if se.docstatus == 1:
                     se.flags.ignore_links = True
                     se.cancel()
-                row.db_set("stock_entry_reference", "")
+                if not self.flags.madhav_correction:
+                    # A correction keeps the link, so the amended copy can find
+                    # when the production was first submitted (MAD-208).
+                    row.db_set("stock_entry_reference", "")
 
             if had_stock_entry and not row.make_it_unplanned:
                 self._restore_work_order_progress(row)
@@ -262,11 +272,6 @@ class FinishWorkOrder(Document):
         if wo.docstatus != 1:
             return
 
-        finished_qty = flt(
-            row.ready_qty if row.deliver_as_qty else row.calculated_qty, 3
-        )
-        finished_pcs = flt(row.ready_pieces or 0)
-
         restored_qty = restored_wo_qty_after_fwo_cancel(
             wo.qty, getattr(wo, "produced_qty", 0), getattr(row, "qty", 0)
         )
@@ -274,7 +279,11 @@ class FinishWorkOrder(Document):
             wo.db_set("qty", restored_qty)
             _recount_sales_order_line(row.work_order)
 
-        completed_pcs = max(flt(wo.completed_pcs or 0) - finished_pcs, 0)
+        # The Manufacture Stock Entry's own cancel hook
+        # (doc_events/stock_entry.on_cancel) has already taken this row's
+        # pieces off completed_pcs; taking them off again counted a cancelled
+        # (or corrected, MAD-208) order's bars twice.
+        completed_pcs = max(flt(wo.completed_pcs or 0), 0)
         total_pcs = flt(wo.pieces or 0)
         # Stock Entry was cancelled just before this, so produced_qty is
         # already back to its true value.

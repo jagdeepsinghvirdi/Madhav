@@ -144,8 +144,10 @@ class TestWorkOrderPendingQty(FrappeTestCase):
 	def test_cancel_of_one_row_restores_from_produced_qty(self):
 		# Two rows made 4.04 + 0.405 on a 6.5 WO; cancelling the 0.405 row
 		# leaves produced 4.04 → pending 2.46. Old code: min(6.095 + 0.405, 6.5) = 6.5.
+		# completed_pcs 20: the Stock Entry's cancel hook already took the row's
+		# 4 bars off (24 -> 20); the restore doesn't take them again (MAD-208).
 		wo = FakeWorkOrder(docstatus=1, qty=6.5, produced_qty=4.04, pieces=33,
-			completed_pcs=24, pending_pcs=9, pending_qty=6.095)
+			completed_pcs=20, pending_pcs=9, pending_qty=6.095)
 		row = SimpleNamespace(work_order="MFG-WO-2026-04895", ready_qty=0.405,
 			calculated_qty=0.4032, ready_pieces=4, deliver_as_qty=1, qty=6.5)
 		with patch(f"{MOD}.frappe") as mock_frappe:

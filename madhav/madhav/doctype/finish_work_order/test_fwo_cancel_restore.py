@@ -59,7 +59,9 @@ def _restore(row, wo, exists=True):
 
 class TestFwoCancelRestore(FrappeTestCase):
 	def test_restores_pending_qty_and_pieces(self):
-		wo = _restore(_row(), _wo())
+		# The Manufacture Stock Entry's cancel hook has already taken the 61
+		# bars off completed_pcs (doc_events/stock_entry.on_cancel).
+		wo = _restore(_row(), _wo(completed_pcs=0))
 		self.assertEqual(wo.pending_qty, 32.009)
 		self.assertEqual(wo.completed_pcs, 0)
 		self.assertEqual(wo.pending_pcs, 61)
@@ -89,10 +91,12 @@ class TestFwoCancelRestore(FrappeTestCase):
 		self.assertEqual(wo.pending_qty, 0.2)
 		self.assertEqual(wo.recounted, [("MFG-WO-2026-03609",)])
 
-	def test_completed_pieces_never_negative(self):
-		wo = _restore(_row(ready_pieces=100), _wo(completed_pcs=61))
-		self.assertEqual(wo.completed_pcs, 0)
-		self.assertEqual(wo.pending_pcs, 61)
+	def test_bars_are_not_taken_off_twice(self):
+		# MAD-208: the Stock Entry's cancel hook took this row's 10 bars off
+		# (61 -> 51); taking them off again left 41.
+		wo = _restore(_row(ready_pieces=10), _wo(completed_pcs=51))
+		self.assertEqual(wo.completed_pcs, 51)
+		self.assertEqual(wo.pending_pcs, 10)
 
 	def test_skips_draft_work_order(self):
 		wo = _restore(_row(), _wo(docstatus=0))
