@@ -3086,6 +3086,11 @@ from frappe.utils import get_datetime, add_to_date, nowtime
 
 
 def before_submit(self, method):
+    from madhav.doc_events.section_weight_billing import (
+        bill_section_weight,
+        top_up_section_weight_rows,
+    )
+
     if cint(getattr(self, "is_return", 0)):
         return
 
@@ -3107,6 +3112,8 @@ def before_submit(self, method):
     for i in self.items:
         if not i.custom_deliver_as_qty:
             i.difference_qty = 0
+            # Team feedback 12 (MAD-188): own production billed at section weight.
+            bill_section_weight(self, i, already_claimed=claimed)
             _register_dn_row_batch_claims(claimed, i)
             continue
 
@@ -3155,6 +3162,7 @@ def before_submit(self, method):
 
     cancel_stock_reservations_from_so(self)
     create_stock_reconciliation(self)
+    top_up_section_weight_rows(self)
     self.calculate_taxes_and_totals()
 
 CANCELLED_SRE_COMMENT_PREFIX = "MADHAV_DN_CANCELLED_SRE::"

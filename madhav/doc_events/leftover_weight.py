@@ -14,10 +14,11 @@ Rules (answer-4-8-leftover-weight.md, section 4b; account confirmed by the team)
   Settings) of the weight that came into the batch in that warehouse; more
   than that is likely a wrong piece count, so it stays on the Leftover Weight
   Audit as "Leftover pending" for stores to check. No limit on a batch a
-  Finish Work Order made (team feedback 12, MAD-188 / MAD-198: production
-  books the actual weight, a section-weight order is billed the section
-  weight, "and in Last if PCS reduced to Nil then system will automatically
-  create the stock reconciliation");
+  Finish Work Order made that went out on a Deliver-as-Qty-off row (team
+  feedback 12, MAD-188 / MAD-198: production books the actual weight, a
+  section-weight order is billed the section weight, "and in Last if PCS
+  reduced to Nil then system will automatically create the stock
+  reconciliation"; section_weight_billing.py);
 - only weight no reservation holds (the note's release of a fully delivered
   line runs first), and only when nothing moved the batch after the note;
 - Stock Adjustment account (company default), cost center and branch of the
@@ -114,6 +115,7 @@ def leftover_batches(doc):
 	"""(removable, held) batch rows of this submitted note."""
 	limit = limit_percent()
 	removable, held = [], []
+	section_weight_keys = set(batches_on_note(doc, section_weight_rows_only=True))
 	for item_code, warehouse, batch_no in batches_on_note(doc):
 		if not cint(frappe.get_cached_value("Item", item_code, "required_stock_in_pieces")):
 			continue
@@ -126,7 +128,10 @@ def leftover_batches(doc):
 		row = frappe._dict(item_code=item_code, warehouse=warehouse, batch_no=batch_no, weight=weight)
 		row.came_in = weight_in(item_code, warehouse, batch_no)
 		row.percent = flt(weight * 100 / row.came_in, 2) if row.came_in > EPS else None
-		if row.percent is None or (row.percent > limit + 1e-9 and not made_by_finish_work_order(item_code, batch_no)):
+		no_limit = (item_code, warehouse, batch_no) in section_weight_keys and made_by_finish_work_order(
+			item_code, batch_no
+		)
+		if row.percent is None or (row.percent > limit + 1e-9 and not no_limit):
 			held.append(row.update(reason=ABOVE_LIMIT))
 		elif reserved_on_batch(warehouse, batch_no) > EPS:
 			held.append(row.update(reason=RESERVED))
@@ -145,7 +150,7 @@ def limit_percent():
 
 def made_by_finish_work_order(item_code, batch_no):
 	"""True when a submitted Finish Work Order's manufacture entry brought the
-	batch in (its actual weight; the 3 % limit doesn't apply)."""
+	batch in (at its actual weight since team feedback 12)."""
 	return bool(frappe.db.sql(
 		"""select sle.name from `tabStock Ledger Entry` sle
 		inner join `tabSerial and Batch Entry` sbe on sbe.parent = sle.serial_and_batch_bundle
@@ -158,10 +163,12 @@ def made_by_finish_work_order(item_code, batch_no):
 	))
 
 
-def batches_on_note(doc):
+def batches_on_note(doc, section_weight_rows_only=False):
 	keys = []
 	for row in doc.items:
 		if not row.item_code or not row.warehouse:
+			continue
+		if section_weight_rows_only and cint(row.get("custom_deliver_as_qty")):
 			continue
 		batches = []
 		if row.get("serial_and_batch_bundle"):

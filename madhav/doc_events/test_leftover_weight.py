@@ -31,6 +31,7 @@ class TestRules(FrappeTestCase):
 	def judge(self, bars=0.0, weight=0.03, came_in=3.0, reserved=0.0, moved=False, pieces_item=1, limit=3.0,
 			production=False):
 		doc = frappe._dict(name="DN-1", is_return=0)
+		# A section-weight row (the 3 % limit goes for own production there).
 		with patch(f"{MOD}.batches_on_note", return_value=[("FG1", FG, "B-1")]), \
 			patch(f"{MOD}.made_by_finish_work_order", return_value=production), \
 			patch(f"{MOD}.limit_percent", return_value=limit), \
@@ -159,7 +160,16 @@ def logs(source_name):
 
 
 class TestRemovalOnRealData(FrappeTestCase):
+	"""The removal itself, on a typed Qty. A Finish Work Order batch on a
+	section-weight row is billed its section weight since team feedback 12
+	(test_fb12_section_weight_billing); these tests keep the typed Qty."""
+
+	def setUp(self):
+		self.billing = patch("madhav.doc_events.section_weight_billing.bill_section_weight", return_value=None)
+		self.billing.start()
+
 	def tearDown(self):
+		self.billing.stop()
 		frappe.db.rollback()
 
 	def deliver(self, c, share=0.99, pieces=None):
@@ -223,13 +233,16 @@ class TestRemovalOnRealData(FrappeTestCase):
 		self.assertEqual(len(pending), 1)
 		self.assertIn("check the bar count", pending[0]["note"])
 
-	def test_own_production_five_percent_left_is_removed(self):
-		# Team feedback 12 (MAD-188 / MAD-198): a Finish Work Order batch at the
-		# actual weight, billed at less, its last bars gone: no 3 % limit.
+	def test_own_production_bills_section_weight_so_nothing_is_left(self):
+		# Team feedback 12 (MAD-188 / MAD-198): a Finish Work Order batch on a
+		# section-weight row is billed its section weight whatever Qty is typed.
+		# This one was put in at section weight: nothing is left to remove.
+		# (Actual-weight batches: test_fb12_section_weight_billing.)
+		self.billing.stop()
 		c = whole_batch_line(self, production=True)
 		d = self.deliver(c, 0.95)
-		srs = removals(d.name)
-		self.assertEqual(len(srs), 1, "old code: above 3 %, left pending")
+		self.billing.start()
+		self.assertEqual(removals(d.name), [])
 		self.assertAlmostEqual(lw.batch_weight(c.item_code, FG, c.batch_no), 0, places=4)
 
 	def test_bars_still_left_nothing_is_removed(self):
