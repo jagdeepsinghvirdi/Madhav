@@ -327,6 +327,10 @@ doc_events = {
         
     ],
     },
+    "Customer": {
+        # Audit 12 Dec (gap 9): no second active customer with the same GSTIN.
+        "validate": "madhav.doc_events.customer.refuse_duplicate_gstin",
+    },
     "Payment Entry": {
         "validate": "madhav.doc_events.payment_entry.validate_cash_limit",
         "on_submit": [
