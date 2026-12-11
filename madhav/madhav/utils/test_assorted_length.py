@@ -30,6 +30,8 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import add_days, nowdate
 
 from madhav.madhav.utils import assorted_length as al
+import unittest
+from madhav.release_holds import HOLD_ASSORTED_RANGE
 
 PFX = "TFL11-"
 BWRT = "madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool"
@@ -40,9 +42,11 @@ class Reached(Exception):
 
 
 class TestRanges(FrappeTestCase):
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_ranges_live_in_one_place(self):
 		self.assertEqual(al.ASSORTED_LENGTH_RANGES, {"F/L": (10.0, 12.0), "T/L": (5.0, 7.0)})
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_bounds_are_included(self):
 		for length, ok in ((10, True), (12, True), (11.75, True), (9.999, False), (12.001, False), (3.555, False), (0, False)):
 			self.assertEqual(al.length_in_range(length, "F/L"), ok, length)
@@ -54,6 +58,7 @@ class TestRanges(FrappeTestCase):
 			self.assertTrue(al.length_in_range(3.555, assorted))
 			self.assertIsNone(al.assorted_range(assorted))
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_order_line_message(self):
 		row = frappe._dict(idx=2, assorted_length="F/L", length_size=12.001)
 		self.assertEqual(
@@ -115,21 +120,25 @@ class FlLineCase(FrappeTestCase):
 
 
 class TestBatchRefusal(FlLineCase):
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_names_batch_length_and_range(self):
 		b = self.batch("A", 3.555)
 		msg = al.batch_refusal(self.line.name, batch_no=b)
 		for part in (b, "3.555 m", self.line.parent, "row #{0}".format(self.line.idx), "F/L", "10 to 12 m"):
 			self.assertIn(part, msg)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_boundaries(self):
 		for suffix, length, refused in (("A", 10, False), ("B", 12, False), ("C", 12.001, True), ("D", 9.999, True)):
 			self.assertEqual(bool(al.batch_refusal(self.line.name, batch_no=self.batch(suffix, length))), refused, length)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_t_l_boundaries(self):
 		self.set_line(assorted_length="T/L")
 		for suffix, length, refused in (("A", 5, False), ("B", 7, False), ("C", 7.001, True), ("D", 4.999, True)):
 			self.assertEqual(bool(al.batch_refusal(self.line.name, batch_no=self.batch(suffix, length))), refused, length)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_batch_length_wins_over_the_row(self):
 		b = self.batch("A", 3.555)
 		self.assertTrue(al.batch_refusal(self.line.name, batch_no=b, length=11))
@@ -149,6 +158,7 @@ class TestBatchWiseReservationTool(FlLineCase):
 		})
 		return doc
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_staged_row_outside_the_range_is_refused(self):
 		b = self.batch("A", 3.555)
 		with self.assertRaises(frappe.ValidationError) as caught:
@@ -159,6 +169,7 @@ class TestBatchWiseReservationTool(FlLineCase):
 		for suffix, length in (("A", 10), ("B", 12), ("C", 10.27)):
 			self.tool(self.batch(suffix, length), length)._validate_assorted_lengths()
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_reserve_button_refuses_before_staging(self):
 		doc = frappe.get_doc({
 			"doctype": "Batch Wise Reservation Tool", "company": frappe.db.get_value("Sales Order", self.line.parent, "company"),
@@ -197,6 +208,7 @@ class TestPartyTransfer(FlLineCase):
 			doc.validate_rows()
 		return doc.items[0]
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_reservation_outside_the_range_cannot_move_to_an_f_l_line(self):
 		b = self.batch("A", 3.555)
 		with self.assertRaises(frappe.ValidationError) as caught:
@@ -222,6 +234,7 @@ class TestStockUpload(FlLineCase):
 		row = frappe._dict(sales_order=self.line.parent, item_code=self.line.item_code, length=length, qty=1, pieces=5)
 		return doc._order_line(row, {}, {}, get_so_line_allowance)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_f_l_line_with_a_length_outside_the_range_takes_nothing(self):
 		# An old order line marked F/L at 6 m (production has two, both closed).
 		self.set_line(length_size=6)
@@ -261,6 +274,7 @@ class TestOwnProduction(FlLineCase):
 			)
 		return msgprint
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_finish_work_order_skips_bars_outside_the_range(self):
 		msgprint = self.fwo(self.batch("A", 3.555), 3.555)
 		self.assertIn("Stock reservation skipped", msgprint.call_args[0][0])
@@ -271,6 +285,7 @@ class TestOwnProduction(FlLineCase):
 			with self.assertRaises(Reached):
 				self.fwo(self.batch(suffix, length), length)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_stock_transfer_skips_bars_outside_the_range(self):
 		msgprint = self.transfer(self.batch("A", 12.001), 12.001)
 		self.assertIn("12.001 m", msgprint.call_args[0][0])
@@ -279,6 +294,7 @@ class TestOwnProduction(FlLineCase):
 		with self.assertRaises(Reached):
 			self.transfer(self.batch("A", 10.27), 10.27)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_t_l_line(self):
 		self.set_line(assorted_length="T/L", length_size=6)
 		self.fwo(self.batch("A", 7.001, "T/L"), 7.001)
@@ -320,6 +336,7 @@ class TestSalesOrder(FlLineCase):
 		self.assertIn(fn, events.get("before_submit"))
 		self.assertNotIn(fn, events.get("before_update_after_submit") or [])
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_new_order_outside_the_range_is_refused(self):
 		for length, assorted in ((12.001, "F/L"), (9.999, "F/L"), (7.001, "T/L"), (11, "T/L")):
 			with self.assertRaises(frappe.ValidationError) as caught:
@@ -331,6 +348,7 @@ class TestSalesOrder(FlLineCase):
 			so = self.draft(length, assorted).insert(ignore_permissions=True)
 			self.assertTrue(so.name)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_submit_is_checked_too(self):
 		# Submitting straight away runs before_submit, not before_save.
 		so = self.draft(13)
@@ -339,6 +357,7 @@ class TestSalesOrder(FlLineCase):
 			so.insert(ignore_permissions=True)
 		self.assertIn("the length is 13 m", str(caught.exception))
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_old_order_copied_or_amended_gets_a_plain_message(self):
 		# A submitted order whose F/L line is 6 m (two closed orders on production).
 		self.set_line(length_size=6)
@@ -376,6 +395,7 @@ class TestSalesOrder(FlLineCase):
 	def mine(self, items):
 		return next(i for i in items if i["docname"] == self.line.name)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_update_items_refuses_a_length_outside_the_range(self):
 		with self.assertRaises(frappe.ValidationError) as caught:
 			self.update_items(lambda items: self.mine(items).update(length_size=12.001))
@@ -402,6 +422,7 @@ class TestSalesOrder(FlLineCase):
 
 		self.update_items(change_other)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_update_items_on_an_old_line_gives_a_plain_message(self):
 		self.set_line(length_size=6)
 		with self.assertRaises(frappe.ValidationError) as caught:

@@ -37,6 +37,8 @@ from madhav.madhav.doctype.stock_upload.test_stock_upload import (
 from madhav.madhav.doctype.batch_wise_reservation_tool import batch_wise_reservation_tool as bwrt
 from madhav.madhav.utils import qc_line
 from madhav.madhav.utils.test_qc_line import _reset_hooks, batch_qty, open_sres, po_line, use_this_checkouts_hooks
+import unittest
+from madhav.release_holds import HOLD_QC_STOCK_UPLOAD
 
 REJECTED = "Rejected - MUPL"
 
@@ -135,6 +137,7 @@ class UploadQcCase(FrappeTestCase):
 		return st
 
 
+@unittest.skipIf(HOLD_QC_STOCK_UPLOAD, "MAD-147 held on live (madhav/release_holds.py)")
 class TestUploadRowOnQcLine(UploadQcCase):
 	def test_preview_says_the_row_goes_to_quality_inspection(self):
 		d = self.upload(submit=False)
@@ -272,6 +275,7 @@ class TestUploadRowOnQcLine(UploadQcCase):
 		self.assertAlmostEqual(before["pending_clr"] - row["pending_clr"], self.QTY, 3)
 
 
+@unittest.skipIf(HOLD_QC_STOCK_UPLOAD, "MAD-147 held on live (madhav/release_holds.py)")
 class TestUploadHoldDecided(UploadQcCase):
 	"""The upload's hold goes through Stock Transfer, Delivery Note and Party
 	Transfer exactly like a tool hold."""
@@ -414,6 +418,7 @@ class TestUploadHoldDecided(UploadQcCase):
 			self.assertNotIn((self.d.items[0].batch_no, self.qi), offered)
 
 
+@unittest.skipIf(HOLD_QC_STOCK_UPLOAD, "MAD-147 held on live (madhav/release_holds.py)")
 class TestUploadHoldMadeBeforeMad134(UploadQcCase):
 	"""Uploads submitted while the upload reserved in QC (9 Dec) keep working."""
 
@@ -446,6 +451,7 @@ class TestUploadHoldMadeBeforeMad134(UploadQcCase):
 		self.assertFalse(open_sres(from_voucher_no=d.name))
 
 
+@unittest.skipIf(HOLD_QC_STOCK_UPLOAD, "MAD-147 held on live (madhav/release_holds.py)")
 class TestReserveButtonOnQcLine(UploadQcCase):
 	"""The order's Reserve on a QC line is refused; the tool is named."""
 

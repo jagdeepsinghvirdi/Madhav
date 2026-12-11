@@ -17,6 +17,8 @@ from frappe.utils import cint, flt, nowdate
 from madhav.madhav.doctype.batch_wise_reservation_tool import batch_wise_reservation_tool as bwrt
 from madhav.madhav.override import production_plan as ppm
 from madhav.madhav.utils import for_mill_plan as fm
+import unittest
+from madhav.release_holds import HOLD_FWO_EXACT_LENGTH
 
 COMPANY = "MADHAV UDYOG PRIVATE LIMITED"
 
@@ -133,6 +135,7 @@ class ForMillCase(FrappeTestCase):
 
 
 class TestForMillList(ForMillCase):
+	@unittest.skipIf(HOLD_FWO_EXACT_LENGTH, "MAD-182 held on live (madhav/release_holds.py)")
 	def test_lists_same_item_at_the_length_or_longer(self):
 		data = fm.get_for_mill_stock(self.pp.name)
 		row = next(r for r in data.rows if r.row == self.row.name)
@@ -146,6 +149,7 @@ class TestForMillList(ForMillCase):
 			self.assertEqual(b.longer, cint(b.length > so_length + 0.005))
 		self.assertTrue(any(b.longer for b in row.batches))
 
+	@unittest.skipIf(HOLD_FWO_EXACT_LENGTH, "MAD-182 held on live (madhav/release_holds.py)")
 	def test_shorter_batch_is_not_offered(self):
 		warehouse = fm.for_mill_warehouse(COMPANY)
 		so_length = flt(frappe.db.get_value("Sales Order Item", self.line.name, "length_size"))

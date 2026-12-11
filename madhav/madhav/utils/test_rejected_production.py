@@ -22,6 +22,8 @@ from frappe.utils import cint, flt, nowdate
 from madhav.madhav.override import production_plan as ppm
 from madhav.madhav.override.production_plan import pending_for_new_production_plan
 from madhav.madhav.utils import production_demand as pd
+import unittest
+from madhav.release_holds import HOLD_WEIGHT_LOCK
 
 COMPANY = "MADHAV UDYOG PRIVATE LIMITED"
 REJECTED = "Rejected - MUPL"
@@ -238,6 +240,7 @@ class TestRejectedFromQualityInspection(RejectedCase):
 		self.assertFalse(self.listed())
 		self.assertEqual(self.offered(), (0, 0))
 
+	@unittest.skipIf(HOLD_WEIGHT_LOCK, "MAD-187/188/198 held on live (madhav/release_holds.py)")
 	def test_po_sheet_shows_the_same_rejection(self):
 		c = self.case
 		before = po_sheet_line(c.so, c.line)

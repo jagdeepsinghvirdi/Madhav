@@ -15,6 +15,8 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from madhav.madhav.monkey_patch import stock_reservation_entry as sre_patch
+import unittest
+from madhav.release_holds import HOLD_ASSORTED_RANGE
 
 MOD = "madhav.madhav.monkey_patch.stock_reservation_entry"
 
@@ -45,6 +47,7 @@ class TestBatchConstraints(FrappeTestCase):
 		c = self._constraints(12.0, {"LINE-1": {"picked_batches": {"B1": 1.5}}})
 		self.assertEqual(c.picked_batches, {"B1": 1.5})
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_assorted_line_gets_its_range_and_takes_nothing_by_itself(self):
 		# Team feedback 11, 1.3 (was: any length, oldest first).
 		for assorted, bounds in (("F/L", (10.0, 12.0)), ("T/L", (5.0, 7.0)), (" f/l ", (10.0, 12.0))):

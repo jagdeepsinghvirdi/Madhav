@@ -16,6 +16,8 @@ from frappe.utils import flt
 
 from madhav.madhav.report.po_sheet import po_sheet
 from madhav.madhav.report.po_sheet.bulk import posted_ready_qty, written_off_qty
+import unittest
+from madhav.release_holds import HOLD_WEIGHT_LOCK
 
 
 def _line(rows, line):
@@ -69,6 +71,7 @@ class TestReadyQtyAsPosted(FrappeTestCase):
 		base.update(kw)
 		return frappe._dict(base)
 
+	@unittest.skipIf(HOLD_WEIGHT_LOCK, "MAD-187/188/198 held on live (madhav/release_holds.py)")
 	def test_deliver_as_qty_off_is_section_weight(self):
 		self.assertEqual(posted_ready_qty(self._pwo()), 14.1504)
 
@@ -82,6 +85,7 @@ class TestReadyQtyAsPosted(FrappeTestCase):
 	def test_missing_calculated_falls_back(self):
 		self.assertEqual(posted_ready_qty(self._pwo(calculated_qty=0)), 14.22)
 
+	@unittest.skipIf(HOLD_WEIGHT_LOCK, "MAD-187/188/198 held on live (madhav/release_holds.py)")
 	def test_mu_so26_00498_fg000521(self):
 		# PEN-WO-00482: 88 pcs, 14.220 on the scale, 14.150 posted and accepted.
 		if not frappe.db.exists("Sales Order Item", "4396nfv7d8"):

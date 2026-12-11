@@ -31,6 +31,8 @@ from frappe.utils import flt
 
 import erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle as sabb
 from madhav.madhav.monkey_patch import stock_reservation_entry as sre_patch
+import unittest
+from madhav.release_holds import HOLD_ASSORTED_RANGE
 
 PFX = "TQ2-"
 
@@ -207,6 +209,7 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		ticked = self.batch("B", 10.27, "2026-11-01", 2.0, item=line.item_code)
 		self.assertEqual(self.picked_order(1.5, picked={ticked: 1.5}, line=line), [(ticked, 1.5)])
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_assorted_line_refuses_a_batch_outside_the_range(self):
 		# MU-SO26-00671 (F/L) got MUBT batches of 10.27, 10.27, 11.75 and 3.555 m.
 		line = self.fl()
@@ -217,6 +220,7 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		for part in (short, "3.555 m", "F/L", "10 to 12 m"):
 			self.assertIn(part, message)
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_assorted_line_refuses_just_past_the_range(self):
 		line = self.fl()
 		past = self.batch("A", 12.001, "2026-09-01", 2.0, item=line.item_code)
@@ -244,6 +248,7 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		self.assertEqual((calls, result.get("status")), ([], "no_eligible_items"))
 		self.assertIn("Tick the batches", result["filtered_out"][0]["message"])
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_assorted_line_without_stock_in_range_says_so(self):
 		line = self.fl()
 		self.batch("A", 3.555, "2026-09-01", 5.0, item=line.item_code)
@@ -358,6 +363,7 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 			(p,) = sre_patch.preview_reservation_rows(frappe._dict(name=line.parent), [self.row(qty, line=line)])
 		return p
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_preview_assorted_line_opens_the_list_with_the_range_only(self):
 		# Boundaries included: 10 and 12 listed; 9.999, 12.001 and 3.555 not.
 		item = self.fl().item_code
@@ -377,6 +383,7 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		p = self.preview_fl(1.0)
 		self.assertEqual((p.needs_pick, p.inside_qty, len(p.other_batches)), (1, 0.0, 1))
 
+	@unittest.skipIf(HOLD_ASSORTED_RANGE, "MAD-181 held on live (madhav/release_holds.py)")
 	def test_preview_t_l_line_lists_5_to_7_m(self):
 		item = self.fl().item_code
 		self.batch("A", 5.0, "2026-09-01", 1.0, item=item)

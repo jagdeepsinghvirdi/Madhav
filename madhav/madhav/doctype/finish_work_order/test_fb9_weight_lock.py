@@ -16,6 +16,8 @@ import unittest
 import frappe
 
 from madhav.madhav.doctype.finish_work_order.finish_work_order import FinishWorkOrder
+import unittest
+from madhav.release_holds import HOLD_WEIGHT_LOCK
 
 
 def _row(**kw):
@@ -39,6 +41,7 @@ def _doc(rows):
 	return doc
 
 
+@unittest.skipIf(HOLD_WEIGHT_LOCK, "MAD-187/188/198 held on live (madhav/release_holds.py)")
 class TestReadyQtyIsSectionWeight(unittest.TestCase):
 	def _calc(self, **kw):
 		row = _row(**kw)
