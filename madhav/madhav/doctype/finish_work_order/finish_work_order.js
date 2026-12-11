@@ -537,20 +537,17 @@ function check_weight_variance(frm, cdt, cdn) {
 
     if (!grid_row || !grid_row.row) return;
 
-    if (calculated > max_allowed || calculated < min_allowed) {
-        $(grid_row.on_grid_fields[0].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[1].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[2].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[3].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[4].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[5].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[6].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[7].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[8].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.row).css({ "background-color": "#fff0f0" });
-    } else {
-        $(grid_row.row).css({ "background-color": "", "border-left": "" });
-    }
+    // fb12 fixes2: the grid shows only as many columns as fit (and the user
+    // can change them), so on_grid_fields may hold fewer than 9 fields, or
+    // fields with no $input yet. Colour only those that exist; reading
+    // on_grid_fields[n].$input of a missing column threw a JS error.
+    let colour = (calculated > max_allowed || calculated < min_allowed) ? "#fff0f0" : "";
+    (grid_row.on_grid_fields || []).forEach((field) => {
+        if (field && field.$input) {
+            $(field.$input).css({ "background-color": colour });
+        }
+    });
+    $(grid_row.row).css({ "background-color": colour, "border-left": "" });
 }
 
 function set_warehouse_filter(frm, child_table, warehouse) {
