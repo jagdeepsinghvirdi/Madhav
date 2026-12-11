@@ -233,3 +233,54 @@ class TestOnlyForMillMaterialIssue(Base):
 		})
 		se.insert(ignore_permissions=True)
 		self.assertFalse(se.items[0].batch_no)
+
+
+class TestFixes2(Base):
+	"""fb12 fixes2 (local browser check, 11 Dec 2026): on RDST26-00839 the row
+	Cost Center stayed blank when the header was set first, and a row lowered
+	from 0.625 to 0.5 t kept its pieces."""
+
+	def test_blank_row_cost_center_takes_the_header(self):
+		b1 = self.free[0]
+		se = issue([{"item_code": self.item, "qty": flt(b1.free_qty + 0.01, 3), "cost_center": None, "branch": None}])
+		self.assertEqual(len(se.items), 2)
+		self.assertEqual([r.cost_center for r in se.items], [COST_CENTER, COST_CENTER])
+		if frappe.get_meta("Stock Entry Detail").has_field("branch"):
+			self.assertEqual([r.branch for r in se.items], [BRANCH, BRANCH])
+
+	def test_row_cost_center_typed_is_kept(self):
+		other = frappe.db.get_value(
+			"Cost Center", {"company": COMPANY, "is_group": 0, "name": ["!=", COST_CENTER]}, "name"
+		)
+		se = issue([{"item_code": self.item, "qty": 0.01, "cost_center": other}])
+		self.assertEqual(se.items[0].cost_center, other)
+
+	def _filled_row(self):
+		b = self.free[0]
+		if b.free_pieces < 3:
+			self.skipTest("oldest free batch in For Mill has fewer than 3 bars")
+		se = issue([{"item_code": self.item, "qty": flt(b.free_qty, 3)}])
+		self.assertEqual([(r.batch_no, cint(r.pieces)) for r in se.items], [(b.batch_no, b.free_pieces)])
+		return se, b
+
+	def test_lowered_qty_pieces_follow(self):
+		from madhav.madhav.utils.reserved_length_groups import _pieces_for_qty
+
+		se, b = self._filled_row()
+		low = flt(b.free_qty / b.free_pieces * 1.5, 3)  # one and a half bars: 2 bars
+		se.items[0].qty = low
+		se.save()
+		self.assertEqual(flt(se.items[0].qty, 3), low)
+		self.assertEqual(cint(se.items[0].pieces), _pieces_for_qty({"qty": b.free_qty, "pieces": b.free_pieces}, low))
+		self.assertEqual(cint(se.items[0].pieces), 2)
+		# Raised back to the whole batch: all its bars again.
+		se.items[0].qty = flt(b.free_qty, 3)
+		se.save()
+		self.assertEqual(cint(se.items[0].pieces), b.free_pieces)
+
+	def test_pieces_typed_with_the_qty_are_kept(self):
+		se, b = self._filled_row()
+		se.items[0].qty = flt(b.free_qty / 2, 3)
+		se.items[0].pieces = b.free_pieces - 1
+		se.save()
+		self.assertEqual(cint(se.items[0].pieces), b.free_pieces - 1)

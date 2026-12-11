@@ -176,6 +176,17 @@ frappe.ui.form.on('Stock Entry Detail', {
     items_remove: function (frm, cdt, cdn) {
         update_totals(frm);
     },
+    items_add: function (frm, cdt, cdn) {
+        // fb12 fixes2 (MAD-050): a row added after the header Cost Center /
+        // Branch was set takes them, as rows do when the header changes.
+        // ERPNext copies only from the first row, so the first row stayed blank.
+        const row = locals[cdt][cdn];
+        ["cost_center", "branch"].forEach((field) => {
+            if (frm.doc[field] && !row[field]) {
+                frappe.model.set_value(cdt, cdn, field, frm.doc[field]);
+            }
+        });
+    },
     batch_no: function(frm, cdt, cdn) {
         
         const child = locals[cdt][cdn];
