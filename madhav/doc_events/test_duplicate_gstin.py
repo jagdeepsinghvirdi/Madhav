@@ -16,6 +16,30 @@ from frappe.tests.utils import FrappeTestCase
 
 from madhav.doc_events import customer as customer_rules
 
+_dev_mode = None
+
+
+def setUpModule():
+	# This checkout's hooks, not the copy another checkout may have left in the cache
+	# (as test_qc_line / test_close_challans do).
+	global _dev_mode
+	_dev_mode = frappe.conf.developer_mode
+	frappe.conf.developer_mode = 1
+	_reset_hooks()
+
+
+def _reset_hooks():
+	frappe.local.doc_events_hooks = None
+	cache = getattr(frappe.local, "request_cache", None)
+	if cache is not None:
+		cache.clear()
+
+
+def tearDownModule():
+	frappe.conf.developer_mode = _dev_mode
+	_reset_hooks()
+
+
 SHARED = "09AADCR0941H1ZG"  # STP00585 and, since 7 Nov, STP00839
 
 

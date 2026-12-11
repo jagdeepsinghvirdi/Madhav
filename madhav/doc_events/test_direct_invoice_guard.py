@@ -21,6 +21,30 @@ from frappe.utils import add_days, flt
 
 from madhav.doc_events import sales_invoice as si_rules
 
+_dev_mode = None
+
+
+def setUpModule():
+	# This checkout's hooks, not the copy another checkout may have left in the cache
+	# (as test_qc_line / test_close_challans do).
+	global _dev_mode
+	_dev_mode = frappe.conf.developer_mode
+	frappe.conf.developer_mode = 1
+	_reset_hooks()
+
+
+def _reset_hooks():
+	frappe.local.doc_events_hooks = None
+	cache = getattr(frappe.local, "request_cache", None)
+	if cache is not None:
+		cache.clear()
+
+
+def tearDownModule():
+	frappe.conf.developer_mode = _dev_mode
+	_reset_hooks()
+
+
 # Note -> the direct invoices typed after it for the same customer and item.
 REAL_CASES = {
 	"DCA/26-27/1694": ["MU/RM/26-27/4155"],
