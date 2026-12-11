@@ -18,10 +18,13 @@ frappe.query_reports["PO Sheet"] = {
             "default": "Manufacturing",
         },
         {
+            // Team feedback 12 (10 Dec 2026, MAD-202): several orders, as Party Name and Item.
             fieldname: "sales_order",
             label: __("Sales Order"),
-            fieldtype: "Link",
-            options: "Sales Order"
+            fieldtype: "MultiSelectList",
+            get_data: function(txt) {
+                return frappe.db.get_link_options("Sales Order", txt);
+            }
         },
 
         {

@@ -739,13 +739,32 @@ def is_rejected_warehouse(warehouse):
     return frappe.db.get_value("Warehouse", warehouse, "is_rejected_warehouse") or False
 
 
+def order_names(value):
+    """The Sales Order filter as a list of order names.
+
+    The PO Sheet and SO Consolidated Status pick several orders (team feedback
+    12, 10 Dec 2026, MAD-202: "on the same pattern as ... multiple parties
+    selection and multiple item selection"); FG Pending To Roll and saved
+    links still send one name.
+    """
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = value.strip()
+        if not value.startswith("["):
+            return [value]
+        value = frappe.parse_json(value)
+    return [v for v in value if v]
+
+
 def get_data(filters):
     filters = filters or {}
 
     so_filters = {}
 
-    if filters.get("sales_order"):
-        so_filters["name"] = filters.get("sales_order")
+    orders = order_names(filters.get("sales_order"))
+    if orders:
+        so_filters["name"] = ["in", orders]
 
     if filters.get("from_date") and filters.get("to_date"):
         so_filters["delivery_date"] = [
