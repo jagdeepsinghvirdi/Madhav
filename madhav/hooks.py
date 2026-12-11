@@ -280,6 +280,10 @@ doc_events = {
             # Team answer D2 (sheet 8, 5 Dec): scrap invoices take the scrap out of stock.
             "madhav.doc_events.sales_invoice.scrap_takes_stock",
         ],
+        "validate": [
+            # Audit 12 Dec (gap 7): a stock credit note keeps the link to its invoice.
+            "madhav.doc_events.sales_invoice.credit_note_needs_its_invoice",
+        ],
     },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
