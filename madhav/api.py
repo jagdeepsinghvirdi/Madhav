@@ -1784,18 +1784,6 @@ def update_child_qty_rate(parent_doctype, trans_items, parent_doctype_name, chil
             child_item.length_size = flt(d.get("length_size"))
         if parent_doctype == "Sales Order" and "assorted_length" in d and hasattr(child_item, "assorted_length"):
             child_item.assorted_length = d.get("assorted_length") or ""
-        if parent_doctype == "Sales Order":
-            # Team feedback 11, 1.3 (MAD-181): F/L 10-12 m, T/L 5-7 m, on the
-            # lines this Update Items adds or changes (old lines untouched).
-            from madhav.madhav.utils.assorted_length import line_length_error
-
-            length_error = line_length_error(frappe._dict(
-                idx=d.get("idx") or child_item.idx,
-                assorted_length=child_item.get("assorted_length"),
-                length_size=child_item.get("length_size"),
-            ))
-            if length_error:
-                frappe.throw(length_error, title=_("Length outside F/L / T/L range"))
         rate_precision = child_item.precision("rate") or 2
         conv_fac_precision = child_item.precision("conversion_factor") or 2
         qty_precision = child_item.precision("qty") or 2

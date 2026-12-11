@@ -45,16 +45,14 @@ def _get_all(doctype, in_field, values, filters=None, fields=None, order_by=None
 
 
 def posted_ready_qty(pwo):
-	"""Ready weight of a Finish Work Order row as posted to stock.
+	"""Ready weight of a Finish Work Order row: the actual weight.
 
-	Team feedback 9 (4 Dec 2026), point 5: a Sales Order row with Deliver as
-	Qty off posts Calculated Qty (the section weight), not the scale weight
-	typed in Actual Ready Qty; Ready Qty showed 14.220 where 14.150 was posted
-	and accepted. Same rule as the posting (finish_work_order._pwo_basis_qty)."""
-	from madhav.madhav.doctype.finish_work_order.finish_work_order import _pwo_basis_qty
-
-	posted = _pwo_basis_qty(pwo)
-	return posted if flt(posted) > 0 else flt(pwo.ready_qty)
+	Team feedback 12 (10 Dec 2026), MAD-187: "Ready Qty should always be on
+	the actual weight". Actual Ready Qty, on every row, older ones included;
+	the Finish Work Order now posts that weight (finish_work_order.
+	_pwo_basis_qty). Team feedback 9, point 5 had shown Calculated Qty (the
+	section weight) on Sales Order rows with Deliver as Qty off."""
+	return flt(pwo.ready_qty)
 
 
 def written_off_qty(batches):
@@ -168,7 +166,7 @@ class PoSheetBulk:
 		# First Stock Entry Detail row of each (Stock Entry, item).
 		self._se_detail = {}
 		for r in _get_all("Stock Entry Detail", "parent", {r.stock_entry_reference for r in pwo_rows},
-				None, ["parent", "item_code", "batch_no", "length"],
+				None, ["parent", "item_code", "batch_no", "length", "qty"],
 				order_by="`tabStock Entry Detail`.`modified` ASC"):
 			self._se_detail.setdefault((r.parent, r.item_code), r)
 
@@ -303,6 +301,14 @@ class PoSheetBulk:
 	def written_off(self, batch_no):
 		"""Weight of an own-production batch issued out by Material Issue."""
 		return self._written_off.get(batch_no, 0)
+
+	def posted_qty(self, pwo):
+		"""Weight a Finish Work Order row put into stock (its manufacture
+		entry's finished row). Older Deliver-as-Qty-off rows posted the
+		section weight; since team feedback 12 every row posts Actual Ready
+		Qty. Falls back to Actual Ready Qty."""
+		row = self._se_detail.get((pwo.get("stock_entry_reference"), pwo.get("item")))
+		return flt(row.get("qty")) if row and flt(row.get("qty")) > 0 else flt(pwo.get("ready_qty"))
 
 	def _load_batch_ledger(self, batches, items):
 		"""Stock ledger rows of each batch: through its bundles (v15), else by batch_no."""

@@ -379,8 +379,8 @@ frappe.ui.form.on('Sales Order', {
                     // user ticks batches of other lengths; nothing else is
                     // taken. Closing the list or "Only exact length" reserves
                     // just the exact length. Team feedback 11, 1.3: an F/L /
-                    // T/L line takes nothing by itself; the list opens with the
-                    // batches inside its range (F/L 10-12 m, T/L 5-7 m).
+                    // T/L line takes nothing by itself; the list opens with every
+                    // free batch (team feedback 12, MAD-181: no length range).
                     const reserve = (picks) => {
                         const items = data.items.map((row) =>
                             Object.assign({}, row, {
@@ -715,8 +715,8 @@ function madhav_pieces_to_reserve(item, unreserved_qty) {
 // ticks the ones the customer approved and can change the pieces.
 // on_done(picks) with picks = {sales_order_item: [{batch_no, pieces}]};
 // "Only exact length" or closing the box gives {}.
-// Team feedback 11, 1.3: rows with pick_only (F/L / T/L lines) list only the
-// batches inside the range and nothing is taken unless ticked.
+// Team feedback 11, 1.3: rows with pick_only (F/L / T/L lines) take nothing
+// unless ticked; every free batch is listed (team feedback 12, no range).
 function madhav_pick_other_lengths(rows, on_done) {
     const esc = frappe.utils.escape_html;
     const fmt = (v) => format_number(flt(v), null, 3);
@@ -748,7 +748,7 @@ function madhav_pick_other_lengths(rows, on_done) {
                     ${b.pieces == null ? "disabled" : ""} style="width:80px"></td>
             </tr>`).join("");
         const head = cint(row.pick_only)
-            ? `${esc(row.assorted_length || "")} (${esc(row.range_text || "")}).
+            ? `${esc(row.assorted_length || "")}.
                     ${__("Nothing is reserved by itself: tick the batches to reserve.")}
                     ${__("Needed")}: <b>${fmt(row.shortfall)} ${uom}</b>.`
             : `${fmt(row.length_size)} m.
@@ -825,9 +825,9 @@ function madhav_pick_other_lengths(rows, on_done) {
         },
     });
     const intro = all_pick_only
-        ? __("F/L and T/L lines take nothing by themselves. Only batches inside the line's range are listed. Tick the batches to reserve; you can change the pieces.")
+        ? __("F/L and T/L lines take nothing by themselves. Tick the batches to reserve, any length; you can change the pieces.")
         : __("Reserve takes only stock of the ordered length. Tick the batches of other lengths the customer accepted; you can change the pieces. Nothing else is taken.")
-            + (any_pick_only ? " " + __("F/L and T/L lines take nothing by themselves: only batches inside their range are listed.") : "");
+            + (any_pick_only ? " " + __("F/L and T/L lines take nothing by themselves: tick their batches, any length.") : "");
     const outro = all_pick_only
         ? __("Cancel, or closing this box, reserves nothing on these lines.")
         : __("Only exact length, or closing this box, reserves just the stock of the ordered length.");

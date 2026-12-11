@@ -69,8 +69,10 @@ class TestReadyQtyAsPosted(FrappeTestCase):
 		base.update(kw)
 		return frappe._dict(base)
 
-	def test_deliver_as_qty_off_is_section_weight(self):
-		self.assertEqual(posted_ready_qty(self._pwo()), 14.1504)
+	def test_deliver_as_qty_off_is_actual_weight(self):
+		# Team feedback 12, MAD-187: "Ready Qty should always be on the actual
+		# weight" (team feedback 9 had shown the section weight 14.1504).
+		self.assertEqual(posted_ready_qty(self._pwo()), 14.22)
 
 	def test_deliver_as_qty_is_scale_weight(self):
 		self.assertEqual(posted_ready_qty(self._pwo(deliver_as_qty=1)), 14.22)
@@ -83,13 +85,15 @@ class TestReadyQtyAsPosted(FrappeTestCase):
 		self.assertEqual(posted_ready_qty(self._pwo(calculated_qty=0)), 14.22)
 
 	def test_mu_so26_00498_fg000521(self):
-		# PEN-WO-00482: 88 pcs, 14.220 on the scale, 14.150 posted and accepted.
+		# PEN-WO-00482: 88 pcs, 14.220 on the scale, 14.150 posted (before team
+		# feedback 12) and accepted. Ready shows the actual weight (MAD-187);
+		# QC Accepted stays what is in stock.
 		if not frappe.db.exists("Sales Order Item", "4396nfv7d8"):
 			self.skipTest("needs production data")
 		rows = _line(po_sheet.get_data({"sales_order": "MU-SO26-00498"}), "4396nfv7d8")
 		self.assertEqual(len(rows), 1)
-		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), 14.150, places=3)
-		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), flt(rows[0]["clearence"]), places=2)
+		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), 14.220, places=3)
+		self.assertAlmostEqual(flt(rows[0]["clearence"]), 14.150, places=2)
 		self.assertEqual(rows[0]["ready_pc"], 88)
 
 

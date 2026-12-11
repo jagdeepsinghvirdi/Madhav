@@ -250,7 +250,12 @@ class TestRejectedFromQualityInspection(RejectedCase):
 		# Pending To Ready = SO - Ready - Reserved + Rejected: it nets what the
 		# mill made beyond the order, the plan gives the rejected steel back in
 		# full (team answer PS1). Without over-production they are the same.
-		over_qty = max(0, flt(c.qty) - flt(c.so_qty))
+		# Ready is the actual weight (team feedback 12, MAD-187), which older
+		# Deliver-as-Qty-off rows did not post: net what the mill made by it.
+		ready = frappe.db.get_value(
+			"Pending Work Orders", {"stock_entry_reference": c.se, "docstatus": 1}, "ready_qty"
+		)
+		over_qty = max(0, flt(ready if ready is not None else c.qty) - flt(c.so_qty))
 		over_pcs = max(0, cint(c.pieces) - cint(c.so_pieces))
 		self.assertAlmostEqual(row["pending_ready_weight"], max(0, qty - over_qty), 3)
 		self.assertEqual(cint(row["pending_ready_pc"]), max(0, 3 - over_pcs))

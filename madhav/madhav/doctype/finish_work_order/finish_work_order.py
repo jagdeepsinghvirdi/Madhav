@@ -24,33 +24,15 @@ DEFAULT_FWO_BRANCH = "Rolling Division"
 def _pwo_basis_qty(row):
 	"""Qty used for both raw-material share and finished-goods output.
 
-	Deliver as Qty, a row with no Sales Order, and an unplanned row stay on
-	Ready Qty. A Sales Order row with Deliver as Qty off uses Calculated Qty,
-	the same number the finished good is posted with.
+	Team feedback 12 (10 Dec 2026), MAD-182 / MAD-188 / MAD-198: always the
+	actual weight, Actual Ready Qty, "whether in sale order deliver as qty is
+	marked or not", so the raw material is consumed against what was made.
+	Before, a Sales Order row with Deliver as Qty off posted Calculated Qty
+	(the section weight). Billing is unchanged: the Delivery Note bills the
+	invoice weight on Deliver-as-Qty orders and the section weight on the
+	others.
 	"""
-	if (
-		cint(getattr(row, "make_it_unplanned", 0))
-		or not getattr(row, "sales_order", None)
-		or cint(getattr(row, "deliver_as_qty", 0))
-	):
-		return flt(getattr(row, "ready_qty", 0))
-	return flt(getattr(row, "calculated_qty", 0))
-
-
-def weight_follows_pieces(row):
-	"""Team feedback 9 (4 Dec 2026), point 5 / Q9-3: on a Sales Order row with
-	Deliver as Qty off the weight can't be changed. Actual Ready Qty is the
-	section weight (Ready Pieces × Length × Standard Weight / 1000), the same
-	Calculated Qty that is posted to stock. Extra pieces stay allowed."""
-	return bool(
-		getattr(row, "sales_order", None)
-		and not cint(getattr(row, "deliver_as_qty", 0))
-		and not cint(getattr(row, "make_it_unplanned", 0))
-	)
-
-
-def section_weight_qty(row):
-	return (flt(row.ready_pieces) * flt(row.standard_weight) * flt(row.length_size)) / 1000
+	return flt(getattr(row, "ready_qty", 0))
 
 
 def qty_needed_to_cover_fg(wo_qty, produced_qty, fg_qty, precision=3, overproduction_pct=0):
@@ -148,6 +130,26 @@ def work_order_pending_qty(wo_qty, produced_qty, precision=3):
 	return max(_round_qty(flt(wo_qty) - flt(produced_qty), precision), 0)
 
 
+def row_takes_any_length(row, sales_order_item=None):
+	"""Team feedback 12 (10 Dec 2026), MAD-182 / MAD-197: a row with Variation
+	keeps its Sales Order and is reserved to the line at the length rolled,
+	whatever it is ("system should not restrict with the condition of 2
+	mtr"). Variation comes from the Work Order / the order line (Variation
+	Allowed); the row's own flag is filled from them on Fetch and on Save."""
+	if cint(getattr(row, "make_it_unplanned", 0)):
+		return False
+	if cint(getattr(row, "variation", 0)):
+		return True
+	work_order = getattr(row, "work_order", None)
+	if work_order and cint(frappe.db.get_value("Work Order", work_order, "variation_allowed")):
+		return True
+	if sales_order_item:
+		from madhav.madhav.utils.assorted_length import line_variation_allowed
+
+		return line_variation_allowed(sales_order_item)
+	return False
+
+
 def so_length_error_for_row(row_idx, item_code, sales_order, length, window):
 	"""Message when an FWO row's length is not the Sales Order line's.
 
@@ -167,7 +169,8 @@ def so_length_error_for_row(row_idx, item_code, sales_order, length, window):
 	if length < min_length or length > max_length:
 		return frappe._(
 			"Row {0}: Length {1} for item {2} is not the Sales Order {3} line length {4}. "
-			"If another length was rolled, tick Make it unplanned on the row."
+			"If the order takes another length, tick Variation Allowed on the order line; "
+			"otherwise tick Make it unplanned on the row."
 		).format(
 			row_idx,
 			frappe.bold(length),
@@ -326,8 +329,6 @@ class FinishWorkOrder(Document):
         for row in self.pending_work_orders:
             if not row.sales_order:
                 row.deliver_as_qty = 1
-            if weight_follows_pieces(row):
-                row.ready_qty = flt(section_weight_qty(row), 3)
             if row.ready_qty and row.ready_pieces and row.length_size:
                 row.calculated_section_weight = (flt(row.ready_qty) * 1000)/(flt(row.ready_pieces) * flt(row.length_size))
                 row.calculated_qty = (flt(row.ready_pieces) * flt(row.standard_weight) * flt(row.length_size)) /1000
@@ -583,36 +584,8 @@ class FinishWorkOrder(Document):
                         ).format(label, ready_qty, flt(row.qty), over_pct, flt(max_qty, precision)),
                         title=frappe._("Invalid Entry"),
                     )
-                # Sales Order row with Deliver as Qty off posts Calculated Qty
-                # (pieces × length × standard weight), not Actual Ready Qty.
-                # That posted qty must respect the same overproduction cap,
-                # otherwise ensure_work_order_covers_fg silently raises WO.qty
-                # past the allowance (e.g. 0.462 → 0.926 with 100% = max 0.924).
-                posted_qty = flt(_pwo_basis_qty(row), precision)
-                if (
-                    flt(row.qty) > 0
-                    and row.sales_order
-                    and not cint(row.deliver_as_qty)
-                    and posted_qty > max_qty
-                ):
-                    self._collect_save_error(
-                        frappe._(
-                            "{0}: Calculated Qty {1} (Ready Pieces {2} × Length {3} × Standard "
-                            "Weight {4} / 1000) is more than Qty {5} + {6}% overproduction "
-                            "(max {7}). This row posts Calculated Qty to stock because Deliver "
-                            "as Qty is off. Reduce Ready Pieces."
-                        ).format(
-                            label,
-                            flt(posted_qty, precision),
-                            ready_pcs,
-                            length,
-                            flt(row.standard_weight),
-                            flt(row.qty),
-                            over_pct,
-                            flt(max_qty, precision),
-                        ),
-                        title=frappe._("Invalid Entry"),
-                    )
+                # Every row posts Actual Ready Qty (team feedback 12), so the
+                # check above is the cap on what goes into stock.
                 max_pcs = flt(row.pieces) * multiplier
                 if flt(row.pieces) > 0 and ready_pcs > max_pcs:
                     self._collect_save_error(
@@ -782,6 +755,7 @@ class FinishWorkOrder(Document):
         from_voucher_no = None,
         from_voucher_detail_no = None,
         length=None,
+        any_length=False,
     ):
         from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
             get_auto_reserve_available_qty,
@@ -842,23 +816,17 @@ class FinishWorkOrder(Document):
         item = so_items[0]
         so_detail = item.name
 
-        # Team feedback 11, 1.3 (sheet 9 T3): on an F/L / T/L line the
-        # order's own production is reserved only inside the range.
-        from madhav.madhav.utils.assorted_length import production_skip_message
-
-        skip = production_skip_message(so_detail, batch_no=batch_no, length=length, item_code=item_code)
-        if skip:
-            frappe.msgprint(skip, title=frappe._("Reservation Skipped"), indicator="orange")
-            return
-
-        # Point 1: length must be within SO length_size ± 2.
-        validate_length_for_so_reservation(
-            so_detail,
-            length,
-            sales_order=sales_order,
-            item_code=item_code,
-            batch_no=batch_no,
-        )
+        # The length rolled must be the line's (any length on F/L / T/L),
+        # except on a row with Variation: it is reserved to the line at the
+        # length rolled (team feedback 12, MAD-182 / MAD-197).
+        if not any_length:
+            validate_length_for_so_reservation(
+                so_detail,
+                length,
+                sales_order=sales_order,
+                item_code=item_code,
+                batch_no=batch_no,
+            )
 
         # Client-confirmed: Max Reserved = Total SO Qty + Over Reservation
         # Allowance % from Stock Settings (e.g. 20% → up to 120% of SO total).
@@ -1349,6 +1317,10 @@ class FinishWorkOrder(Document):
             get_auto_reserve_length_window,
         )
 
+        if row_takes_any_length(pwo, so_item):
+            # Team feedback 12, MAD-197: Variation takes any length.
+            return
+
         message = so_length_error_for_row(
             pwo.idx, pwo.item, pwo.sales_order, pwo.length_size,
             get_auto_reserve_length_window(so_item),
@@ -1500,11 +1472,10 @@ class FinishWorkOrder(Document):
             so_item = frappe.db.get_value(
                 "Work Order", pwo.work_order, "sales_order_item"
             )
-            # Every row tied to a Sales Order line must be inside the line's
-            # length ± 2, whether it goes to Quality Inspection or straight to
-            # the Sales Order warehouse (team, 14 Nov 2026). Previously only
-            # rows that reserved on submit were checked, so QI rows let 6 m
-            # through on a 12 m line.
+            # Every row tied to a Sales Order line must have the line's length
+            # (exact since Q9-1b; any length on F/L / T/L and with Variation,
+            # team feedback 12), whether it goes to Quality Inspection or
+            # straight to the Sales Order warehouse (team, 14 Nov 2026).
             if pwo.sales_order and so_item and self._row_is_sales_order_item(pwo, so_item):
                 self._validate_row_length_against_so(pwo, so_item)
 
@@ -1962,6 +1933,9 @@ class FinishWorkOrder(Document):
                     "from_voucher_no": self.name,
                     "from_voucher_detail_no": pwo.name,
                     "length": flt(pwo.length_size),
+                    "any_length": row_takes_any_length(
+                        pwo, frappe.db.get_value("Work Order", pwo.work_order, "sales_order_item")
+                    ),
                 })
 
             except Exception as e:
@@ -2017,6 +1991,7 @@ class FinishWorkOrder(Document):
                 from_voucher_no=data["from_voucher_no"],
                 from_voucher_detail_no=data["from_voucher_detail_no"],
                 length=data.get("length"),
+                any_length=data.get("any_length"),
             )
 
 

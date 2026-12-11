@@ -1334,26 +1334,34 @@ def written_off_rows(pwo_rows, pwo_batch_map, bulk, party_given=()):
     order's: like stock given away, it comes off Ready and RFD, and Pending To
     Ready asks for it again. Pieces: the batch's share of the Finish row's
     pieces (the issue entries carry no pieces). Never more than the batch made,
-    less what a Party Transfer already gave away."""
+    less what a Party Transfer already gave away.
+
+    Ready is the actual weight (team feedback 12, MAD-187) while the issue
+    took the weight in stock, which on older Deliver-as-Qty-off rows was the
+    section weight: the issued share of what was posted is given away at the
+    actual weight (MU-SO26-00379: all 29.777 t issued, nothing left Ready)."""
     made = {}
     for pwo in pwo_rows or []:
         batch = pwo_batch_map.get(pwo.name)
         if batch:
-            pcs, qty = made.get(batch, (0, 0))
-            made[batch] = (pcs + flt(pwo.ready_pieces), qty + flt(pwo.ready_qty))
+            pcs, qty, posted = made.get(batch, (0, 0, 0))
+            posted_qty = bulk.posted_qty(pwo) if hasattr(bulk, "posted_qty") else flt(pwo.ready_qty)
+            made[batch] = (pcs + flt(pwo.ready_pieces), qty + flt(pwo.ready_qty), posted + posted_qty)
     given_before = {}
     for g in party_given or ():
         if g.batch_no:
             given_before[g.batch_no] = given_before.get(g.batch_no, 0) + flt(g.transfer_qty)
     rows = []
-    for batch, (pcs, qty) in made.items():
-        issued = min(flt(bulk.written_off(batch)), max(0, qty - given_before.get(batch, 0)))
-        if issued <= 0.0005 or qty <= 0:
+    for batch, (pcs, qty, posted) in made.items():
+        posted = posted or qty
+        issued = min(flt(bulk.written_off(batch)), max(0, posted - given_before.get(batch, 0)))
+        if issued <= 0.0005 or qty <= 0 or posted <= 0:
             continue
+        share = issued / posted
         rows.append(frappe._dict(
             batch_no=batch,
-            transfer_qty=issued,
-            transfer_pieces=min(pcs, round(pcs * issued / qty)),
+            transfer_qty=flt(qty * share, 6),
+            transfer_pieces=min(pcs, round(pcs * share)),
             source="Material Issue",
         ))
     return rows
