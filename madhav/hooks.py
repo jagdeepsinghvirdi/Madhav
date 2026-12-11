@@ -190,7 +190,11 @@ doc_events = {
         "on_submit": "madhav.doc_events.stock_ledger_entry.create_piece_stock_ledger_entry",
 	},
     "Stock Entry":{
-        "before_validate": "madhav.doc_events.stock_entry.auto_calculation",
+        "before_validate": [
+            "madhav.doc_events.stock_entry.auto_calculation",
+            # MAD-050: Material Issue from For Mill fills free batches, oldest first
+            "madhav.madhav.utils.material_issue_batches.fill_material_issue_batches",
+        ],
         "on_submit": "madhav.doc_events.stock_entry.after_submit",
         "before_submit": [
             "madhav.doc_events.stock_entry.validation_section_weight",
