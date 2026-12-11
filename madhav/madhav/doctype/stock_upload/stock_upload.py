@@ -442,13 +442,6 @@ class StockUpload(Document):
 		lines = [l for l in lines if abs(flt(l.length_size) - flt(row.length)) <= LENGTH_MATCH]
 		if not lines:
 			return _("the order has no line for {0} at {1} m.").format(row.item_code, flt(row.length)), None
-		# Team feedback 11, 1.3: an F/L / T/L line takes only its range.
-		from madhav.madhav.utils.assorted_length import batch_refusal
-
-		refusals = [batch_refusal(l.name, length=row.length, subject=_("The row"), bold=False) for l in lines]
-		if all(refusals):
-			return refusals[0], None
-		lines = [l for l, refusal in zip(lines, refusals) if not refusal]
 
 		undelivered = []
 		for line in lines:

@@ -554,8 +554,8 @@ def get_so_line_allowance(
 	return max(0, floor_qty(min(line_remaining + tolerance_remaining, so_remaining), 3))
 
 
-# Sales Order length window used by Finish Work Order / Stock Transfer
-# auto-reservation (±2 on Sales Order Item.length_size).
+# Sales Order length window Party Transfer marks other lengths with
+# (±2 on Sales Order Item.length_size).
 SO_LENGTH_TOLERANCE = 2
 
 
@@ -563,14 +563,20 @@ def get_so_length_window(sales_order_item):
 	"""Return (min_length, max_length, so_length) for SO-line reservation checks.
 
 	When the Sales Order line has no length_size, returns (None, None, 0) so
-	callers can skip the check rather than block reservation.
+	callers can skip the check rather than block reservation. Also on F/L /
+	T/L lines and lines with Variation Allowed: they take any length (team
+	feedback 12, MAD-181 / MAD-197).
 	"""
+	from madhav.madhav.utils.assorted_length import line_takes_any_length
+
 	if not sales_order_item or not frappe.db.has_column("Sales Order Item", "length_size"):
 		return None, None, 0
 
 	so_length = flt(frappe.db.get_value("Sales Order Item", sales_order_item, "length_size") or 0)
 	if so_length <= 0:
 		return None, None, 0
+	if line_takes_any_length(sales_order_item):
+		return None, None, so_length
 
 	return (
 		so_length - SO_LENGTH_TOLERANCE,
@@ -584,10 +590,9 @@ def get_auto_reserve_length_window(sales_order_item):
 	order's own production (Finish Work Order / Stock Transfer).
 
 	Team feedback 9 (4 Dec 2026), Q9-1b: the exact ordered length, like the
-	Reserve button; no exact length on an F/L or T/L line (min/max None):
-	there only bars inside the range are reserved (team feedback 11, 1.3:
-	assorted_length.production_skip_message). Since 1 Oct every
-	own-production reservation with a single length was exact.
+	Reserve button; any length on an F/L or T/L line (min/max None; team
+	feedback 12, MAD-181: no range). A Finish Work Order row with Variation
+	takes any length too (finish_work_order.row_takes_any_length).
 	Party Transfer keeps get_so_length_window (± 2 m).
 	"""
 	from madhav.madhav.monkey_patch.stock_reservation_entry import EXACT_LENGTH_TOLERANCE
@@ -622,7 +627,8 @@ def validate_length_for_so_reservation(
 	batch_no=None,
 ):
 	"""Block SO reservation when the length is not the Sales Order line's
-	(exact; any length on F/L / T/L lines; team feedback 9, Q9-1b).
+	(exact; any length on F/L / T/L lines; team feedback 9, Q9-1b). Not
+	called for a Finish Work Order row with Variation (team feedback 12).
 
 	Throws a clear ValidationError so Stock Transfer / FWO submit cannot
 	silently reserve the wrong length against the Sales Order.
@@ -648,8 +654,8 @@ def validate_length_for_so_reservation(
 		frappe.throw(
 			frappe._(
 				"Cannot reserve against Sales Order {0}: length {1} for item {2} "
-				"is not the Sales Order length {3}. Make the row unplanned (variation) "
-				"if another length was rolled."
+				"is not the Sales Order length {3}. If the order takes another length, "
+				"tick Variation Allowed on the order line; otherwise make the row unplanned."
 			).format(
 				frappe.bold(sales_order or ""),
 				frappe.bold(resolved_length),
@@ -782,17 +788,7 @@ class BatchWiseReservationTool(Document):
 	def validate(self):
 		self._validate_reservation_within_batch()
 		self._validate_pieces_match_qty()
-		self._validate_assorted_lengths()
 		self._validate_qc_lines_not_from_qc_warehouse()
-
-	def _validate_assorted_lengths(self):
-		"""Team feedback 11, 1.3: on an F/L / T/L order line only batches
-		inside its range (F/L 10-12 m, T/L 5-7 m) can be reserved."""
-		from madhav.madhav.utils.assorted_length import throw_if_out_of_range
-
-		for row in self.get("reservation_batches") or []:
-			if row.sales_order_item:
-				throw_if_out_of_range(row.sales_order_item, batch_no=row.batch_no, length=row.length, row_idx=row.idx)
 
 	def _validate_qc_lines_not_from_qc_warehouse(self):
 		"""MAD-134: a QC line is reserved only after QC acceptance; stock
@@ -1331,11 +1327,6 @@ def add_to_reservation_batches(
 	doc = frappe.get_doc("Batch Wise Reservation Tool", docname)
 	if doc.docstatus != 0:
 		frappe.throw(frappe._("Cannot modify a submitted or cancelled document."))
-
-	# Team feedback 11, 1.3: F/L / T/L lines take only lengths inside the range.
-	from madhav.madhav.utils.assorted_length import throw_if_out_of_range
-
-	throw_if_out_of_range(sales_order_item, batch_no=batch_no, length=length)
 
 	for row in doc.get("reservation_batches"):
 		if row.batch_no == batch_no and row.sales_order_item == sales_order_item:

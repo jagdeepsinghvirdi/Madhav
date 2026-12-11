@@ -10,10 +10,11 @@ got 5.15 m and 10.5 m bars.
 
 - Reserve takes only batches of the exact ordered length, oldest first
   (production date, then creation).
-- Team feedback 11, 1.3 (8 Dec 2026): F/L (10-12 m) and T/L (5-7 m) lines
-  take nothing by themselves; the list opens with the batches inside the
-  range only, and a batch outside it is refused (was: any length, oldest
-  first; MU-SO26-00671 got a 3.555 m batch on an F/L line).
+- Team feedback 11, 1.3 (8 Dec 2026): F/L and T/L lines take nothing by
+  themselves; the list opens and the user ticks (was: any length, oldest
+  first; MU-SO26-00671 got a 3.555 m batch on an F/L line). Team feedback 12
+  (10 Dec 2026), MAD-181: no 10-12 / 5-7 m range; every length is listed and
+  can be ticked.
 - When that doesn't cover the line, the preview lists every free batch of the
   item at other lengths; the user ticks some and can change the pieces
   (``picked_batches`` on the row). Nothing else is taken.
@@ -187,7 +188,7 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		real = self.batch("B", 12.0, "2026-11-20", 2.0)
 		self.assertEqual(self.picked_order(3.0), [(real, 2.0)])
 
-	# -- F/L and T/L lines (team feedback 11, 1.3) -------------------------------
+	# -- F/L and T/L lines (team feedback 11, 1.3; no range since team feedback 12)
 
 	def fl(self):
 		if not self.fl_line:
@@ -207,21 +208,19 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		ticked = self.batch("B", 10.27, "2026-11-01", 2.0, item=line.item_code)
 		self.assertEqual(self.picked_order(1.5, picked={ticked: 1.5}, line=line), [(ticked, 1.5)])
 
-	def test_assorted_line_refuses_a_batch_outside_the_range(self):
-		# MU-SO26-00671 (F/L) got MUBT batches of 10.27, 10.27, 11.75 and 3.555 m.
+	def test_assorted_line_takes_a_ticked_batch_of_any_length(self):
+		# MAD-181 (team feedback 12): "we Do not want to restrict by the range
+		# of 10-12 or 5-7 in any where". MU-SO26-00671's 3.555 m batch, ticked.
 		line = self.fl()
 		short = self.batch("A", 3.555, "2026-09-01", 2.0, item=line.item_code)
-		with self.assertRaises(frappe.ValidationError) as caught:
-			self.create([self.row(1.0, line=line, picked_batches=[{"batch_no": short, "qty": 1.0}])])
-		message = str(caught.exception)
-		for part in (short, "3.555 m", "F/L", "10 to 12 m"):
-			self.assertIn(part, message)
+		_result, calls = self.create([self.row(1.0, line=line, picked_batches=[{"batch_no": short, "qty": 1.0}])])
+		_rows, ranges = calls[0]
+		self.assertEqual(ranges[line.name]["picked_batches"], {short: 1.0})
 
-	def test_assorted_line_refuses_just_past_the_range(self):
+	def test_assorted_line_takes_a_ticked_batch_just_past_the_old_range(self):
 		line = self.fl()
 		past = self.batch("A", 12.001, "2026-09-01", 2.0, item=line.item_code)
-		with self.assertRaises(frappe.ValidationError):
-			self.picked_order(1.0, picked={past: 1.0}, line=line)
+		self.assertEqual(self.picked_order(1.0, picked={past: 1.0}, line=line), [(past, 1.0)])
 
 	def test_assorted_line_ticked_pieces_reserve_whole_bars(self):
 		line = self.fl()
@@ -244,12 +243,13 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		self.assertEqual((calls, result.get("status")), ([], "no_eligible_items"))
 		self.assertIn("Tick the batches", result["filtered_out"][0]["message"])
 
-	def test_assorted_line_without_stock_in_range_says_so(self):
+	def test_assorted_line_short_batch_untick_reserves_nothing(self):
+		# Any length is listed, but still nothing is taken without a tick.
 		line = self.fl()
 		self.batch("A", 3.555, "2026-09-01", 5.0, item=line.item_code)
 		result, calls = self.create([self.row(3.0, line=line)])
 		self.assertEqual(calls, [])
-		self.assertIn("inside F/L (10 to 12 m)", result["filtered_out"][0]["message"])
+		self.assertIn("Tick the batches", result["filtered_out"][0]["message"])
 
 	# -- the Reserve button --------------------------------------------------------
 
@@ -358,18 +358,20 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 			(p,) = sre_patch.preview_reservation_rows(frappe._dict(name=line.parent), [self.row(qty, line=line)])
 		return p
 
-	def test_preview_assorted_line_opens_the_list_with_the_range_only(self):
-		# Boundaries included: 10 and 12 listed; 9.999, 12.001 and 3.555 not.
+	def test_preview_assorted_line_opens_the_list_with_every_length(self):
+		# MAD-181 (team feedback 12): no range; oldest first, all lengths.
 		item = self.fl().item_code
 		self.batch("A", 12.0, "2026-11-01", 1.0, item=item)
 		self.batch("B", 10.0, "2026-09-01", 1.0, item=item)
 		self.batch("C", 12.001, "2026-08-01", 1.0, item=item)
-		self.batch("D", 9.999, "2026-08-01", 1.0, item=item)
-		self.batch("E", 3.555, "2026-08-01", 1.0, item=item)
+		self.batch("D", 9.999, "2026-08-02", 1.0, item=item)
+		self.batch("E", 3.555, "2026-08-03", 1.0, item=item)
 		p = self.preview_fl(1.5)
 		self.assertEqual((p.pick_only, p.needs_pick, p.inside_qty, p.shortfall), (1, 1, 0.0, 1.5))
-		self.assertEqual([b.batch_no for b in p.other_batches], [PFX + "B", PFX + "A"])
-		self.assertEqual(p.range_text, "10 to 12 m")
+		self.assertEqual(
+			[b.batch_no for b in p.other_batches if b.batch_no.startswith(PFX)],
+			[PFX + "C", PFX + "D", PFX + "E", PFX + "B", PFX + "A"],
+		)
 
 	def test_preview_assorted_line_lists_even_when_stock_covers_it(self):
 		# Nothing is taken by itself, however much stock there is.
@@ -377,16 +379,15 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		p = self.preview_fl(1.0)
 		self.assertEqual((p.needs_pick, p.inside_qty, len(p.other_batches)), (1, 0.0, 1))
 
-	def test_preview_t_l_line_lists_5_to_7_m(self):
+	def test_preview_t_l_line_lists_every_length(self):
 		item = self.fl().item_code
 		self.batch("A", 5.0, "2026-09-01", 1.0, item=item)
-		self.batch("B", 7.0, "2026-10-01", 1.0, item=item)
-		self.batch("C", 7.001, "2026-08-01", 1.0, item=item)
-		self.batch("D", 4.999, "2026-08-01", 1.0, item=item)
 		self.batch("E", 11.0, "2026-08-01", 1.0, item=item)
 		p = self.preview_fl(1.5, assorted="T/L")
-		self.assertEqual([b.batch_no for b in p.other_batches], [PFX + "A", PFX + "B"])
-		self.assertEqual(p.range_text, "5 to 7 m")
+		self.assertEqual(p.pick_only, 1)
+		self.assertEqual(
+			[b.batch_no for b in p.other_batches if b.batch_no.startswith(PFX)], [PFX + "E", PFX + "A"]
+		)
 
 	def test_preview_assorted_line_leaves_out_crumbs(self):
 		item = self.fl().item_code

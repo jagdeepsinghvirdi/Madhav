@@ -260,10 +260,6 @@ doc_events = {
         "validate":"madhav.madhav.utils.qc_line.apply_header_to_lines",
         # Audit 8 Dec (MAD-172): PO number and delivery dates follow the order.
         "on_update_after_submit":"madhav.madhav.utils.order_reference_sync.on_update_after_submit",
-        # Team feedback 11, 1.3 (MAD-181): F/L 10-12 m, T/L 5-7 m. Drafts and
-        # submit only; Update Items checks the lines it changes.
-        "before_save":"madhav.madhav.utils.assorted_length.validate_sales_order_lengths",
-        "before_submit":"madhav.madhav.utils.assorted_length.validate_sales_order_lengths",
     },
     "Stock Reservation Entry": {
         "on_submit": "madhav.doc_events.stock_reservation_entry.on_submit",

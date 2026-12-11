@@ -28,9 +28,11 @@ FG = "Finished Goods RD - MUPL"
 
 
 class TestRules(FrappeTestCase):
-	def judge(self, bars=0.0, weight=0.03, came_in=3.0, reserved=0.0, moved=False, pieces_item=1, limit=3.0):
+	def judge(self, bars=0.0, weight=0.03, came_in=3.0, reserved=0.0, moved=False, pieces_item=1, limit=3.0,
+			production=False):
 		doc = frappe._dict(name="DN-1", is_return=0)
 		with patch(f"{MOD}.batches_on_note", return_value=[("FG1", FG, "B-1")]), \
+			patch(f"{MOD}.made_by_finish_work_order", return_value=production), \
 			patch(f"{MOD}.limit_percent", return_value=limit), \
 			patch(f"{MOD}.bar_balance", return_value=bars), \
 			patch(f"{MOD}.batch_weight", return_value=weight), \
@@ -49,6 +51,21 @@ class TestRules(FrappeTestCase):
 
 	def test_five_percent_left_stays_pending(self):
 		self.assertEqual(self.judge(weight=0.15, came_in=3.0), ([], [("B-1", lw.ABOVE_LIMIT)]))
+
+	def test_own_production_has_no_limit(self):
+		# Team feedback 12 (MAD-188 / MAD-198): a batch a Finish Work Order made
+		# holds the actual weight; whatever is left when its bars are gone is
+		# taken out ("if PCS reduced to Nil then system will automatically
+		# create the stock reconciliation").
+		self.assertEqual(self.judge(weight=0.15, came_in=3.0, production=True), (["B-1"], []))
+		self.assertEqual(self.judge(weight=0.9, came_in=3.0, production=True), (["B-1"], []))
+
+	def test_own_production_still_kept_when_reserved_or_moved_later(self):
+		self.assertEqual(self.judge(weight=0.15, reserved=0.03, production=True), ([], [("B-1", lw.RESERVED)]))
+		self.assertEqual(self.judge(weight=0.15, moved=True, production=True), ([], [("B-1", lw.MOVED_LATER)]))
+
+	def test_own_production_nothing_came_in_stays_pending(self):
+		self.assertEqual(self.judge(came_in=0.0, production=True), ([], [("B-1", lw.ABOVE_LIMIT)]))
 
 	def test_reserved_leftover_is_not_removed(self):
 		self.assertEqual(self.judge(reserved=0.03), ([], [("B-1", lw.RESERVED)]))
@@ -86,9 +103,10 @@ class TestRules(FrappeTestCase):
 # ── Real data ───────────────────────────────────────────────────────────────
 
 
-def whole_batch_line(test, skip=0):
+def whole_batch_line(test, skip=0, production=None):
 	"""An open, not-Deliver-as-Qty order line whose one reservation holds every
-	bar and all the weight of one batch in Finished Goods RD."""
+	bar and all the weight of one batch in Finished Goods RD. ``production``:
+	True / False for a batch a Finish Work Order made / didn't make."""
 	rows = frappe.db.sql("""
 		select sre.name, sre.voucher_no so, sre.voucher_detail_no line, sbe.batch_no, sbe.qty, sbe.pieces,
 			sbe.name entry, sre.item_code
@@ -112,6 +130,8 @@ def whole_batch_line(test, skip=0):
 		if abs(lw.batch_weight(c.item_code, FG, c.batch_no) - flt(c.qty)) > 0.0005:
 			continue
 		if lw.reserved_on_batch(FG, c.batch_no) > flt(c.qty) + 0.0005:
+			continue
+		if production is not None and lw.made_by_finish_work_order(c.item_code, c.batch_no) != production:
 			continue
 		found.append(c)
 		if len(found) > skip:
@@ -195,13 +215,22 @@ class TestRemovalOnRealData(FrappeTestCase):
 	def test_five_percent_left_is_not_removed_and_shows_as_pending(self):
 		from madhav.madhav.report.leftover_weight_audit.leftover_weight_audit import execute
 
-		c = whole_batch_line(self)
+		c = whole_batch_line(self, production=False)
 		d = self.deliver(c, 0.95)
 		self.assertEqual(removals(d.name), [])
 		self.assertGreater(lw.batch_weight(c.item_code, FG, c.batch_no), 0.04 * flt(c.qty))
 		pending = execute({"event": "Leftover pending", "batch_no": c.batch_no})[1]
 		self.assertEqual(len(pending), 1)
 		self.assertIn("check the bar count", pending[0]["note"])
+
+	def test_own_production_five_percent_left_is_removed(self):
+		# Team feedback 12 (MAD-188 / MAD-198): a Finish Work Order batch at the
+		# actual weight, billed at less, its last bars gone: no 3 % limit.
+		c = whole_batch_line(self, production=True)
+		d = self.deliver(c, 0.95)
+		srs = removals(d.name)
+		self.assertEqual(len(srs), 1, "old code: above 3 %, left pending")
+		self.assertAlmostEqual(lw.batch_weight(c.item_code, FG, c.batch_no), 0, places=4)
 
 	def test_bars_still_left_nothing_is_removed(self):
 		c = whole_batch_line(self)

@@ -1044,15 +1044,6 @@ class StockTransfer(Document):
         item = so_items[0]
         so_detail = item.name
 
-        # Team feedback 11, 1.3 (sheet 9 T3): on an F/L / T/L line only bars
-        # inside the range are reserved (F/L 10-12 m, T/L 5-7 m).
-        from madhav.madhav.utils.assorted_length import production_skip_message
-
-        skip = production_skip_message(so_detail, batch_no=batch_no, length=length, item_code=item_code)
-        if skip:
-            frappe.msgprint(skip, title=_("Reservation Skipped"), indicator="orange")
-            return
-
         from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
             get_auto_reserve_available_qty,
             floor_qty,

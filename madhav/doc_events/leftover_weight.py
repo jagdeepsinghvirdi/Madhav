@@ -13,7 +13,11 @@ Rules (answer-4-8-leftover-weight.md, section 4b; account confirmed by the team)
 - only if the weight left is at most the delivery tolerance (3 %, Stock
   Settings) of the weight that came into the batch in that warehouse; more
   than that is likely a wrong piece count, so it stays on the Leftover Weight
-  Audit as "Leftover pending" for stores to check;
+  Audit as "Leftover pending" for stores to check. No limit on a batch a
+  Finish Work Order made (team feedback 12, MAD-188 / MAD-198: production
+  books the actual weight, a section-weight order is billed the section
+  weight, "and in Last if PCS reduced to Nil then system will automatically
+  create the stock reconciliation");
 - only weight no reservation holds (the note's release of a fully delivered
   line runs first), and only when nothing moved the batch after the note;
 - Stock Adjustment account (company default), cost center and branch of the
@@ -122,7 +126,7 @@ def leftover_batches(doc):
 		row = frappe._dict(item_code=item_code, warehouse=warehouse, batch_no=batch_no, weight=weight)
 		row.came_in = weight_in(item_code, warehouse, batch_no)
 		row.percent = flt(weight * 100 / row.came_in, 2) if row.came_in > EPS else None
-		if row.percent is None or row.percent > limit + 1e-9:
+		if row.percent is None or (row.percent > limit + 1e-9 and not made_by_finish_work_order(item_code, batch_no)):
 			held.append(row.update(reason=ABOVE_LIMIT))
 		elif reserved_on_batch(warehouse, batch_no) > EPS:
 			held.append(row.update(reason=RESERVED))
@@ -137,6 +141,21 @@ def limit_percent():
 	from madhav.doc_events.delivery_note import _delivery_tolerance_percent
 
 	return flt(_delivery_tolerance_percent())
+
+
+def made_by_finish_work_order(item_code, batch_no):
+	"""True when a submitted Finish Work Order's manufacture entry brought the
+	batch in (its actual weight; the 3 % limit doesn't apply)."""
+	return bool(frappe.db.sql(
+		"""select sle.name from `tabStock Ledger Entry` sle
+		inner join `tabSerial and Batch Entry` sbe on sbe.parent = sle.serial_and_batch_bundle
+		inner join `tabPending Work Orders` pwo on pwo.stock_entry_reference = sle.voucher_no
+			and pwo.docstatus = 1 and pwo.parenttype = 'Finish Work Order'
+		where sle.is_cancelled = 0 and sle.actual_qty > 0 and sle.voucher_type = 'Stock Entry'
+			and sle.item_code = %s and sbe.batch_no = %s
+		limit 1""",
+		(item_code, batch_no),
+	))
 
 
 def batches_on_note(doc):

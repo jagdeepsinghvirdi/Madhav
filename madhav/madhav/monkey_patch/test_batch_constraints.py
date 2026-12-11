@@ -45,11 +45,12 @@ class TestBatchConstraints(FrappeTestCase):
 		c = self._constraints(12.0, {"LINE-1": {"picked_batches": {"B1": 1.5}}})
 		self.assertEqual(c.picked_batches, {"B1": 1.5})
 
-	def test_assorted_line_gets_its_range_and_takes_nothing_by_itself(self):
-		# Team feedback 11, 1.3 (was: any length, oldest first).
-		for assorted, bounds in (("F/L", (10.0, 12.0)), ("T/L", (5.0, 7.0)), (" f/l ", (10.0, 12.0))):
+	def test_assorted_line_has_no_range_and_takes_nothing_by_itself(self):
+		# Team feedback 11, 1.3: nothing by itself. Team feedback 12, MAD-181:
+		# no 10-12 / 5-7 m range.
+		for assorted in ("F/L", "T/L", " f/l "):
 			c = self._constraints(11.0, assorted=assorted)
-			self.assertEqual((c.min_length, c.max_length, c.pick_only), bounds + (1,))
+			self.assertEqual((c.min_length, c.max_length, c.pick_only), (None, None, 1))
 
 	def test_r_l_line_keeps_its_length(self):
 		c = self._constraints(12.0, assorted="R/L")
