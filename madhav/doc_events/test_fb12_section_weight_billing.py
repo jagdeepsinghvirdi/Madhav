@@ -149,6 +149,21 @@ class TestBill(FrappeTestCase):
 			self.assertIsNone(swb.top_up_section_weight_rows(doc))
 		new_doc.assert_not_called()
 
+	def test_invoice_qty_totals_follow_the_billed_qty(self):
+		# FWO-9 (browser check): Total Invoice Qty / Total as per Invoice Qty
+		# kept the reserved weight set in validate.
+		r, bundle, short = self.bill([entry("B1", 2.1, 10)], {"B1": 2.1})
+		doc = SimpleNamespace(name="DN-1", items=[r])
+		with patch("madhav.doc_events.delivery_note.set_invoice_qty_totals") as totals:
+			swb.top_up_section_weight_rows(doc)
+		totals.assert_called_once_with(doc)
+
+	def test_totals_untouched_when_nothing_was_rebilled(self):
+		doc = SimpleNamespace(name="DN-1", items=[row()])
+		with patch("madhav.doc_events.delivery_note.set_invoice_qty_totals") as totals:
+			swb.top_up_section_weight_rows(doc)
+		totals.assert_not_called()
+
 
 class TestLeftoverLimit(FrappeTestCase):
 	"""The 3 % limit goes only for own production on a section-weight row."""
@@ -214,6 +229,17 @@ class TestOnRealData(FrappeTestCase):
 	def tearDown(self):
 		frappe.db.rollback()
 
+	def assert_invoice_totals_billed(self, d):
+		from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_invoice
+
+		billed = sum(flt(i.qty) for i in d.items)
+		self.assertAlmostEqual(flt(d.total_invoice_qty), billed, places=3, msg="old code: reserved weight")
+		self.assertAlmostEqual(flt(d.total_as_per_invoice_qty),
+			sum(flt(i.qty) * flt(i.base_rate) for i in d.items), places=1)
+		self.assertAlmostEqual(flt(d.total_qty), billed, places=3)
+		si = make_sales_invoice(d.name)
+		self.assertAlmostEqual(sum(flt(i.qty) for i in si.items), billed, places=3)
+
 	def note(self, c, qty_share=None):
 		d = fetch_dn(c.so, c.line)
 		d.insert()
@@ -247,6 +273,7 @@ class TestOnRealData(FrappeTestCase):
 		d.submit()
 		d.reload()
 		self.assertAlmostEqual(flt(d.items[0].qty), target, places=3)
+		self.assert_invoice_totals_billed(d)
 		self.assertEqual(len(removals(d.name)), 1, "above 3 %: old code left it pending")
 		self.assertAlmostEqual(lw.batch_weight(c.item_code, FG, c.batch_no), 0, places=6)
 		self.assertEqual(cint(d.items[0].pieces), cint(c.pieces))
@@ -254,14 +281,24 @@ class TestOnRealData(FrappeTestCase):
 		self.assertAlmostEqual(lw.batch_weight(c.item_code, FG, c.batch_no), flt(c.qty), places=3)
 
 	def test_lighter_own_batch_is_topped_up_and_cancel_undoes_it(self):
+		from frappe.utils import add_to_date, get_datetime, now_datetime
+
 		c, target = own_batch_off_section_weight(self, 0.96)
 		d = self.note(c)
+		# Saved a minute before Submit: Submit sets the note's time afresh.
+		frappe.db.set_value("Delivery Note", d.name, "posting_time",
+			add_to_date(now_datetime(), minutes=-1).strftime("%H:%M:%S"), update_modified=False)
+		d.reload()
 		d.submit()
 		d.reload()
 		top = list({p for p in frappe.get_all("Stock Reconciliation Item",
 			{"delivery_note_ref": d.name, "docstatus": 1}, pluck="parent")})
 		self.assertAlmostEqual(flt(d.items[0].qty), target, places=3)
 		self.assertEqual(len(top), 1)
+		self.assert_invoice_totals_billed(d)
+		sr = frappe.db.get_value("Stock Reconciliation", top[0], ["posting_date", "posting_time"], as_dict=True)
+		gap = (get_datetime(f"{d.posting_date} {d.posting_time}") - get_datetime(f"{sr.posting_date} {sr.posting_time}")).total_seconds()
+		self.assertTrue(9 <= gap <= 11.5, f"top-up {gap} s before the note (old code: from the saved draft's time)")
 		self.assertAlmostEqual(lw.batch_weight(c.item_code, FG, c.batch_no), 0, places=6)
 		d.cancel()
 		self.assertEqual(frappe.db.get_value("Stock Reconciliation", top[0], "docstatus"), 2)
