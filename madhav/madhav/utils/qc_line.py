@@ -341,7 +341,13 @@ def send_reserve_to_qc(sales_order, picks):
 			# Reserve rounds bars from the weight; the tool checks qty and
 			# pieces agree. When they don't, the tool works the pieces out.
 			free = get_batch_available_qty(p.item_code, p.warehouse, p.batch_no)
-			if pieces_out_of_step(p.qty, pieces, free, batch_piece_limit(p.batch_no, free)) is not None:
+			free_pieces = batch_piece_limit(p.batch_no, free)
+			# Bars worked out from a 2-decimal weight per metre can round one
+			# above what the batch has free (5 of 4); never send more bars
+			# than are free.
+			if free_pieces and pieces > free_pieces:
+				pieces = free_pieces
+			if pieces_out_of_step(p.qty, pieces, free, free_pieces) is not None:
 				pieces = 0
 		tool.append(
 			"reservation_batches",
