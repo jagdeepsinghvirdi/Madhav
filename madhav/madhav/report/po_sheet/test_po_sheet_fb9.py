@@ -145,6 +145,10 @@ class TestWrittenOffRows(FrappeTestCase):
 		# Before: Ready 29.78 t; now nothing ready and all of it pending again.
 		if not frappe.db.exists("Sales Order Item", "320h8qr8d9"):
 			self.skipTest("needs production data")
+		# The team closed the order on 8 Dec 2026, and a Closed order has nothing
+		# pending (Observation 7). Looked at as when it was open (rolled back).
+		self.addCleanup(frappe.db.rollback)
+		frappe.db.set_value("Sales Order", "MU-SO26-00379", "status", "To Deliver and Bill", update_modified=False)
 		rows = _line(po_sheet.get_data({"sales_order": "MU-SO26-00379"}), "320h8qr8d9")
 		self.assertEqual(len(rows), 1)
 		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), 0, places=3)

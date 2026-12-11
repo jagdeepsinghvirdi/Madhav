@@ -293,6 +293,12 @@ class TestReadyMatchedByOrderLine(FrappeTestCase):
 			where so.docstatus = 1 and soi.is_manufacture = 1
 				and not exists (select 1 from `tabParty Transfer Item` pti join `tabParty Transfer` pt on pt.name = pti.parent
 					where pt.docstatus = 1 and pti.from_sales_order_item = soi.name)
+				-- A Variation row is matched by order and item, on every line
+				-- (MU-SO26-00695, 10 Dec 2026); this test is about the rows made
+				-- for each line.
+				and not exists (select 1 from `tabPending Work Orders` v where v.docstatus = 1
+					and v.item = soi.item_code and ifnull(v.variation, 0) = 1
+					and (v.sales_order = soi.parent or v.old_sales_order = soi.parent))
 			group by soi.parent, soi.item_code, soi.length_size
 			having count(*) > 1 and (select count(distinct wo.sales_order_item) from `tabPending Work Orders` pwo
 				join `tabWork Order` wo on wo.name = pwo.work_order

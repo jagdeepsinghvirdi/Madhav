@@ -201,6 +201,28 @@ def _team_note(invoice_qty):
 	return dn
 
 
+BIG_SRE = "MAT-SRE-2026-03097"
+
+
+def put_back_the_12_dec_cleanup():
+	"""Reserve MUBT-13573 whole on the team's line again, as on 9 Dec.
+
+	The go-live cleanup on live (12 Dec 2026, Reservation Release Log
+	RRL-2026-00109, reason Cleanup) released 0.320 t / 3 bars of it, so the
+	order now makes a 10.000 t note, not the team's 10.320. The batch itself
+	is unchanged (9.725 t, 96 bars). The test rolls this back."""
+	entry = frappe.db.get_value(
+		"Serial and Batch Entry", {"parent": BIG_SRE, "batch_no": BIG}, ["name", "qty", "pieces"], as_dict=True
+	)
+	if not entry:
+		return False
+	if (flt(entry.qty, 3), cint(entry.pieces)) == (9.405, 93):
+		frappe.db.set_value("Serial and Batch Entry", entry.name, {"qty": 9.725, "pieces": 96}, update_modified=False)
+		frappe.db.set_value("Stock Reservation Entry", BIG_SRE, "reserved_qty", 9.725, update_modified=False)
+		dn_events._refresh_sre_totals(BIG_SRE)
+	return flt(frappe.db.get_value("Stock Reservation Entry", BIG_SRE, "reserved_qty"), 3) == 9.725
+
+
 class TestTeamNoteOnLocalData(FrappeTestCase):
 	"""DCA/26-27/1719's shape on the team's own batches (still on the local copy)."""
 
@@ -215,6 +237,9 @@ class TestTeamNoteOnLocalData(FrappeTestCase):
 		)
 		if not ok:
 			self.skipTest("MUBT-13512 / MUBT-13573 are not as on the 9 Dec copy")
+		if not put_back_the_12_dec_cleanup():
+			frappe.db.rollback()
+			self.skipTest(f"{BIG_SRE} no longer reserves MUBT-13573 for the team's line")
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -271,20 +296,40 @@ class TestTeamNoteOnLocalData(FrappeTestCase):
 			self.assertTrue(three_decimals(weight), (batch_no, weight))
 
 
-class TestDraftLengthOnLocalData(FrappeTestCase):
-	"""MU-SO26-00594: MUBT-16405 is reserved at 6.877 m (the team's 12.885 m
-	order of 10 Dec is not on the local copy)."""
+def three_decimal_reservation():
+	"""(order, line, batch, length) of an open order line reserved on one batch
+	whose length has a third decimal. The team's case first: MU-SO26-00594,
+	MUBT-16405 at 6.877 m (closed by the team on 9 Dec 2026, 16:09)."""
+	rows = frappe.db.sql(
+		"""select sre.voucher_no so, sre.voucher_detail_no line, min(sbe.batch_no) batch,
+			min(b.average_length) length
+		from `tabStock Reservation Entry` sre
+		join `tabSerial and Batch Entry` sbe on sbe.parent = sre.name
+		join tabBatch b on b.name = sbe.batch_no
+		join `tabSales Order` so on so.name = sre.voucher_no
+		where sre.docstatus = 1 and sre.status not in ('Delivered', 'Cancelled')
+			and sre.voucher_type = 'Sales Order' and so.status in ('To Deliver and Bill', 'To Deliver')
+			and sbe.qty > sbe.delivered_qty
+		group by sre.voucher_no, sre.voucher_detail_no
+		having count(*) = 1 and mod(round(min(b.average_length) * 1000), 10) != 0
+		order by (sre.voucher_detail_no = '5nk8vjhgmb') desc, max(sre.creation) desc limit 1""",
+		as_dict=True,
+	)
+	return rows[0] if rows else None
 
-	SO, LINE, BATCH = "MU-SO26-00594", "5nk8vjhgmb", "MUBT-16405"
+
+class TestDraftLengthOnLocalData(FrappeTestCase):
+	"""A reservation at a three-decimal length (the team's MUBT-16405 at 6.877 m
+	on MU-SO26-00594; their 12.885 m order of 10 Dec is not on the local copy)."""
 
 	def setUp(self):
 		frappe.conf.developer_mode = 1
 		frappe.local.doc_events_hooks = None
 		frappe.set_user("Administrator")
-		if flt(frappe.db.get_value("Batch", self.BATCH, "average_length")) != 6.877 or not frappe.db.exists(
-			"Stock Reservation Entry", {"voucher_detail_no": self.LINE, "docstatus": 1, "status": ["!=", "Delivered"]}
-		):
-			self.skipTest("MU-SO26-00594 / MUBT-16405 are not as on the 9 Dec copy")
+		case = three_decimal_reservation()
+		if not case:
+			self.skipTest("no open reservation on a batch with a three-decimal length")
+		self.SO, self.LINE, self.BATCH, self.LENGTH = case.so, case.line, case.batch, flt(case.length, 3)
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -294,13 +339,13 @@ class TestDraftLengthOnLocalData(FrappeTestCase):
 			self.SO, kwargs={"for_reserved_stock": 1, "selected_sre": [self.LINE]}
 		)
 		dn.items = [r for r in dn.items if r.so_detail == self.LINE]
-		self.assertEqual(flt(dn.items[0].length_size), 6.877)
+		self.assertEqual(flt(dn.items[0].length_size), self.LENGTH)
 		for r in dn.items:
 			r.invoice_qty = r.qty
 		dn.insert()
-		self.assertEqual(flt(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "length_size")), 6.877)
+		self.assertEqual(flt(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "length_size")), self.LENGTH)
 		dn.reload()
 		dn.save()
-		self.assertEqual(flt(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "length_size")), 6.877)
+		self.assertEqual(flt(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "length_size")), self.LENGTH)
 		dn.submit()
-		self.assertEqual(flt(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "length_size")), 6.877)
+		self.assertEqual(flt(frappe.db.get_value("Delivery Note Item", dn.items[0].name, "length_size")), self.LENGTH)
