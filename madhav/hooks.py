@@ -283,6 +283,8 @@ doc_events = {
         "validate": [
             # Audit 12 Dec (gap 1): no direct invoice while a Delivery Note waits to be billed.
             "madhav.doc_events.sales_invoice.refuse_direct_invoice_when_note_waits",
+            # Audit 12 Dec (gap 7): a stock credit note keeps the link to its invoice.
+            "madhav.doc_events.sales_invoice.credit_note_needs_its_invoice",
         ],
     },
     "Delivery Note": {
