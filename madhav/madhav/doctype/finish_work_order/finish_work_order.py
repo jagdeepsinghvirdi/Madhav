@@ -42,6 +42,10 @@ def weight_follows_pieces(row):
 	Deliver as Qty off the weight can't be changed. Actual Ready Qty is the
 	section weight (Ready Pieces × Length × Standard Weight / 1000), the same
 	Calculated Qty that is posted to stock. Extra pieces stay allowed."""
+	from madhav.release_holds import HOLD_WEIGHT_LOCK
+
+	if HOLD_WEIGHT_LOCK:
+		return False  # live release hold (MAD-188 / 198): the weight can be typed
 	return bool(
 		getattr(row, "sales_order", None)
 		and not cint(getattr(row, "deliver_as_qty", 0))

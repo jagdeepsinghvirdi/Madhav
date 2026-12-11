@@ -371,7 +371,10 @@ class StockUpload(Document):
 		that is a QC warehouse, else the line's QC warehouse; None for a line
 		without QC. False when the company has no QC warehouse for the line."""
 		from madhav.madhav.utils.qc_line import is_qc_warehouse, line_quality_required, qc_warehouse_for_line
+		from madhav.release_holds import HOLD_QC_STOCK_UPLOAD
 
+		if HOLD_QC_STOCK_UPLOAD:
+			return None  # live release hold (MAD-147): reserved directly, as before
 		if not row.sales_order_item or not line_quality_required(row.sales_order_item, row.sales_order):
 			return None
 		if is_qc_warehouse(row.warehouse):

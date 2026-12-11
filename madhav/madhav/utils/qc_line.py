@@ -303,6 +303,10 @@ def reserve_button_refusal(so_item):
 	Transfer has accepted the stock. So the line is reserved with the Batch
 	Wise Reservation Tool (or a Stock Upload / Party Transfer), which do.
 	"""
+	from madhav.release_holds import HOLD_QC_STOCK_UPLOAD
+
+	if HOLD_QC_STOCK_UPLOAD:
+		return None  # live release hold (MAD-147): Reserve works as before
 	if not line_quality_required(so_item.get("name"), so_item.get("parent")):
 		return None
 	return _(

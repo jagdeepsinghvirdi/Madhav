@@ -27,6 +27,13 @@ ASSORTED_LENGTH_RANGES = {
 	"T/L": (5.0, 7.0),
 }
 
+from madhav.release_holds import HOLD_ASSORTED_RANGE
+
+if HOLD_ASSORTED_RANGE:
+	# Live release hold (MAD-181): no range; F/L and T/L lines still take
+	# nothing by themselves and list every length to tick.
+	ASSORTED_LENGTH_RANGES = {"F/L": (0.001, 9999.0), "T/L": (0.001, 9999.0)}
+
 
 def _key(assorted_length):
 	return (assorted_length or "").strip().upper()
@@ -48,6 +55,8 @@ def fmt_m(value):
 
 def range_text(assorted_length):
 	"""'10 to 12 m' for F/L."""
+	if HOLD_ASSORTED_RANGE:
+		return _("any length")
 	low, high = assorted_range(assorted_length)
 	return _("{0} to {1} m").format(fmt_m(low), fmt_m(high))
 
@@ -94,6 +103,8 @@ def batch_refusal(sales_order_item, batch_no=None, length=None, subject=None, bo
 	"""Message when a batch can't be reserved on an F/L / T/L line because of
 	its length; None when it can (or the line is not F/L / T/L).
 	``subject`` replaces "Batch X" (e.g. "The row" for a Stock Upload row)."""
+	if HOLD_ASSORTED_RANGE:
+		return None
 	assorted = line_assorted(sales_order_item)
 	if not assorted:
 		return None
@@ -133,6 +144,8 @@ def production_skip_message(sales_order_item, batch_no=None, length=None, item_c
 def line_length_error(row):
 	"""Message when an order line marked F/L / T/L has a length outside its range."""
 	assorted = row.get("assorted_length")
+	if HOLD_ASSORTED_RANGE:
+		return None
 	if not is_assorted(assorted) or length_in_range(row.get("length_size"), assorted):
 		return None
 	return _("Row #{0}: {1} means a length of {2}, but the length is {3} m. Change the Length or the Assorted Length.").format(

@@ -481,7 +481,12 @@ frappe.ui.form.on("Pending Work Orders", {
 // Team feedback 9 (4 Dec 2026), Q9-3: a Sales Order row with Deliver as Qty
 // off takes the section weight; the weight can't be typed. Same rule as
 // weight_follows_pieces() in finish_work_order.py.
+// Live release hold (MAD-188 / 198, madhav/release_holds.py HOLD_WEIGHT_LOCK):
+// the weight can be typed, as before.
+const FWO_WEIGHT_LOCK_HELD = true;
+
 function fwo_weight_follows_pieces(row) {
+    if (FWO_WEIGHT_LOCK_HELD) return false;
     return !!(row && row.sales_order && !cint(row.deliver_as_qty) && !cint(row.make_it_unplanned));
 }
 

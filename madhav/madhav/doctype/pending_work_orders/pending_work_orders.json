@@ -234,7 +234,6 @@
    "fieldtype": "Float",
    "in_list_view": 1,
    "label": "Actual Ready Qty",
-   "read_only_depends_on": "eval:doc.sales_order && !doc.deliver_as_qty && !doc.make_it_unplanned",
    "reqd": 1
   },
   {
@@ -355,7 +354,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-05 12:00:00.000000",
+ "modified": "2026-12-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Madhav",
  "name": "Pending Work Orders",

@@ -52,7 +52,10 @@ def posted_ready_qty(pwo):
 	typed in Actual Ready Qty; Ready Qty showed 14.220 where 14.150 was posted
 	and accepted. Same rule as the posting (finish_work_order._pwo_basis_qty)."""
 	from madhav.madhav.doctype.finish_work_order.finish_work_order import _pwo_basis_qty
+	from madhav.release_holds import HOLD_WEIGHT_LOCK
 
+	if HOLD_WEIGHT_LOCK:
+		return flt(pwo.ready_qty)  # live release hold (MAD-187): the actual weight
 	posted = _pwo_basis_qty(pwo)
 	return posted if flt(posted) > 0 else flt(pwo.ready_qty)
 

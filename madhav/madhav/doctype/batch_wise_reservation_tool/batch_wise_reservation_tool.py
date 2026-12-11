@@ -592,7 +592,11 @@ def get_auto_reserve_length_window(sales_order_item):
 	"""
 	from madhav.madhav.monkey_patch.stock_reservation_entry import EXACT_LENGTH_TOLERANCE
 	from madhav.madhav.utils.assorted_length import is_assorted
+	from madhav.release_holds import HOLD_FWO_EXACT_LENGTH
 
+	if HOLD_FWO_EXACT_LENGTH:
+		# Live release hold (MAD-182): the Sales Order length +/- 2 m, as before.
+		return get_so_length_window(sales_order_item)
 	if not sales_order_item or not frappe.db.has_column("Sales Order Item", "length_size"):
 		return None, None, 0
 	line = frappe.db.get_value(
