@@ -20,6 +20,7 @@ from madhav.madhav.utils import test_rejected_production as trp
 from madhav.madhav.utils.test_rejected_production import REJECTED, RejectedCase, transfer
 
 TITLE = "Back to Production Plan"
+SKIPPED = "Reservation Skipped"
 
 
 def setUpModule():
@@ -30,11 +31,11 @@ def tearDownModule():
 	trp.tearDownModule()
 
 
-def messages():
+def messages(title=TITLE):
 	out = []
 	for m in frappe.local.message_log or []:
 		m = frappe.parse_json(m) if isinstance(m, str) else m
-		if m.get("title") == TITLE:
+		if m.get("title") == title:
 			out.append(m.get("message"))
 	return out
 
@@ -64,6 +65,23 @@ class TestFromQualityInspection(BackToPlanCase):
 		self.assertIn("will come back into the Production Plan", msgs[0])
 		self.assertIn(f"{c.so} line {idx} ({c.item_code}): {qty:.3f} MT, 3 pcs", msgs[0])
 		self.assertEqual(self.offered(), (qty, 3))  # what the message says is what the plan offers
+
+	def test_reject_shows_only_the_back_to_plan_message(self):
+		# fb12 fixes2 (MAD-199, local browser check 11 Dec): the same pop-up
+		# also said "Stock reservation was skipped ...". Rejected stock is not
+		# meant to be reserved; only the blue message shows.
+		_st, msgs = self.send(REJECTED, 3)
+		self.assertEqual(len(msgs), 1)
+		self.assertEqual(messages(SKIPPED), [])
+
+	def test_closed_order_still_says_reservation_skipped(self):
+		# Nothing comes back to the plan: the old note still applies.
+		frappe.db.set_value("Sales Order", self.case.so, "status", "Closed", update_modified=False)
+		_st, msgs = self.send(REJECTED, 3)
+		self.assertEqual(msgs, [])
+		skipped = messages(SKIPPED)
+		self.assertEqual(len(skipped), 1)
+		self.assertIn(f"Row #1: {self.case.item_code}", skipped[0])
 
 	def test_accept_to_the_order_warehouse_says_nothing(self):
 		c = self.case

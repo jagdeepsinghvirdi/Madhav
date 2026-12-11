@@ -525,10 +525,11 @@ class StockTransfer(Document):
                     )
                     self._fg_reservation_data.append(payload)
                 elif wor.sales_order:
-                    skipped_warehouse.append(
+                    skipped_warehouse.append((
+                        wor.sales_order_item,
                         f"Row #{row.idx}: {row.item_code} "
                         f"(target {target_wh or '-'} ≠ SO warehouse {so_wh or '-'})"
-                    )
+                    ))
             elif row.source_document_type == "Purchase Receipt":
                 pr_item = frappe.db.get_value(
                     "Purchase Receipt Item",
@@ -566,22 +567,37 @@ class StockTransfer(Document):
                     )
                     self._fg_reservation_data.append(payload)
                 else:
-                    skipped_warehouse.append(
+                    skipped_warehouse.append((
+                        pr_item.sales_order_item,
                         f"Row #{row.idx}: {row.item_code} "
                         f"(target {target_wh or '-'} ≠ SO warehouse {so_wh or '-'})"
-                    )
+                    ))
 
-        if skipped_warehouse:
+        # Shown in on_submit, after the move: a row whose line the move gives
+        # back to the Production Plan gets only that message (MAD-199).
+        self._skipped_warehouse = skipped_warehouse
+
+        self.create_stock_entry()
+
+    def notify_reservation_skipped(self, back_lines=()):
+        """The orange "Reservation Skipped" note, without the rows whose order
+        line goes back to the Production Plan: stock rejected from Quality
+        Inspection is not meant to be reserved, and the blue "Back to
+        Production Plan" message already says what happens to it (fb12,
+        MAD-199: the team saw both in one pop-up)."""
+        skipped = [
+            text for line, text in getattr(self, "_skipped_warehouse", None) or []
+            if not (line and line in back_lines)
+        ]
+        if skipped:
             frappe.msgprint(
                 _(
                     "Stock reservation was skipped because the Target Warehouse "
                     "does not match the Sales Order item warehouse:<br><ul><li>{0}</li></ul>"
-                ).format("</li><li>".join(skipped_warehouse)),
+                ).format("</li><li>".join(skipped)),
                 title=_("Reservation Skipped"),
                 indicator="orange",
             )
-
-        self.create_stock_entry()
 
     def restore_released_reservations(self):
         """On cancel: give back an own-line reservation a round 3 transfer moved.
@@ -680,7 +696,9 @@ class StockTransfer(Document):
             )
 
         self.accept_qc_holds()
-        self.notify_back_to_production_plan()
+        back = self.back_to_production_plan()
+        self.notify_reservation_skipped({l.line for l, _qty, _pcs in back})
+        self.notify_back_to_production_plan(back)
 
     # ------------------------------------------------------------------
     # Rejected steel back to the Production Plan (team feedback 12, MAD-199)
@@ -738,7 +756,7 @@ class StockTransfer(Document):
                 continue
             soi = soi[0]
             out[line] = frappe._dict(
-                sales_order=soi.parent, idx=soi.idx, item_code=soi.item_code,
+                line=line, sales_order=soi.parent, idx=soi.idx, item_code=soi.item_code,
                 qty=get_remaining_unreserved_stock_qty(line),
                 pieces=get_remaining_pieces_for_new_production_plan(line, soi.pieces, soi.production_plan_pieces),
             )
@@ -759,8 +777,9 @@ class StockTransfer(Document):
                 out.append((new, qty, max(pieces, 0)))
         return out
 
-    def notify_back_to_production_plan(self):
-        back = self.back_to_production_plan()
+    def notify_back_to_production_plan(self, back=None):
+        if back is None:
+            back = self.back_to_production_plan()
         if not back:
             return
         rows = "".join(

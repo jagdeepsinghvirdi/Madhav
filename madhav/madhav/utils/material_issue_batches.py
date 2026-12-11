@@ -18,6 +18,15 @@ is needed and nothing is saved.
 
 Other warehouses and other entry types are not touched: only For Mill holds the
 released steel the team issues out this way.
+
+fb12 fixes2 (local browser check 11 Dec):
+- A row added after the header Cost Center was set stayed blank (ERPNext
+  copies the header only when the header changes, or from the first row), and
+  Submit then said "Cost Center is mandatory". A Material Issue row with no
+  Cost Center / Branch now takes the header's on Save.
+- A batch row whose Qty is changed (lowered, say) and saved keeps its batch;
+  its Pieces now follow the new Qty the way the fill counts them (whole bars,
+  a started bar counts as one), unless Pieces were changed in the same Save.
 """
 
 import frappe
@@ -74,15 +83,58 @@ def _free_pool(item_code, warehouse, taken):
 	return pool
 
 
+def fill_rows_from_header(doc):
+	"""Blank row Cost Center / Branch take the header's (fb12 fixes2, MAD-050)."""
+	meta = frappe.get_meta("Stock Entry Detail")
+	for field in ("cost_center", "branch"):
+		if not doc.get(field) or not meta.has_field(field):
+			continue
+		for row in doc.get("items") or []:
+			if not row.get(field):
+				row.set(field, doc.get(field))
+
+
+def pieces_follow_qty(doc, warehouse):
+	"""A saved For Mill batch row whose Qty changed (Pieces not): Pieces follow
+	the new Qty, counted as the fill counts them (fb12 fixes2, MAD-050)."""
+	from madhav.madhav.utils.repack_batches import get_repack_batch_options
+	from madhav.madhav.utils.reserved_length_groups import _pieces_for_qty
+
+	before = doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
+	if not before:
+		return
+	old_rows = {r.name: r for r in before.get("items") or []}
+	options = {}
+	for row in doc.get("items") or []:
+		old = old_rows.get(row.name)
+		if not old or not row.get("batch_no") or (row.get("s_warehouse") or "") != warehouse:
+			continue
+		if old.batch_no != row.batch_no or cint(old.pieces) != cint(row.pieces):
+			continue  # a new batch, or Pieces typed: the user's figures stand
+		if abs(flt(old.qty) - flt(row.qty)) <= QTY_EPSILON:
+			continue
+		if row.item_code not in options:
+			options[row.item_code] = {o.batch_no: o for o in get_repack_batch_options(row.item_code, warehouse)}
+		batch = options[row.item_code].get(row.batch_no)
+		if not batch:
+			continue
+		qty = flt(row.qty) * (flt(row.conversion_factor) or 1)
+		pieces = _pieces_for_qty({"qty": batch.free_qty, "pieces": batch.free_pieces}, qty)
+		if pieces:
+			row.pieces = pieces
+
+
 def fill_material_issue_batches(doc, method=None):
 	"""Stock Entry before_validate: fill the For Mill rows of a Material Issue."""
 	from madhav.madhav.utils.reserved_length_groups import allocate_pieces_fifo, allocate_qty_fifo
 
 	if doc.docstatus != 0 or not _is_material_issue(doc):
 		return
+	fill_rows_from_header(doc)
 	warehouse = _for_mill(doc.get("company"))
 	if not warehouse:
 		return
+	pieces_follow_qty(doc, warehouse)
 	rows = [r for r in doc.get("items") or [] if _wants_batches(r, warehouse)]
 	if not rows:
 		return
