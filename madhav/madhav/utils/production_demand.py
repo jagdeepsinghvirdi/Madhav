@@ -22,9 +22,11 @@ without touching the plan itself:
 Effective planned = planned - released - given away. The Production Plan
 remaining-quantity rule uses the effective figure. Production sent to a
 rejected warehouse (``get_rejected_production``) is added back to what is
-still to plan on top of it (team feedback 11, 2.3). Nothing is stored: every
-figure is read from Work Orders, plan rows, reservations and transfers, so
-cancelling a transfer corrects it automatically.
+still to plan on top of it (team feedback 11, 2.3), and so is what the
+customer returned (``get_returned_to_plan``, team feedback 12, MAD-119).
+Nothing is stored: every figure is read from Work Orders, plan rows,
+reservations, transfers and returns, so cancelling a transfer or a return
+corrects it automatically.
 
 Performance: inside Production Plan Get Sales Orders / Get Items the caller
 sets ``frappe.flags.pp_reduced_lines`` (lines that have any release or
@@ -272,8 +274,12 @@ def get_effective_planned(sales_order_item, production_plan_qty=None, production
 # * the Finish Work Order made it straight into a rejected warehouse.
 # Read live from submitted documents: cancelling the Stock Transfer undoes it.
 _REJECTED_BY_TRANSFER_SQL = """
-	select wo.sales_order_item as line, sum(sti.qty) as qty,
-		sum(cast(ifnull(nullif(sti.pieces, ''), '0') as decimal(18, 6))) as pieces
+	select wo.sales_order_item as line, ifnull(sti.batch, '') as batch, sum(sti.qty) as qty,
+		sum(cast(ifnull(nullif(sti.pieces, ''), '0') as decimal(18, 6))) as pieces,
+		sum(case when ifnull(sti.batch, '') != '' and exists (
+			{returned_before}
+		) then sti.qty else 0 end) as qty_after_return,
+		max(ifnull(({returned_qty_before}), 0)) as returned_before
 	from `tabStock Transfer Item` sti
 	inner join `tabStock Transfer` st on st.name = sti.parent and st.docstatus = 1
 	inner join `tabStock Entry` se on se.name = sti.source_document_name
@@ -288,7 +294,20 @@ _REJECTED_BY_TRANSFER_SQL = """
 		and sti.item_code = wo.production_item
 		and ifnull(wo.sales_order_item, '') != ''
 		{cond}
-	group by wo.sales_order_item
+	group by wo.sales_order_item, ifnull(sti.batch, '')
+"""
+
+# A customer return of the batch booked before the transfer (MAD-119): that
+# steel already went back to the plan as a return, so moving it on to a
+# rejected warehouse later must not add it a second time.
+_RETURN_OF_BATCH_BEFORE = """
+	from `tabSerial and Batch Entry` rsbe
+	inner join `tabSerial and Batch Bundle` rsbb on rsbb.name = rsbe.parent
+	where rsbe.batch_no = sti.batch
+		and rsbb.docstatus = 1 and rsbb.is_cancelled = 0
+		and rsbb.type_of_transaction = 'Inward'
+		and rsbb.voucher_type in ('Delivery Note', 'Sales Invoice')
+		and rsbb.creation < st.modified
 """
 
 _REJECTED_AT_MILL_SQL = """
@@ -322,11 +341,24 @@ def _rejected_rows(sales_order_items=None, open_orders_only=False):
 		cond = "and wo.sales_order_item in %(lines)s"
 	join_open = _OPEN_ORDER_JOIN if open_orders_only else ""
 	out = {}
-	for query in (_REJECTED_BY_TRANSFER_SQL, _REJECTED_AT_MILL_SQL):
-		for r in frappe.db.sql(query.format(join_open=join_open, cond=cond), params, as_dict=True):
+	by_transfer = _REJECTED_BY_TRANSFER_SQL.format(
+		join_open=join_open,
+		cond=cond,
+		returned_before="select 1" + _RETURN_OF_BATCH_BEFORE,
+		returned_qty_before="select sum(abs(rsbe.qty))" + _RETURN_OF_BATCH_BEFORE,
+	)
+	for query in (by_transfer, _REJECTED_AT_MILL_SQL.format(join_open=join_open, cond=cond)):
+		for r in frappe.db.sql(query, params, as_dict=True):
+			qty, pieces = flt(r.qty), flt(r.pieces)
+			# A returned batch moved on to Rejected is counted as the return
+			# (get_returned_to_plan), up to what came back (MAD-119).
+			again = min(flt(r.get("qty_after_return")), flt(r.get("returned_before")))
+			if again > 0 and qty > 0:
+				pieces -= pieces * min(1, again / qty)
+				qty -= again
 			cur = out.setdefault(r.line, frappe._dict(qty=0.0, pieces=0.0))
-			cur.qty += flt(r.qty)
-			cur.pieces += flt(r.pieces)
+			cur.qty += max(0.0, qty)
+			cur.pieces += max(0.0, pieces)
 	return out
 
 
@@ -355,8 +387,8 @@ def get_rejected_production(sales_order_item):
 
 
 def lines_with_planned_reductions(sales_order_items=None, open_orders_only=False):
-	"""SO line names that have a Work Order release, a production transfer-out
-	or rejected production.
+	"""SO line names that have a Work Order release, a production transfer-out,
+	rejected production or a customer return.
 
 	Used to widen the Production Plan's SQL pre-filters, which only look at
 	``qty > production_plan_qty`` / ``qty > work_order_qty``.
@@ -407,4 +439,86 @@ def lines_with_planned_reductions(sales_order_items=None, open_orders_only=False
 		line for line, r in _rejected_rows(sales_order_items, open_orders_only).items()
 		if r.qty > QTY_EPSILON or r.pieces > 0
 	)
+	names.update(
+		line for line, r in _returned_rows(sales_order_items, open_orders_only).items()
+		if r.qty > QTY_EPSILON or r.pieces > 0
+	)
 	return names
+
+
+# Customer returns (team feedback 12, MAD-119, 10 Dec 2026). The team: "it will
+# be better if sale return qty fetched in the production plan and if we don't
+# want to dispatch that then we will close the same in the sale order closure
+# option." ERPNext lowers the line's Delivered Qty on a return, but a line its
+# plan already covered stayed covered, so nothing came back to plan. What the
+# customer returned is now added back, as rejected production is; Sales Order
+# Close ends it (closed orders are never planned). Delivery Note returns and
+# credit notes that move stock (not those made from a Delivery Note) count.
+_RETURNED_BY_NOTE_SQL = """
+	select dni.so_detail as line, sum(abs(dni.stock_qty)) as qty, sum(abs(ifnull(dni.pieces, 0))) as pieces
+	from `tabDelivery Note Item` dni
+	inner join `tabDelivery Note` dn on dn.name = dni.parent and dn.docstatus = 1 and dn.is_return = 1
+	{join_open}
+	where ifnull(dni.so_detail, '') != '' {cond}
+	group by dni.so_detail
+"""
+
+_RETURNED_BY_INVOICE_SQL = """
+	select dni.so_detail as line, sum(abs(dni.stock_qty)) as qty, sum(abs(ifnull(dni.pieces, 0))) as pieces
+	from `tabSales Invoice Item` dni
+	inner join `tabSales Invoice` dn on dn.name = dni.parent and dn.docstatus = 1 and dn.is_return = 1
+		and dn.update_stock = 1
+	{join_open}
+	where ifnull(dni.so_detail, '') != '' and ifnull(dni.delivery_note, '') = '' {cond}
+	group by dni.so_detail
+"""
+
+_RETURN_OPEN_ORDER_JOIN = """inner join `tabSales Order Item` rsoi on rsoi.name = dni.so_detail
+	inner join `tabSales Order` so on so.name = rsoi.parent
+		and so.docstatus = 1 and so.status not in ('Closed', 'Completed', 'Cancelled')"""
+
+
+def _returned_rows(sales_order_items=None, open_orders_only=False):
+	"""{line: _dict(qty, pieces)} of what customers returned, by line."""
+	params = {}
+	cond = ""
+	if sales_order_items is not None:
+		if not sales_order_items:
+			return {}
+		params["lines"] = tuple(sales_order_items)
+		cond = "and dni.so_detail in %(lines)s"
+	join_open = _RETURN_OPEN_ORDER_JOIN if open_orders_only else ""
+	queries = [_RETURNED_BY_NOTE_SQL]
+	if frappe.db.has_column("Sales Invoice Item", "pieces"):
+		queries.append(_RETURNED_BY_INVOICE_SQL)
+	out = {}
+	for query in queries:
+		for r in frappe.db.sql(query.format(join_open=join_open, cond=cond), params, as_dict=True):
+			cur = out.setdefault(r.line, frappe._dict(qty=0.0, pieces=0.0))
+			cur.qty += flt(r.qty)
+			cur.pieces += flt(r.pieces)
+	return out
+
+
+def get_returned_to_plan(sales_order_item):
+	"""Qty (stock UOM) and pieces customers returned on the line (MAD-119).
+
+	Added back to what the line still has to plan, never beyond what is left
+	to deliver (production_plan.uncovered_for_production_plan). Cancelling the
+	return takes it out again: only submitted returns are read.
+	"""
+	empty = frappe._dict(qty=0.0, pieces=0.0)
+	if not sales_order_item:
+		return empty
+	reduced = frappe.flags.get("pp_reduced_lines")
+	if reduced is not None and sales_order_item not in reduced:
+		return empty
+	cache = frappe.flags.get("pp_demand_cache")
+	key = ("returned", sales_order_item)
+	if cache is not None and key in cache:
+		return cache[key]
+	out = _returned_rows([sales_order_item]).get(sales_order_item) or empty
+	out = frappe._dict(qty=flt(out.qty, 6), pieces=flt(out.pieces, 6))
+	if cache is not None:
+		cache[key] = out
+	return out

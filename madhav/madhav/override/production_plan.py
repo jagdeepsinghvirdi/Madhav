@@ -23,6 +23,7 @@ from madhav.madhav.utils.production_demand import (
 	get_effective_planned,
 	get_production_coverage,
 	get_rejected_production,
+	get_returned_to_plan,
 	lines_with_planned_reductions,
 )
 
@@ -272,7 +273,8 @@ def get_delivered_pieces(sales_order_item):
 
 
 def pending_for_new_production_plan(
-	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0, rejected=0
+	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0, rejected=0,
+	returned=0,
 ):
 	"""Qty (or pieces) of an SO line still to put on a new Production Plan.
 
@@ -295,17 +297,26 @@ def pending_for_new_production_plan(
 	feedback 11, 2.3). It is added back on top, but never beyond what the
 	line has left to deliver.
 	SO 2, PP 2, 2.242 made, 2 accepted, 0.242 rejected -> 0.242.
+
+	``returned``: what the customer returned on the line (team feedback 12,
+	MAD-119). ``delivered`` is already net of it; it comes back the same way
+	as rejected steel, under the same limit, and only as far as it takes the
+	line below its order.
+	SO 10, PP 10, 10 delivered, 3 returned (delivered 7) -> 3.
+	SO 4.2, PP 4.2, 4.425 delivered, 1 returned -> 0.775; planned again -> 0.
 	"""
 	return max(
 		0,
 		uncovered_for_production_plan(
-			so_qty, production_plan_qty, delivered, bwrt_open, bwrt_delivered, production_open, rejected
+			so_qty, production_plan_qty, delivered, bwrt_open, bwrt_delivered, production_open, rejected,
+			returned,
 		),
 	)
 
 
 def uncovered_for_production_plan(
-	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0, rejected=0
+	so_qty, production_plan_qty, delivered, bwrt_open=0, bwrt_delivered=0, production_open=0, rejected=0,
+	returned=0,
 ):
 	"""``pending_for_new_production_plan`` before it is clamped at 0.
 
@@ -319,10 +330,16 @@ def uncovered_for_production_plan(
 		- flt(bwrt_open)
 		- flt(bwrt_delivered)
 	)
-	if flt(rejected) > 0:
-		# Rejected steel is rolled again; a line delivered in full needs
-		# nothing more (as the PO Sheet's Pending To Ready).
-		uncovered = min(uncovered + flt(rejected), flt(so_qty) - flt(delivered))
+	# A return brings back only what it takes the line below its order: steel
+	# delivered beyond the order and then returned was never owed (DCA/26-27/1716:
+	# 4.425 delivered on 4.2, 1 returned -> 0.775, and 0 once that is planned).
+	returned_back = max(0.0, min(flt(returned), flt(so_qty) - flt(delivered)))
+	back = max(0.0, flt(rejected)) + returned_back
+	if back > 0:
+		# Rejected and returned steel is rolled again; a line delivered in
+		# full needs nothing more (as the PO Sheet's Pending To Ready). A new
+		# plan for it raises production_plan_qty, which takes it off again.
+		uncovered = min(uncovered + back, flt(so_qty) - flt(delivered))
 	return flt(uncovered, 6)
 
 
@@ -411,6 +428,8 @@ def line_plan_figures(sales_order_item, so_item=None):
 		production_open=get_production_coverage(sales_order_item)[0],
 		# Steel rejected after it was made goes back to the line (team feedback 11, 2.3).
 		rejected=get_rejected_production(sales_order_item).qty,
+		# What the customer returned comes back to plan (team feedback 12, MAD-119).
+		returned=get_returned_to_plan(sales_order_item).qty,
 	)
 	return frappe._dict(planned=flt(effective_planned, 6), uncovered=uncovered)
 
@@ -433,6 +452,7 @@ def get_remaining_pieces_for_new_production_plan(sales_order_item, so_pieces, pr
 		get_bwrt_delivered_pieces(sales_order_item),
 		production_open=production_open_pieces(sales_order_item, so_pieces),
 		rejected=get_rejected_production(sales_order_item).pieces,
+		returned=get_returned_to_plan(sales_order_item).pieces,
 	)
 	return float(math.floor(flt(pending) + 0.5))
 
