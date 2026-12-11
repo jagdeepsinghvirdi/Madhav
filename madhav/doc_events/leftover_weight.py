@@ -32,6 +32,7 @@ NOTE_FIELD = "madhav_leftover_of_delivery_note"
 ABOVE_LIMIT = "above_limit"
 RESERVED = "reserved"
 MOVED_LATER = "moved_later"
+OFF_GRID = "off_grid"
 
 
 def remove_leftover_weight(doc):
@@ -128,6 +129,11 @@ def leftover_batches(doc):
 			held.append(row.update(reason=RESERVED))
 		elif moved_after(doc, item_code, warehouse, batch_no):
 			held.append(row.update(reason=MOVED_LATER))
+		elif flt(weight, 3) > weight + 1e-9:
+			# Team feedback 12, MAD-206: ERPNext reconciles at 3 decimals, so
+			# 0.004712 t would be taken as 0.005 t and the batch would go below
+			# 0, which stops the note's Submit. Such a weight stays pending.
+			held.append(row.update(reason=OFF_GRID))
 		else:
 			removable.append(row)
 	return removable, held
