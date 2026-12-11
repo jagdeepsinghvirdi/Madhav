@@ -324,6 +324,8 @@ class TestToolOnQcLine(QcCase):
 		self.assertEqual(batch_qty(self.b["batch"], self.wh), before_src)
 		self.assertEqual(frappe.db.get_value("Stock Entry", moves[0], "docstatus"), 2)
 		self.assertFalse(qc_line.pending_holds(stock_entries=moves, include_closed=True))
+		# QC-9 (fb12): the cancelled tool's Reserved Batches has nothing left.
+		self.assertEqual(bwrt.get_reserved_batches(t.name), [])
 		row = po_line(self.line.so, self.line.line)
 		for f in ("reserved_weight", "pending_clr", "pending_ready_weight"):
 			self.assertAlmostEqual(row[f], before[f], 3, f)
