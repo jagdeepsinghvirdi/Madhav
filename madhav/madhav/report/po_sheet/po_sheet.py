@@ -312,10 +312,18 @@ def finish_row_of_line(pwo, so_name, soi, bulk):
     sheet open point 5). A row without a Work Order, or whose Work Order has
     no order line or belongs to another order (a variation), keeps the old
     match.
-    """
-    if not pwo.get("work_order"):
+
+    A row made unplanned gets a new Work Order without an order; the order's
+    own Work Order is kept as its Old Work Order, and that one names the line.
+    It used to match every line of the item (MU-SO26-00695: one unplanned bar
+    showed on all four FG001624 lines, two rejected bars on all six FG001681
+    lines)."""
+    work_order = pwo.get("work_order")
+    if cint(pwo.get("make_it_unplanned")) and pwo.get("old_work_order"):
+        work_order = pwo.old_work_order
+    if not work_order:
         return True
-    return work_order_of_line(bulk.work_order_line(pwo.work_order), so_name, soi.name)
+    return work_order_of_line(bulk.work_order_line(work_order), so_name, soi.name)
 
 
 def line_work_orders(so_name, soi, work_orders, pwo_rows, bulk):
@@ -902,6 +910,13 @@ def _build_rows(sales_orders, filters, bulk):
                 for pwo in all_pwo_rows:
                     if pwo.item_name and soi.item_name and pwo.item_name != soi.item_name:
                         continue
+                    # Bars made into For Mill (EXTRA) are extra stock, not the
+                    # line's: not Ready, QC Accepted or RFD in either view (15 Dec
+                    # 2026: 267.7 t on 132 open lines of the 12 Dec copy counted
+                    # as Ready). Stock reserved to the line from there still
+                    # counts, as Reserved.
+                    if made_into_for_mill(pwo, bulk):
+                        continue
 
                     is_direct_match = (
                         pwo.sales_order == so.name
@@ -1253,7 +1268,8 @@ def made_into_for_mill(pwo, bulk):
 
     Team feedback 13 (MAD-201): "For mill warehouse will not fetch in this; it
     is extra material under unplanned". Show Batch Wise leaves these batches
-    out (MU-SO26-00442 FG000407: MUBT-16158/59/60, 2 bars each, unplanned)."""
+    out (MU-SO26-00442 FG000407: MUBT-16158/59/60, 2 bars each, unplanned),
+    and since 16 Dec the line view leaves them out of Ready too."""
     return bool(pwo.get("target_warehouse")) and pwo.get("target_warehouse") in (
         getattr(bulk, "for_mill_warehouses", None) or ()
     )
