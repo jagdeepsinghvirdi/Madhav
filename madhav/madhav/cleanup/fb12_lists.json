@@ -1,0 +1,6361 @@
+{
+"MAD-052": [
+{
+"name": "MU-SO26-00444",
+"Status": "Closed",
+"Still reserved (t)": 230.55,
+"Reservations": 58
+},
+{
+"name": "MU-SO26-00418",
+"Status": "Closed",
+"Still reserved (t)": 227.187,
+"Reservations": 7
+},
+{
+"name": "MU-SO26-00513",
+"Status": "Closed",
+"Still reserved (t)": 133.135,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00434",
+"Status": "Closed",
+"Still reserved (t)": 103.765,
+"Reservations": 20
+},
+{
+"name": "MU-SO26-00322",
+"Status": "Closed",
+"Still reserved (t)": 94.456,
+"Reservations": 3
+},
+{
+"name": "MU-SO26-00429",
+"Status": "Closed",
+"Still reserved (t)": 80.099,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00361",
+"Status": "Closed",
+"Still reserved (t)": 63.06,
+"Reservations": 9
+},
+{
+"name": "MU-SO26-00363",
+"Status": "Closed",
+"Still reserved (t)": 56.42,
+"Reservations": 4
+},
+{
+"name": "MU-SO26-00404",
+"Status": "Closed",
+"Still reserved (t)": 41.88,
+"Reservations": 4
+},
+{
+"name": "MU-SO26-00428",
+"Status": "Closed",
+"Still reserved (t)": 38.035,
+"Reservations": 12
+},
+{
+"name": "MU-SO26-00485",
+"Status": "Closed",
+"Still reserved (t)": 35.8,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00424",
+"Status": "Closed",
+"Still reserved (t)": 31.431,
+"Reservations": 3
+},
+{
+"name": "MU-SO26-00449",
+"Status": "Closed",
+"Still reserved (t)": 31.008,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00446",
+"Status": "Closed",
+"Still reserved (t)": 30.355,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00450",
+"Status": "Closed",
+"Still reserved (t)": 30.197,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00456",
+"Status": "Closed",
+"Still reserved (t)": 28.15,
+"Reservations": 5
+},
+{
+"name": "MU-SO26-00372",
+"Status": "Closed",
+"Still reserved (t)": 21.44,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00440",
+"Status": "Closed",
+"Still reserved (t)": 20.765,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00048",
+"Status": "Closed",
+"Still reserved (t)": 20.675,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00413",
+"Status": "Closed",
+"Still reserved (t)": 19.955,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00476",
+"Status": "Closed",
+"Still reserved (t)": 19.425,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00453",
+"Status": "Closed",
+"Still reserved (t)": 19.139,
+"Reservations": 5
+},
+{
+"name": "MU-SO26-00315",
+"Status": "Closed",
+"Still reserved (t)": 19.001,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00415",
+"Status": "Closed",
+"Still reserved (t)": 18.172,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00436",
+"Status": "Closed",
+"Still reserved (t)": 17.553,
+"Reservations": 3
+},
+{
+"name": "MU-SO26-00011",
+"Status": "Closed",
+"Still reserved (t)": 14.65,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00430",
+"Status": "Closed",
+"Still reserved (t)": 13.835,
+"Reservations": 9
+},
+{
+"name": "MU-SO26-00399",
+"Status": "Closed",
+"Still reserved (t)": 12.425,
+"Reservations": 3
+},
+{
+"name": "MU-SO26-00408",
+"Status": "Closed",
+"Still reserved (t)": 10.525,
+"Reservations": 3
+},
+{
+"name": "MU-SO26-00397",
+"Status": "Closed",
+"Still reserved (t)": 10.434,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00392",
+"Status": "Closed",
+"Still reserved (t)": 10.32,
+"Reservations": 5
+},
+{
+"name": "MU-SO26-00462",
+"Status": "Closed",
+"Still reserved (t)": 10.06,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00506",
+"Status": "Closed",
+"Still reserved (t)": 9.96,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00226",
+"Status": "Closed",
+"Still reserved (t)": 9.863,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00494",
+"Status": "Closed",
+"Still reserved (t)": 9.583,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00375",
+"Status": "Closed",
+"Still reserved (t)": 9.55,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00383",
+"Status": "Closed",
+"Still reserved (t)": 8.641,
+"Reservations": 3
+},
+{
+"name": "MU-SO26-00473",
+"Status": "Closed",
+"Still reserved (t)": 8.07,
+"Reservations": 4
+},
+{
+"name": "MU-SO26-00491",
+"Status": "Closed",
+"Still reserved (t)": 5.988,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00463",
+"Status": "Closed",
+"Still reserved (t)": 5.242,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00451",
+"Status": "Closed",
+"Still reserved (t)": 4.59,
+"Reservations": 3
+},
+{
+"name": "MU-SO26-00396",
+"Status": "Closed",
+"Still reserved (t)": 4.395,
+"Reservations": 6
+},
+{
+"name": "MU-SO26-00455",
+"Status": "Closed",
+"Still reserved (t)": 4.27,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00411",
+"Status": "Closed",
+"Still reserved (t)": 4.18,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00356",
+"Status": "Closed",
+"Still reserved (t)": 4.12,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00394",
+"Status": "Closed",
+"Still reserved (t)": 4.025,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00492",
+"Status": "Closed",
+"Still reserved (t)": 3.706,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00385",
+"Status": "Closed",
+"Still reserved (t)": 3.192,
+"Reservations": 5
+},
+{
+"name": "MU-SO26-00452",
+"Status": "Closed",
+"Still reserved (t)": 2.765,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00493",
+"Status": "Closed",
+"Still reserved (t)": 2.678,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00362",
+"Status": "Closed",
+"Still reserved (t)": 2.02,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00470",
+"Status": "Closed",
+"Still reserved (t)": 1.965,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00466",
+"Status": "Closed",
+"Still reserved (t)": 1.775,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00342",
+"Status": "Closed",
+"Still reserved (t)": 1.655,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00350",
+"Status": "Closed",
+"Still reserved (t)": 1.65,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00403",
+"Status": "Closed",
+"Still reserved (t)": 1.637,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00351",
+"Status": "Closed",
+"Still reserved (t)": 1.545,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00346",
+"Status": "Closed",
+"Still reserved (t)": 1.5,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00130",
+"Status": "Closed",
+"Still reserved (t)": 1.265,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00183-1",
+"Status": "Closed",
+"Still reserved (t)": 1.2,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00311",
+"Status": "Closed",
+"Still reserved (t)": 1.192,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00352",
+"Status": "Closed",
+"Still reserved (t)": 1.1,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00374",
+"Status": "Closed",
+"Still reserved (t)": 1.092,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00304",
+"Status": "Closed",
+"Still reserved (t)": 1.059,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00349",
+"Status": "Closed",
+"Still reserved (t)": 0.96,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00249",
+"Status": "Closed",
+"Still reserved (t)": 0.71,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00092",
+"Status": "Closed",
+"Still reserved (t)": 0.54,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00220",
+"Status": "Closed",
+"Still reserved (t)": 0.535,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00324",
+"Status": "Closed",
+"Still reserved (t)": 0.47,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00472",
+"Status": "Closed",
+"Still reserved (t)": 0.405,
+"Reservations": 2
+},
+{
+"name": "MU-SO26-00328",
+"Status": "Closed",
+"Still reserved (t)": 0.185,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00049-1",
+"Status": "Closed",
+"Still reserved (t)": 0.101,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00227",
+"Status": "Closed",
+"Still reserved (t)": 0.101,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00696",
+"Status": "Completed",
+"Still reserved (t)": 0.063,
+"Reservations": 1
+},
+{
+"name": "MU-SO26-00359",
+"Status": "Closed",
+"Still reserved (t)": 0.005,
+"Reservations": 1
+}
+],
+"MAD-203": [
+{
+"name": "MUST26-10992",
+"Sales Order": "MU-SO26-00416",
+"Moved to For Mill (t)": 942.52,
+"Of these batches, still in For Mill now (t)": 942.52
+},
+{
+"name": "MUST26-10980",
+"Sales Order": "MU-SO26-00443",
+"Moved to For Mill (t)": 345.175,
+"Of these batches, still in For Mill now (t)": 345.175
+},
+{
+"name": "MUST26-10989",
+"Sales Order": "MU-SO26-00477",
+"Moved to For Mill (t)": 341.411,
+"Of these batches, still in For Mill now (t)": 341.411
+},
+{
+"name": "MUST26-10977",
+"Sales Order": "MU-SO26-00384",
+"Moved to For Mill (t)": 321.21,
+"Of these batches, still in For Mill now (t)": 321.21
+},
+{
+"name": "MUST26-10962",
+"Sales Order": "MU-SO26-00422",
+"Moved to For Mill (t)": 313.89,
+"Of these batches, still in For Mill now (t)": 300.651
+},
+{
+"name": "MUST26-10957",
+"Sales Order": "MU-SO26-00419",
+"Moved to For Mill (t)": 285.815,
+"Of these batches, still in For Mill now (t)": 285.815
+},
+{
+"name": "MUST26-10972",
+"Sales Order": "MU-SO26-00498",
+"Moved to For Mill (t)": 197.712,
+"Of these batches, still in For Mill now (t)": 197.712
+},
+{
+"name": "MUST26-10998",
+"Sales Order": "MU-SO26-00551",
+"Moved to For Mill (t)": 183.995,
+"Of these batches, still in For Mill now (t)": 183.995
+},
+{
+"name": "MUST26-10969",
+"Sales Order": "MU-SO26-00499",
+"Moved to For Mill (t)": 90.698,
+"Of these batches, still in For Mill now (t)": 90.698
+},
+{
+"name": "MUST26-10991",
+"Sales Order": "MU-SO26-00376",
+"Moved to For Mill (t)": 87.243,
+"Of these batches, still in For Mill now (t)": 87.243
+},
+{
+"name": "MUST26-10974",
+"Sales Order": "MU-SO26-00417",
+"Moved to For Mill (t)": 84.322,
+"Of these batches, still in For Mill now (t)": 84.322
+},
+{
+"name": "MUST26-10949",
+"Sales Order": "MU-SO26-00488",
+"Moved to For Mill (t)": 82.525,
+"Of these batches, still in For Mill now (t)": 82.525
+},
+{
+"name": "MUST26-10959",
+"Sales Order": "MU-SO26-00388",
+"Moved to For Mill (t)": 66.205,
+"Of these batches, still in For Mill now (t)": 66.205
+},
+{
+"name": "MUST26-11012",
+"Sales Order": "MU-SO26-00480",
+"Moved to For Mill (t)": 62.595,
+"Of these batches, still in For Mill now (t)": 62.595
+},
+{
+"name": "MUST26-10966",
+"Sales Order": "MU-SO26-00469",
+"Moved to For Mill (t)": 58.47,
+"Of these batches, still in For Mill now (t)": 58.47
+},
+{
+"name": "MUST26-10950",
+"Sales Order": "MU-SO26-00465",
+"Moved to For Mill (t)": 54.008,
+"Of these batches, still in For Mill now (t)": 54.008
+},
+{
+"name": "MUST26-11013",
+"Sales Order": "MU-SO26-00447",
+"Moved to For Mill (t)": 52.985,
+"Of these batches, still in For Mill now (t)": 52.985
+},
+{
+"name": "MUST26-10988",
+"Sales Order": "MU-SO26-00573",
+"Moved to For Mill (t)": 50.068,
+"Of these batches, still in For Mill now (t)": 50.068
+},
+{
+"name": "MUST26-10971",
+"Sales Order": "MU-SO26-00509",
+"Moved to For Mill (t)": 48.628,
+"Of these batches, still in For Mill now (t)": 48.628
+},
+{
+"name": "MUST26-10994",
+"Sales Order": "MU-SO26-00605",
+"Moved to For Mill (t)": 47.735,
+"Of these batches, still in For Mill now (t)": 47.735
+},
+{
+"name": "MUST26-11011",
+"Sales Order": "MU-SO26-00483",
+"Moved to For Mill (t)": 44.222,
+"Of these batches, still in For Mill now (t)": 44.222
+},
+{
+"name": "MUST26-10948",
+"Sales Order": "MU-SO26-00530",
+"Moved to For Mill (t)": 36.795,
+"Of these batches, still in For Mill now (t)": 36.795
+},
+{
+"name": "MUST26-10952",
+"Sales Order": "MU-SO26-00410",
+"Moved to For Mill (t)": 32.545,
+"Of these batches, still in For Mill now (t)": 32.545
+},
+{
+"name": "MUST26-10997",
+"Sales Order": "MU-SO26-00541",
+"Moved to For Mill (t)": 30.61,
+"Of these batches, still in For Mill now (t)": 30.61
+},
+{
+"name": "MUST26-11008",
+"Sales Order": "MU-SO26-00435",
+"Moved to For Mill (t)": 29.18,
+"Of these batches, still in For Mill now (t)": 29.18
+},
+{
+"name": "MUST26-10982",
+"Sales Order": "MU-SO26-00380",
+"Moved to For Mill (t)": 27.551,
+"Of these batches, still in For Mill now (t)": 27.551
+},
+{
+"name": "MUST26-11015",
+"Sales Order": "MU-SO26-00497",
+"Moved to For Mill (t)": 21.685,
+"Of these batches, still in For Mill now (t)": 21.685
+},
+{
+"name": "MUST26-10996",
+"Sales Order": "MU-SO26-00528",
+"Moved to For Mill (t)": 19.175,
+"Of these batches, still in For Mill now (t)": 19.175
+},
+{
+"name": "MUST26-10946",
+"Sales Order": "MU-SO26-00576",
+"Moved to For Mill (t)": 18.67,
+"Of these batches, still in For Mill now (t)": 18.67
+},
+{
+"name": "MUST26-10995",
+"Sales Order": "MU-SO26-00631",
+"Moved to For Mill (t)": 15.58,
+"Of these batches, still in For Mill now (t)": 15.58
+},
+{
+"name": "MUST26-10993",
+"Sales Order": "MU-SO26-00663",
+"Moved to For Mill (t)": 15.335,
+"Of these batches, still in For Mill now (t)": 15.335
+},
+{
+"name": "MUST26-10947",
+"Sales Order": "MU-SO26-00527",
+"Moved to For Mill (t)": 14.96,
+"Of these batches, still in For Mill now (t)": 14.96
+},
+{
+"name": "MUST26-11010",
+"Sales Order": "MU-SO26-00438",
+"Moved to For Mill (t)": 13.04,
+"Of these batches, still in For Mill now (t)": 13.04
+},
+{
+"name": "MUST26-10965",
+"Sales Order": "MU-SO26-00427",
+"Moved to For Mill (t)": 11.67,
+"Of these batches, still in For Mill now (t)": 11.67
+},
+{
+"name": "MUST26-10964",
+"Sales Order": "MU-SO26-00555",
+"Moved to For Mill (t)": 8.975,
+"Of these batches, still in For Mill now (t)": 8.975
+},
+{
+"name": "MUST26-10973",
+"Sales Order": "MU-SO26-00508",
+"Moved to For Mill (t)": 7.992,
+"Of these batches, still in For Mill now (t)": 7.992
+},
+{
+"name": "MUST26-10990",
+"Sales Order": "MU-SO26-00500",
+"Moved to For Mill (t)": 6.664,
+"Of these batches, still in For Mill now (t)": 6.664
+},
+{
+"name": "MUST26-10981",
+"Sales Order": "MU-SO26-00503",
+"Moved to For Mill (t)": 5.73,
+"Of these batches, still in For Mill now (t)": 5.73
+},
+{
+"name": "MUST26-10968",
+"Sales Order": "MU-SO26-00561",
+"Moved to For Mill (t)": 4.805,
+"Of these batches, still in For Mill now (t)": 4.805
+},
+{
+"name": "MUST26-10951",
+"Sales Order": "MU-SO26-00577",
+"Moved to For Mill (t)": 4.302,
+"Of these batches, still in For Mill now (t)": 4.302
+},
+{
+"name": "MUST26-10958",
+"Sales Order": "MU-SO26-00478",
+"Moved to For Mill (t)": 4.155,
+"Of these batches, still in For Mill now (t)": 4.155
+},
+{
+"name": "MUST26-10979",
+"Sales Order": "MU-SO26-00547",
+"Moved to For Mill (t)": 4.13,
+"Of these batches, still in For Mill now (t)": 4.13
+},
+{
+"name": "MUST26-11007",
+"Sales Order": "MU-SO26-00617",
+"Moved to For Mill (t)": 3.63,
+"Of these batches, still in For Mill now (t)": 3.63
+},
+{
+"name": "MUST26-10975",
+"Sales Order": "MU-SO26-00548",
+"Moved to For Mill (t)": 3.518,
+"Of these batches, still in For Mill now (t)": 3.518
+},
+{
+"name": "MUST26-10976",
+"Sales Order": "MU-SO26-00537",
+"Moved to For Mill (t)": 2.335,
+"Of these batches, still in For Mill now (t)": 2.335
+},
+{
+"name": "MUST26-10983",
+"Sales Order": "MU-SO26-00379",
+"Moved to For Mill (t)": 1.838,
+"Of these batches, still in For Mill now (t)": 1.838
+},
+{
+"name": "MUST26-11009",
+"Sales Order": "MU-SO26-00610",
+"Moved to For Mill (t)": 1.45,
+"Of these batches, still in For Mill now (t)": 1.45
+},
+{
+"name": "MUST26-10953",
+"Sales Order": "MU-SO26-00606",
+"Moved to For Mill (t)": 0.78,
+"Of these batches, still in For Mill now (t)": 0.78
+},
+{
+"name": "MUST26-11014",
+"Sales Order": "MU-SO26-00481",
+"Moved to For Mill (t)": 0.721,
+"Of these batches, still in For Mill now (t)": 0.721
+},
+{
+"name": "MUST26-10970",
+"Sales Order": "MU-SO26-00570",
+"Moved to For Mill (t)": 0.526,
+"Of these batches, still in For Mill now (t)": 0.526
+},
+{
+"name": "MUST26-10961",
+"Sales Order": "MU-SO26-00344",
+"Moved to For Mill (t)": 0.511,
+"Of these batches, still in For Mill now (t)": 0.511
+},
+{
+"name": "MUST26-10978",
+"Sales Order": "MU-SO26-00486",
+"Moved to For Mill (t)": 0.12,
+"Of these batches, still in For Mill now (t)": 0.12
+},
+{
+"name": "MUST26-10967",
+"Sales Order": "MU-SO26-00562",
+"Moved to For Mill (t)": 0.015,
+"Of these batches, still in For Mill now (t)": 0.015
+}
+],
+"MAD-203 batches": [
+{
+"stock_entry": "MUST26-10946",
+"sales_order": "MU-SO26-00576",
+"item_code": "FG001681",
+"batch_no": "MUBT-15797",
+"moved": 1,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10946",
+"sales_order": "MU-SO26-00576",
+"item_code": "FG001624",
+"batch_no": "MUBT-15878",
+"moved": 17.65,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10946",
+"sales_order": "MU-SO26-00576",
+"item_code": "FG001567",
+"batch_no": "MUBT-15926",
+"moved": 0.015,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10946",
+"sales_order": "MU-SO26-00576",
+"item_code": "FG001567",
+"batch_no": "MUBT-15923",
+"moved": 0.005,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10947",
+"sales_order": "MU-SO26-00527",
+"item_code": "FG001015",
+"batch_no": "MUBT-15357",
+"moved": 2.045,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10947",
+"sales_order": "MU-SO26-00527",
+"item_code": "FG000977",
+"batch_no": "MUBT-15404",
+"moved": 6.835,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10947",
+"sales_order": "MU-SO26-00527",
+"item_code": "FG000977",
+"batch_no": "MUBT-15405",
+"moved": 6.08,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10948",
+"sales_order": "MU-SO26-00530",
+"item_code": "FG001386",
+"batch_no": "MUBT-15097",
+"moved": 0.66,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10948",
+"sales_order": "MU-SO26-00530",
+"item_code": "FG001443",
+"batch_no": "MUBT-15104",
+"moved": 0.02,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10948",
+"sales_order": "MU-SO26-00530",
+"item_code": "FG000873",
+"batch_no": "MUBT-16332",
+"moved": 27.083,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10948",
+"sales_order": "MU-SO26-00530",
+"item_code": "FG000873",
+"batch_no": "MUBT-16402",
+"moved": 8.835,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10948",
+"sales_order": "MU-SO26-00530",
+"item_code": "FG000873",
+"batch_no": "MUBT-16333",
+"moved": 0.197,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10949",
+"sales_order": "MU-SO26-00488",
+"item_code": "FG000873",
+"batch_no": "MUBT-13671",
+"moved": 5.85,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10949",
+"sales_order": "MU-SO26-00488",
+"item_code": "FG000911",
+"batch_no": "MUBT-13685",
+"moved": 8.99,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10949",
+"sales_order": "MU-SO26-00488",
+"item_code": "FG000911",
+"batch_no": "MUBT-13686",
+"moved": 11.19,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10949",
+"sales_order": "MU-SO26-00488",
+"item_code": "FG000987",
+"batch_no": "MUBT-14207",
+"moved": 6.62,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10949",
+"sales_order": "MU-SO26-00488",
+"item_code": "FG000987",
+"batch_no": "MUBT-14208",
+"moved": 8.165,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10949",
+"sales_order": "MU-SO26-00488",
+"item_code": "FG001120",
+"batch_no": "MUBT-14260",
+"moved": 4.56,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10949",
+"sales_order": "MU-SO26-00488",
+"item_code": "FG001120",
+"batch_no": "MUBT-14261",
+"moved": 37.15,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003885",
+"batch_no": "MUBT-13563",
+"moved": 10.598,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003885",
+"batch_no": "MUBT-13579",
+"moved": 9.475,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003208",
+"batch_no": "MUBT-13677",
+"moved": 1.125,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003112",
+"batch_no": "MUBT-13697",
+"moved": 1.195,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003112",
+"batch_no": "MUBT-13698",
+"moved": 1.195,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003867",
+"batch_no": "MUBT-14522",
+"moved": 16.155,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003867",
+"batch_no": "MUBT-14523",
+"moved": 8.29,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003863",
+"batch_no": "MUBT-14644",
+"moved": 4.965,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10950",
+"sales_order": "MU-SO26-00465",
+"item_code": "FG003885",
+"batch_no": "MUBT-15507",
+"moved": 1.01,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10951",
+"sales_order": "MU-SO26-00577",
+"item_code": "FG003244",
+"batch_no": "MUBT-15436",
+"moved": 1.732,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10951",
+"sales_order": "MU-SO26-00577",
+"item_code": "FG003126",
+"batch_no": "MUBT-16156",
+"moved": 1.45,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10951",
+"sales_order": "MU-SO26-00577",
+"item_code": "FG003208",
+"batch_no": "MUBT-16354",
+"moved": 1.12,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10952",
+"sales_order": "MU-SO26-00410",
+"item_code": "FG002250",
+"batch_no": "MUBT-13511",
+"moved": 32.515,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10952",
+"sales_order": "MU-SO26-00410",
+"item_code": "FG002240",
+"batch_no": "MUBT-15123",
+"moved": 0.03,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10953",
+"sales_order": "MU-SO26-00606",
+"item_code": "FG002240",
+"batch_no": "MUBT-15118",
+"moved": 0.78,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000560",
+"batch_no": "MUBT-12489",
+"moved": 2.785,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000560",
+"batch_no": "MUBT-12490",
+"moved": 4.56,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000560",
+"batch_no": "MUBT-12491",
+"moved": 1.64,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000560",
+"batch_no": "MUBT-12492",
+"moved": 4.66,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000569",
+"batch_no": "MUBT-12507",
+"moved": 1.97,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000531",
+"batch_no": "MUBT-12550",
+"moved": 1.125,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000446",
+"batch_no": "MUBT-12646",
+"moved": 4.58,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000693",
+"batch_no": "MUBT-13129",
+"moved": 1.5,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000693",
+"batch_no": "MUBT-13130",
+"moved": 3.78,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000693",
+"batch_no": "MUBT-13131",
+"moved": 7.135,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000702",
+"batch_no": "MUBT-13139",
+"moved": 0.655,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000873",
+"batch_no": "MUBT-13230",
+"moved": 4.92,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000864",
+"batch_no": "MUBT-13369",
+"moved": 13.475,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000864",
+"batch_no": "MUBT-13370",
+"moved": 9.93,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13391",
+"moved": 0.73,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13392",
+"moved": 2.93,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13394",
+"moved": 2.365,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13395",
+"moved": 8.195,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13396",
+"moved": 1.27,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13397",
+"moved": 13.75,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13399",
+"moved": 12.74,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13400",
+"moved": 11.285,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13401",
+"moved": 5.28,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000313",
+"batch_no": "MUBT-13549",
+"moved": 1.565,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000313",
+"batch_no": "MUBT-13550",
+"moved": 1.405,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000313",
+"batch_no": "MUBT-13551",
+"moved": 6.05,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000313",
+"batch_no": "MUBT-13552",
+"moved": 5.225,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000313",
+"batch_no": "MUBT-13554",
+"moved": 9.625,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000313",
+"batch_no": "MUBT-13555",
+"moved": 1.14,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000313",
+"batch_no": "MUBT-13556",
+"moved": 1.005,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13675",
+"moved": 0.57,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000902",
+"batch_no": "MUBT-13676",
+"moved": 0.72,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000332",
+"batch_no": "MUBT-13717",
+"moved": 1.66,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000332",
+"batch_no": "MUBT-13718",
+"moved": 1.25,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000332",
+"batch_no": "MUBT-13720",
+"moved": 3.63,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000332",
+"batch_no": "MUBT-13722",
+"moved": 1.62,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000351",
+"batch_no": "MUBT-13724",
+"moved": 13.99,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000351",
+"batch_no": "MUBT-13726",
+"moved": 1.9,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000313",
+"batch_no": "MUBT-13557",
+"moved": 3.365,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000332",
+"batch_no": "MUBT-13721",
+"moved": 10.25,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000978",
+"batch_no": "MUBT-14079",
+"moved": 2.225,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG001054",
+"batch_no": "MUBT-14146",
+"moved": 3.31,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG001054",
+"batch_no": "MUBT-14147",
+"moved": 22.465,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG001054",
+"batch_no": "MUBT-14149",
+"moved": 2.09,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG001054",
+"batch_no": "MUBT-14150",
+"moved": 17.975,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG001054",
+"batch_no": "MUBT-14151",
+"moved": 46.445,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG000987",
+"batch_no": "MUBT-14206",
+"moved": 2.24,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10957",
+"sales_order": "MU-SO26-00419",
+"item_code": "FG001063",
+"batch_no": "MUBT-14227",
+"moved": 2.835,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10958",
+"sales_order": "MU-SO26-00478",
+"item_code": "FG000313",
+"batch_no": "MUBT-13553",
+"moved": 3.035,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10958",
+"sales_order": "MU-SO26-00478",
+"item_code": "FG000332",
+"batch_no": "MUBT-13719",
+"moved": 1.12,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000560",
+"batch_no": "MUBT-12493",
+"moved": 8.45,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000560",
+"batch_no": "MUBT-12494",
+"moved": 7.08,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000569",
+"batch_no": "MUBT-12506",
+"moved": 2.13,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000522",
+"batch_no": "MUBT-12531",
+"moved": 2.735,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000522",
+"batch_no": "MUBT-12532",
+"moved": 0.82,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000408",
+"batch_no": "MUBT-12610",
+"moved": 1.43,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000408",
+"batch_no": "MUBT-12611",
+"moved": 2.71,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000427",
+"batch_no": "MUBT-12625",
+"moved": 9.45,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000446",
+"batch_no": "MUBT-12647",
+"moved": 5.005,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000446",
+"batch_no": "MUBT-12648",
+"moved": 6.65,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000446",
+"batch_no": "MUBT-12649",
+"moved": 6.785,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000446",
+"batch_no": "MUBT-12650",
+"moved": 10.57,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000864",
+"batch_no": "MUBT-13371",
+"moved": 0.23,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000902",
+"batch_no": "MUBT-13393",
+"moved": 0.875,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG001063",
+"batch_no": "MUBT-14226",
+"moved": 1.09,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10959",
+"sales_order": "MU-SO26-00388",
+"item_code": "FG000569",
+"batch_no": "MUBT-14901",
+"moved": 0.195,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10961",
+"sales_order": "MU-SO26-00344",
+"item_code": "FG002518",
+"batch_no": "MUBT-15613",
+"moved": 0.511,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000693",
+"batch_no": "MUBT-13128",
+"moved": 11.475,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000655",
+"batch_no": "MUBT-13176",
+"moved": 0.365,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001624",
+"batch_no": "MUBT-12893",
+"moved": 12.265,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001624",
+"batch_no": "MUBT-12894",
+"moved": 14.539,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001377",
+"batch_no": "MUBT-13074",
+"moved": 8.922,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001339",
+"batch_no": "MUBT-13068",
+"moved": 9.774,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001377",
+"batch_no": "MUBT-13075",
+"moved": 10.793,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001320",
+"batch_no": "MUBT-13065",
+"moved": 11.065,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000693",
+"batch_no": "MUBT-13126",
+"moved": 1.517,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000693",
+"batch_no": "MUBT-13124",
+"moved": 5.151,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000693",
+"batch_no": "MUBT-13127",
+"moved": 2.457,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000693",
+"batch_no": "MUBT-13125",
+"moved": 6.808,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000522",
+"batch_no": "MUBT-12530",
+"moved": 4.237,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000864",
+"batch_no": "MUBT-13366",
+"moved": 5.519,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000902",
+"batch_no": "MUBT-13384",
+"moved": 11.482,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000902",
+"batch_no": "MUBT-13390",
+"moved": 20.092,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000902",
+"batch_no": "MUBT-13382",
+"moved": 4.439,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000902",
+"batch_no": "MUBT-13385",
+"moved": 6.146,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000902",
+"batch_no": "MUBT-13388",
+"moved": 39.057,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000864",
+"batch_no": "MUBT-13368",
+"moved": 1.189,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000902",
+"batch_no": "MUBT-13386",
+"moved": 21.017,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000902",
+"batch_no": "MUBT-13389",
+"moved": 12.176,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000351",
+"batch_no": "MUBT-13723",
+"moved": 3.25,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001054",
+"batch_no": "MUBT-14145",
+"moved": 5.084,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001111",
+"batch_no": "MUBT-14240",
+"moved": 10.589,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001054",
+"batch_no": "MUBT-14251",
+"moved": 8.154,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001054",
+"batch_no": "MUBT-14252",
+"moved": 3.694,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG001054",
+"batch_no": "MUBT-14253",
+"moved": 47.446,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000864",
+"batch_no": "MUBT-14481",
+"moved": 1.325,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10962",
+"sales_order": "MU-SO26-00422",
+"item_code": "FG000978",
+"batch_no": "MUBT-13983",
+"moved": 13.863,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10964",
+"sales_order": "MU-SO26-00555",
+"item_code": "FG000241",
+"batch_no": "MUBT-15658",
+"moved": 8.975,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10965",
+"sales_order": "MU-SO26-00427",
+"item_code": "FG000852",
+"batch_no": "MUBT-13203",
+"moved": 3.05,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10965",
+"sales_order": "MU-SO26-00427",
+"item_code": "FG000852",
+"batch_no": "MUBT-13205",
+"moved": 5.57,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10965",
+"sales_order": "MU-SO26-00427",
+"item_code": "FG000852",
+"batch_no": "MUBT-13206",
+"moved": 3.05,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10966",
+"sales_order": "MU-SO26-00469",
+"item_code": "FG002248",
+"batch_no": "MUBT-13498",
+"moved": 48.46,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10966",
+"sales_order": "MU-SO26-00469",
+"item_code": "FG002248",
+"batch_no": "MUBT-13496",
+"moved": 0.815,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10966",
+"sales_order": "MU-SO26-00469",
+"item_code": "FG002248",
+"batch_no": "MUBT-13565",
+"moved": 7.195,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10966",
+"sales_order": "MU-SO26-00469",
+"item_code": "FG002248",
+"batch_no": "MUBT-13497",
+"moved": 2,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10967",
+"sales_order": "MU-SO26-00562",
+"item_code": "FG001319",
+"batch_no": "MUBT-15036",
+"moved": 0.015,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10968",
+"sales_order": "MU-SO26-00561",
+"item_code": "FG001319",
+"batch_no": "MUBT-15038",
+"moved": 0.985,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10968",
+"sales_order": "MU-SO26-00561",
+"item_code": "FG001319",
+"batch_no": "MUBT-15037",
+"moved": 3.82,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000653",
+"batch_no": "MUBT-14344",
+"moved": 5.395,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000672",
+"batch_no": "MUBT-14355",
+"moved": 6.044,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000672",
+"batch_no": "MUBT-14356",
+"moved": 5.679,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000634",
+"batch_no": "MUBT-14332",
+"moved": 0.33,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000672",
+"batch_no": "MUBT-14354",
+"moved": 4.411,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000634",
+"batch_no": "MUBT-14333",
+"moved": 4.348,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000871",
+"batch_no": "MUBT-14361",
+"moved": 4.685,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000643",
+"batch_no": "MUBT-14417",
+"moved": 4.803,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000900",
+"batch_no": "MUBT-14486",
+"moved": 1.745,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000824",
+"batch_no": "MUBT-14505",
+"moved": 1.051,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000881",
+"batch_no": "MUBT-14483",
+"moved": 2.133,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000824",
+"batch_no": "MUBT-14506",
+"moved": 1.079,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000862",
+"batch_no": "MUBT-14457",
+"moved": 2.808,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000881",
+"batch_no": "MUBT-14484",
+"moved": 3.206,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000482",
+"batch_no": "MUBT-14819",
+"moved": 4.349,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000501",
+"batch_no": "MUBT-14824",
+"moved": 3.313,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000520",
+"batch_no": "MUBT-14839",
+"moved": 5.239,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000482",
+"batch_no": "MUBT-14817",
+"moved": 2.988,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000482",
+"batch_no": "MUBT-14821",
+"moved": 1.962,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000501",
+"batch_no": "MUBT-14828",
+"moved": 5.57,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000520",
+"batch_no": "MUBT-14831",
+"moved": 3.972,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000520",
+"batch_no": "MUBT-14834",
+"moved": 3.692,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000482",
+"batch_no": "MUBT-14818",
+"moved": 5.396,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000501",
+"batch_no": "MUBT-14823",
+"moved": 3.172,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10969",
+"sales_order": "MU-SO26-00499",
+"item_code": "FG000491",
+"batch_no": "MUBT-14925",
+"moved": 3.328,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10970",
+"sales_order": "MU-SO26-00570",
+"item_code": "FG003902",
+"batch_no": "MUBT-15046",
+"moved": 0.026,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10970",
+"sales_order": "MU-SO26-00570",
+"item_code": "FG000977",
+"batch_no": "MUBT-15403",
+"moved": 0.5,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG001109",
+"batch_no": "MUBT-13993",
+"moved": 0.441,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000653",
+"batch_no": "MUBT-14341",
+"moved": 0.302,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000729",
+"batch_no": "MUBT-14328",
+"moved": 6.005,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000634",
+"batch_no": "MUBT-14334",
+"moved": 0.311,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000653",
+"batch_no": "MUBT-14343",
+"moved": 0.302,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000691",
+"batch_no": "MUBT-14316",
+"moved": 0.626,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000824",
+"batch_no": "MUBT-14508",
+"moved": 0.54,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000862",
+"batch_no": "MUBT-14456",
+"moved": 1.499,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000862",
+"batch_no": "MUBT-14459",
+"moved": 3.203,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000900",
+"batch_no": "MUBT-14487",
+"moved": 0.891,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000824",
+"batch_no": "MUBT-14509",
+"moved": 1.27,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000900",
+"batch_no": "MUBT-14488",
+"moved": 2.228,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG002485",
+"batch_no": "MUBT-14504",
+"moved": 5.715,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000862",
+"batch_no": "MUBT-14455",
+"moved": 0.3,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG001337",
+"batch_no": "MUBT-14705",
+"moved": 1.955,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG001299",
+"batch_no": "MUBT-14697",
+"moved": 1.085,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000520",
+"batch_no": "MUBT-14830",
+"moved": 0.941,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000520",
+"batch_no": "MUBT-14833",
+"moved": 1.528,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000539",
+"batch_no": "MUBT-14842",
+"moved": 3.253,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000520",
+"batch_no": "MUBT-14840",
+"moved": 3.189,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000558",
+"batch_no": "MUBT-14785",
+"moved": 1.683,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000520",
+"batch_no": "MUBT-14829",
+"moved": 0.836,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000520",
+"batch_no": "MUBT-14832",
+"moved": 0.509,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000520",
+"batch_no": "MUBT-14838",
+"moved": 5.103,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000491",
+"batch_no": "MUBT-14926",
+"moved": 0.155,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10971",
+"sales_order": "MU-SO26-00509",
+"item_code": "FG000596",
+"batch_no": "MUBT-14812",
+"moved": 4.758,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG000901",
+"batch_no": "MUBT-14491",
+"moved": 2.251,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG000863",
+"batch_no": "MUBT-14463",
+"moved": 8.046,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG000654",
+"batch_no": "MUBT-14347",
+"moved": 6.133,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG000692",
+"batch_no": "MUBT-14322",
+"moved": 26.136,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG001110",
+"batch_no": "MUBT-14001",
+"moved": 5.824,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG001034",
+"batch_no": "MUBT-13992",
+"moved": 6.474,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG001414",
+"batch_no": "MUBT-14636",
+"moved": 6.846,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG001433",
+"batch_no": "MUBT-14638",
+"moved": 7.094,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG001300",
+"batch_no": "MUBT-14698",
+"moved": 24.077,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG001319",
+"batch_no": "MUBT-14699",
+"moved": 35.524,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG001433",
+"batch_no": "MUBT-14716",
+"moved": 47,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG000521",
+"batch_no": "MUBT-14841",
+"moved": 14.15,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10972",
+"sales_order": "MU-SO26-00498",
+"item_code": "FG000559",
+"batch_no": "MUBT-14794",
+"moved": 8.157,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10973",
+"sales_order": "MU-SO26-00508",
+"item_code": "FG001394",
+"batch_no": "MUBT-14624",
+"moved": 5.192,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10973",
+"sales_order": "MU-SO26-00508",
+"item_code": "FG001413",
+"batch_no": "MUBT-14634",
+"moved": 0.845,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10973",
+"sales_order": "MU-SO26-00508",
+"item_code": "FG001337",
+"batch_no": "MUBT-14704",
+"moved": 1.955,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10974",
+"sales_order": "MU-SO26-00417",
+"item_code": "FG000569",
+"batch_no": "MUBT-12500",
+"moved": 13.825,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10974",
+"sales_order": "MU-SO26-00417",
+"item_code": "FG000455",
+"batch_no": "MUBT-12714",
+"moved": 13.74,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10974",
+"sales_order": "MU-SO26-00417",
+"item_code": "FG000455",
+"batch_no": "MUBT-12716",
+"moved": 53.655,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10974",
+"sales_order": "MU-SO26-00417",
+"item_code": "FG000873",
+"batch_no": "MUBT-14366",
+"moved": 1.512,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10974",
+"sales_order": "MU-SO26-00417",
+"item_code": "FG000911",
+"batch_no": "MUBT-14376",
+"moved": 1.59,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10975",
+"sales_order": "MU-SO26-00548",
+"item_code": "FG000873",
+"batch_no": "MUBT-14367",
+"moved": 3.518,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10976",
+"sales_order": "MU-SO26-00537",
+"item_code": "FG000598",
+"batch_no": "MUBT-14813",
+"moved": 2.335,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000569",
+"batch_no": "MUBT-12504",
+"moved": 10.7,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000873",
+"batch_no": "MUBT-13197",
+"moved": 46.04,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000873",
+"batch_no": "MUBT-13226",
+"moved": 103.52,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000873",
+"batch_no": "MUBT-13227",
+"moved": 82.835,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000911",
+"batch_no": "MUBT-13234",
+"moved": 9.17,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000911",
+"batch_no": "MUBT-13403",
+"moved": 26.785,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000911",
+"batch_no": "MUBT-13404",
+"moved": 6.47,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000873",
+"batch_no": "MUBT-13670",
+"moved": 27.72,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000873",
+"batch_no": "MUBT-14369",
+"moved": 1.645,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10977",
+"sales_order": "MU-SO26-00384",
+"item_code": "FG000873",
+"batch_no": "MUBT-16328",
+"moved": 6.325,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10978",
+"sales_order": "MU-SO26-00486",
+"item_code": "FG003793",
+"batch_no": "MUBT-14539",
+"moved": 0.1,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10978",
+"sales_order": "MU-SO26-00486",
+"item_code": "FG003795",
+"batch_no": "MUBT-15127",
+"moved": 0.02,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10979",
+"sales_order": "MU-SO26-00547",
+"item_code": "FG000560",
+"batch_no": "MUBT-14799",
+"moved": 1.85,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10979",
+"sales_order": "MU-SO26-00547",
+"item_code": "FG000560",
+"batch_no": "MUBT-14800",
+"moved": 1.21,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10979",
+"sales_order": "MU-SO26-00547",
+"item_code": "FG000241",
+"batch_no": "MUBT-15654",
+"moved": 1.07,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001434",
+"batch_no": "MUBT-13032",
+"moved": 5.675,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001320",
+"batch_no": "MUBT-13057",
+"moved": 13.97,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001329",
+"batch_no": "MUBT-13093",
+"moved": 25.915,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001386",
+"batch_no": "MUBT-13096",
+"moved": 28.464,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000873",
+"batch_no": "MUBT-13223",
+"moved": 3.655,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000873",
+"batch_no": "MUBT-13374",
+"moved": 2.33,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000864",
+"batch_no": "MUBT-13658",
+"moved": 2.365,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000864",
+"batch_no": "MUBT-13659",
+"moved": 3.2,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000864",
+"batch_no": "MUBT-13660",
+"moved": 4.01,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000873",
+"batch_no": "MUBT-13666",
+"moved": 3.435,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000902",
+"batch_no": "MUBT-13673",
+"moved": 6.64,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000902",
+"batch_no": "MUBT-13674",
+"moved": 9.445,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000911",
+"batch_no": "MUBT-13678",
+"moved": 6.98,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000911",
+"batch_no": "MUBT-13679",
+"moved": 8.54,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000911",
+"batch_no": "MUBT-13680",
+"moved": 10.25,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000911",
+"batch_no": "MUBT-13681",
+"moved": 3.9,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000911",
+"batch_no": "MUBT-13682",
+"moved": 3.94,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000911",
+"batch_no": "MUBT-13683",
+"moved": 1.97,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000911",
+"batch_no": "MUBT-13684",
+"moved": 3.88,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000835",
+"batch_no": "MUBT-13691",
+"moved": 4.95,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000978",
+"batch_no": "MUBT-13979",
+"moved": 0.185,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000978",
+"batch_no": "MUBT-14063",
+"moved": 2.055,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000978",
+"batch_no": "MUBT-14064",
+"moved": 5.205,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001035",
+"batch_no": "MUBT-14090",
+"moved": 5.3,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001035",
+"batch_no": "MUBT-14091",
+"moved": 3.01,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001054",
+"batch_no": "MUBT-14136",
+"moved": 4.68,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001111",
+"batch_no": "MUBT-14159",
+"moved": 8.875,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001111",
+"batch_no": "MUBT-14230",
+"moved": 6.135,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001111",
+"batch_no": "MUBT-14231",
+"moved": 9.725,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001111",
+"batch_no": "MUBT-14232",
+"moved": 6.955,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001111",
+"batch_no": "MUBT-14233",
+"moved": 5.85,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001120",
+"batch_no": "MUBT-14257",
+"moved": 16.295,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG001120",
+"batch_no": "MUBT-14258",
+"moved": 39.09,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14323",
+"moved": 5.675,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14324",
+"moved": 3.6,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14325",
+"moved": 7.695,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14326",
+"moved": 0.405,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000731",
+"batch_no": "MUBT-14330",
+"moved": 0.516,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000655",
+"batch_no": "MUBT-14348",
+"moved": 1.4,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000873",
+"batch_no": "MUBT-14395",
+"moved": 2.17,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14399",
+"moved": 2.185,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14400",
+"moved": 5.255,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14401",
+"moved": 1.845,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14402",
+"moved": 3.095,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14403",
+"moved": 2.42,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000693",
+"batch_no": "MUBT-14404",
+"moved": 3.04,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000902",
+"batch_no": "MUBT-14492",
+"moved": 0.87,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000560",
+"batch_no": "MUBT-14795",
+"moved": 9.515,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000560",
+"batch_no": "MUBT-14796",
+"moved": 3.345,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000560",
+"batch_no": "MUBT-14797",
+"moved": 2.56,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000560",
+"batch_no": "MUBT-14798",
+"moved": 2.03,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000569",
+"batch_no": "MUBT-14890",
+"moved": 3.22,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000607",
+"batch_no": "MUBT-14908",
+"moved": 2.43,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000522",
+"batch_no": "MUBT-14950",
+"moved": 2.79,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000522",
+"batch_no": "MUBT-14951",
+"moved": 1.49,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000522",
+"batch_no": "MUBT-14952",
+"moved": 9.975,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10980",
+"sales_order": "MU-SO26-00443",
+"item_code": "FG000531",
+"batch_no": "MUBT-14970",
+"moved": 0.775,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10981",
+"sales_order": "MU-SO26-00503",
+"item_code": "FG000873",
+"batch_no": "MUBT-14362",
+"moved": 3.35,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10981",
+"sales_order": "MU-SO26-00503",
+"item_code": "FG000873",
+"batch_no": "MUBT-14363",
+"moved": 1.19,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10981",
+"sales_order": "MU-SO26-00503",
+"item_code": "FG000569",
+"batch_no": "MUBT-14889",
+"moved": 1.19,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000560",
+"batch_no": "MUBT-12483",
+"moved": 2.447,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000560",
+"batch_no": "MUBT-12484",
+"moved": 1.98,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000569",
+"batch_no": "MUBT-12505",
+"moved": 1.308,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000522",
+"batch_no": "MUBT-12528",
+"moved": 0.164,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000531",
+"batch_no": "MUBT-12546",
+"moved": 2.079,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000408",
+"batch_no": "MUBT-12603",
+"moved": 0.272,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000408",
+"batch_no": "MUBT-12605",
+"moved": 0.946,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000427",
+"batch_no": "MUBT-12622",
+"moved": 5.2,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000446",
+"batch_no": "MUBT-12641",
+"moved": 2.526,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000446",
+"batch_no": "MUBT-12643",
+"moved": 6.268,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000446",
+"batch_no": "MUBT-12644",
+"moved": 1.785,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000313",
+"batch_no": "MUBT-13548",
+"moved": 0.555,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000332",
+"batch_no": "MUBT-13716",
+"moved": 1.606,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10982",
+"sales_order": "MU-SO26-00380",
+"item_code": "FG000321",
+"batch_no": "MUBT-13746",
+"moved": 0.415,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10983",
+"sales_order": "MU-SO26-00379",
+"item_code": "FG000531",
+"batch_no": "MUBT-12547",
+"moved": 1.582,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10983",
+"sales_order": "MU-SO26-00379",
+"item_code": "FG000321",
+"batch_no": "MUBT-13747",
+"moved": 0.256,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000560",
+"batch_no": "MUBT-14801",
+"moved": 2.61,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000560",
+"batch_no": "MUBT-14802",
+"moved": 0.202,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000560",
+"batch_no": "MUBT-14804",
+"moved": 1.82,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000569",
+"batch_no": "MUBT-14895",
+"moved": 11.284,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000569",
+"batch_no": "MUBT-14897",
+"moved": 6.426,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000569",
+"batch_no": "MUBT-14898",
+"moved": 0.348,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000503",
+"batch_no": "MUBT-14940",
+"moved": 6.514,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000522",
+"batch_no": "MUBT-14957",
+"moved": 0.595,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000522",
+"batch_no": "MUBT-14958",
+"moved": 0.297,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000522",
+"batch_no": "MUBT-14959",
+"moved": 9.817,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000522",
+"batch_no": "MUBT-14961",
+"moved": 1.71,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000484",
+"batch_no": "MUBT-14967",
+"moved": 0.083,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10988",
+"sales_order": "MU-SO26-00573",
+"item_code": "FG000531",
+"batch_no": "MUBT-14972",
+"moved": 8.362,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10989",
+"sales_order": "MU-SO26-00477",
+"item_code": "FG003872",
+"batch_no": "MUBT-13771",
+"moved": 26.205,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10989",
+"sales_order": "MU-SO26-00477",
+"item_code": "FG003872",
+"batch_no": "MUBT-14097",
+"moved": 280.391,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10989",
+"sales_order": "MU-SO26-00477",
+"item_code": "FG003872",
+"batch_no": "MUBT-14103",
+"moved": 34.815,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10990",
+"sales_order": "MU-SO26-00500",
+"item_code": "FG000569",
+"batch_no": "MUBT-14893",
+"moved": 3.666,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10990",
+"sales_order": "MU-SO26-00500",
+"item_code": "FG000569",
+"batch_no": "MUBT-14899",
+"moved": 2.998,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000522",
+"batch_no": "MUBT-12459",
+"moved": 5.29,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000560",
+"batch_no": "MUBT-12485",
+"moved": 8.389,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000598",
+"batch_no": "MUBT-12512",
+"moved": 4.133,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000522",
+"batch_no": "MUBT-12526",
+"moved": 2.427,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000531",
+"batch_no": "MUBT-12548",
+"moved": 1.582,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000465",
+"batch_no": "MUBT-12591",
+"moved": 4.765,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000408",
+"batch_no": "MUBT-12604",
+"moved": 0.635,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000408",
+"batch_no": "MUBT-12607",
+"moved": 0.689,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000427",
+"batch_no": "MUBT-12621",
+"moved": 1.906,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000427",
+"batch_no": "MUBT-12624",
+"moved": 1.32,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000446",
+"batch_no": "MUBT-12637",
+"moved": 0.696,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000446",
+"batch_no": "MUBT-12639",
+"moved": 3.252,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000446",
+"batch_no": "MUBT-12640",
+"moved": 2.093,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000446",
+"batch_no": "MUBT-12642",
+"moved": 6.254,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000465",
+"batch_no": "MUBT-12667",
+"moved": 3.722,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG001624",
+"batch_no": "MUBT-12889",
+"moved": 4.39,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG001624",
+"batch_no": "MUBT-12890",
+"moved": 2.195,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG001814",
+"batch_no": "MUBT-12973",
+"moved": 2.688,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG001377",
+"batch_no": "MUBT-13071",
+"moved": 22.799,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10991",
+"sales_order": "MU-SO26-00376",
+"item_code": "FG000873",
+"batch_no": "MUBT-13200",
+"moved": 8.018,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001681",
+"batch_no": "MUBT-12952",
+"moved": 3.283,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001681",
+"batch_no": "MUBT-12953",
+"moved": 3.936,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001719",
+"batch_no": "MUBT-12959",
+"moved": 25.13,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001719",
+"batch_no": "MUBT-12962",
+"moved": 27.067,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001681",
+"batch_no": "MUBT-12931",
+"moved": 3.287,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001681",
+"batch_no": "MUBT-12932",
+"moved": 0.789,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-13120",
+"moved": 0.748,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-13171",
+"moved": 1.331,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000702",
+"batch_no": "MUBT-13135",
+"moved": 3.34,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-13174",
+"moved": 1.657,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000702",
+"batch_no": "MUBT-13138",
+"moved": 3.252,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000731",
+"batch_no": "MUBT-13142",
+"moved": 2.122,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000636",
+"batch_no": "MUBT-13149",
+"moved": 0.957,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-13115",
+"moved": 2.94,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000636",
+"batch_no": "MUBT-13152",
+"moved": 1.242,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-13118",
+"moved": 3.374,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-13169",
+"moved": 3.472,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-13172",
+"moved": 1.982,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000702",
+"batch_no": "MUBT-13136",
+"moved": 3.739,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-13175",
+"moved": 1.935,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000636",
+"batch_no": "MUBT-13150",
+"moved": 2.611,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-13113",
+"moved": 1.427,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-13116",
+"moved": 1.053,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-13119",
+"moved": 5.982,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-13170",
+"moved": 2.821,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-13173",
+"moved": 2.876,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000702",
+"batch_no": "MUBT-13137",
+"moved": 3.828,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000731",
+"batch_no": "MUBT-13141",
+"moved": 5.742,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-13114",
+"moved": 2.853,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000636",
+"batch_no": "MUBT-13151",
+"moved": 2.541,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000674",
+"batch_no": "MUBT-13187",
+"moved": 1.554,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-13117",
+"moved": 3.158,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001719",
+"batch_no": "MUBT-12960",
+"moved": 17.083,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001719",
+"batch_no": "MUBT-12963",
+"moved": 19.326,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001814",
+"batch_no": "MUBT-12974",
+"moved": 5.536,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001719",
+"batch_no": "MUBT-12958",
+"moved": 5.792,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001719",
+"batch_no": "MUBT-12961",
+"moved": 14.051,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001719",
+"batch_no": "MUBT-12964",
+"moved": 1.244,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001814",
+"batch_no": "MUBT-12975",
+"moved": 20.948,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001814",
+"batch_no": "MUBT-12971",
+"moved": 5.001,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001814",
+"batch_no": "MUBT-12976",
+"moved": 7.203,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001681",
+"batch_no": "MUBT-12954",
+"moved": 35.09,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001719",
+"batch_no": "MUBT-12957",
+"moved": 1.446,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001320",
+"batch_no": "MUBT-13059",
+"moved": 0.743,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001320",
+"batch_no": "MUBT-13060",
+"moved": 17.687,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001320",
+"batch_no": "MUBT-13058",
+"moved": 13.365,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001320",
+"batch_no": "MUBT-13062",
+"moved": 3.116,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000873",
+"batch_no": "MUBT-13198",
+"moved": 6.062,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000873",
+"batch_no": "MUBT-13199",
+"moved": 2.273,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000873",
+"batch_no": "MUBT-13228",
+"moved": 0.758,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13235",
+"moved": 3.583,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13238",
+"moved": 1.878,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13241",
+"moved": 4.465,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000873",
+"batch_no": "MUBT-13229",
+"moved": 1.071,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13236",
+"moved": 2.811,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13239",
+"moved": 3.756,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000835",
+"batch_no": "MUBT-13242",
+"moved": 2.082,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13237",
+"moved": 1.405,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13240",
+"moved": 5.497,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000522",
+"batch_no": "MUBT-12529",
+"moved": 0.33,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000541",
+"batch_no": "MUBT-12551",
+"moved": 0.289,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000902",
+"batch_no": "MUBT-13379",
+"moved": 2.279,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13353",
+"moved": 2.59,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13408",
+"moved": 0.426,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13356",
+"moved": 1.737,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-13412",
+"moved": 2.375,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13359",
+"moved": 1.613,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000845",
+"batch_no": "MUBT-13419",
+"moved": 4.216,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000902",
+"batch_no": "MUBT-13377",
+"moved": 6.638,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000902",
+"batch_no": "MUBT-13380",
+"moved": 5.881,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13354",
+"moved": 2.615,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13405",
+"moved": 3.614,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-13409",
+"moved": 1.338,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13357",
+"moved": 4.439,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13360",
+"moved": 0.477,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000902",
+"batch_no": "MUBT-13378",
+"moved": 9.991,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000902",
+"batch_no": "MUBT-13381",
+"moved": 0.554,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13352",
+"moved": 2.87,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000911",
+"batch_no": "MUBT-13407",
+"moved": 1.704,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13355",
+"moved": 3.392,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-13411",
+"moved": 2.424,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13358",
+"moved": 1.382,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-13361",
+"moved": 2.386,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-13688",
+"moved": 6.003,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-13690",
+"moved": 1.171,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001054",
+"batch_no": "MUBT-14138",
+"moved": 2.351,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001054",
+"batch_no": "MUBT-14141",
+"moved": 15.962,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG003789",
+"batch_no": "MUBT-14154",
+"moved": 3.877,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001073",
+"batch_no": "MUBT-14157",
+"moved": 26.134,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001054",
+"batch_no": "MUBT-14139",
+"moved": 1.419,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG003789",
+"batch_no": "MUBT-14155",
+"moved": 4.211,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001073",
+"batch_no": "MUBT-14158",
+"moved": 4.661,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001111",
+"batch_no": "MUBT-14162",
+"moved": 26.869,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001111",
+"batch_no": "MUBT-14165",
+"moved": 11.405,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001054",
+"batch_no": "MUBT-14140",
+"moved": 4.014,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001073",
+"batch_no": "MUBT-14156",
+"moved": 8.882,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001111",
+"batch_no": "MUBT-14160",
+"moved": 7.412,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001111",
+"batch_no": "MUBT-14163",
+"moved": 6.517,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001111",
+"batch_no": "MUBT-14235",
+"moved": 1.409,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000987",
+"batch_no": "MUBT-14203",
+"moved": 8.252,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001063",
+"batch_no": "MUBT-14224",
+"moved": 7.526,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000987",
+"batch_no": "MUBT-14201",
+"moved": 1.999,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000987",
+"batch_no": "MUBT-14204",
+"moved": 4.978,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001063",
+"batch_no": "MUBT-14225",
+"moved": 4.257,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001111",
+"batch_no": "MUBT-14234",
+"moved": 2.998,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001111",
+"batch_no": "MUBT-14237",
+"moved": 3.406,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000987",
+"batch_no": "MUBT-14202",
+"moved": 2.958,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000987",
+"batch_no": "MUBT-14205",
+"moved": 8.444,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001120",
+"batch_no": "MUBT-14259",
+"moved": 7.024,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000636",
+"batch_no": "MUBT-14337",
+"moved": 1.439,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-14350",
+"moved": 4.991,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-14353",
+"moved": 1.02,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000636",
+"batch_no": "MUBT-14338",
+"moved": 2.645,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000636",
+"batch_no": "MUBT-14339",
+"moved": 1.789,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-14349",
+"moved": 0.222,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000655",
+"batch_no": "MUBT-14352",
+"moved": 1.187,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-14381",
+"moved": 2.547,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-14384",
+"moved": 4.413,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000835",
+"batch_no": "MUBT-14387",
+"moved": 4.781,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000835",
+"batch_no": "MUBT-14385",
+"moved": 6.665,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000835",
+"batch_no": "MUBT-14388",
+"moved": 2.044,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000835",
+"batch_no": "MUBT-14386",
+"moved": 4.489,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000835",
+"batch_no": "MUBT-14389",
+"moved": 0.771,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14475",
+"moved": 3.444,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-14513",
+"moved": 10.42,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14478",
+"moved": 3.325,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14467",
+"moved": 3.456,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14470",
+"moved": 11.39,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14473",
+"moved": 0.185,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-14511",
+"moved": 19.996,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14476",
+"moved": 4.597,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-14514",
+"moved": 7.021,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000845",
+"batch_no": "MUBT-14517",
+"moved": 3.977,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14479",
+"moved": 6.158,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000902",
+"batch_no": "MUBT-14497",
+"moved": 1.575,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14468",
+"moved": 5.877,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14471",
+"moved": 2.205,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14474",
+"moved": 6.622,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000826",
+"batch_no": "MUBT-14512",
+"moved": 0.834,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14477",
+"moved": 0.438,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14480",
+"moved": 7.572,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000902",
+"batch_no": "MUBT-14498",
+"moved": 2.924,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14466",
+"moved": 3.076,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14469",
+"moved": 7.334,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000864",
+"batch_no": "MUBT-14472",
+"moved": 2.408,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14421",
+"moved": 5.29,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14424",
+"moved": 3.012,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14427",
+"moved": 5.615,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14430",
+"moved": 5.674,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14433",
+"moved": 2.883,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14436",
+"moved": 15.03,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-14407",
+"moved": 2.679,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14422",
+"moved": 12.95,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14425",
+"moved": 4.404,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14428",
+"moved": 3.878,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14431",
+"moved": 2.354,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14434",
+"moved": 9.146,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14437",
+"moved": 8.525,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-14412",
+"moved": 0.813,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14420",
+"moved": 6.115,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14423",
+"moved": 4.723,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14426",
+"moved": 0.887,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14429",
+"moved": 5.918,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14432",
+"moved": 11.147,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14435",
+"moved": 4.135,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000645",
+"batch_no": "MUBT-14438",
+"moved": 3.287,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-14406",
+"moved": 0.128,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000693",
+"batch_no": "MUBT-14409",
+"moved": 0.001,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000978",
+"batch_no": "MUBT-13982",
+"moved": 3.248,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000978",
+"batch_no": "MUBT-13980",
+"moved": 1.182,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000978",
+"batch_no": "MUBT-13981",
+"moved": 23.702,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001396",
+"batch_no": "MUBT-14714",
+"moved": 37.963,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001396",
+"batch_no": "MUBT-14715",
+"moved": 13.28,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000493",
+"batch_no": "MUBT-14929",
+"moved": 2.318,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG001320",
+"batch_no": "MUBT-15039",
+"moved": 1.749,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10992",
+"sales_order": "MU-SO26-00416",
+"item_code": "FG000275",
+"batch_no": "MUBT-15550",
+"moved": 1.647,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10993",
+"sales_order": "MU-SO26-00663",
+"item_code": "FG000865",
+"batch_no": "MUBT-16393",
+"moved": 15.335,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG000987",
+"batch_no": "MUBT-15420",
+"moved": 4.22,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG000987",
+"batch_no": "MUBT-15421",
+"moved": 4.58,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG001063",
+"batch_no": "MUBT-15438",
+"moved": 2.26,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG001120",
+"batch_no": "MUBT-15452",
+"moved": 2.32,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG002518",
+"batch_no": "MUBT-15612",
+"moved": 5.585,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG000873",
+"batch_no": "MUBT-16324",
+"moved": 8.975,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG000873",
+"batch_no": "MUBT-16397",
+"moved": 7.74,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG000873",
+"batch_no": "MUBT-16398",
+"moved": 10.76,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10994",
+"sales_order": "MU-SO26-00605",
+"item_code": "FG000930",
+"batch_no": "MUBT-16366",
+"moved": 1.295,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10995",
+"sales_order": "MU-SO26-00631",
+"item_code": "FG000911",
+"batch_no": "MUBT-16358",
+"moved": 7.46,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10995",
+"sales_order": "MU-SO26-00631",
+"item_code": "FG000930",
+"batch_no": "MUBT-16367",
+"moved": 8.12,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10996",
+"sales_order": "MU-SO26-00528",
+"item_code": "FG001443",
+"batch_no": "MUBT-15101",
+"moved": 2.24,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10996",
+"sales_order": "MU-SO26-00528",
+"item_code": "FG001443",
+"batch_no": "MUBT-15102",
+"moved": 12.395,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10996",
+"sales_order": "MU-SO26-00528",
+"item_code": "FG001443",
+"batch_no": "MUBT-15103",
+"moved": 4.54,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10997",
+"sales_order": "MU-SO26-00541",
+"item_code": "FG001329",
+"batch_no": "MUBT-15081",
+"moved": 30.61,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10998",
+"sales_order": "MU-SO26-00551",
+"item_code": "FG002295",
+"batch_no": "MUBT-14580",
+"moved": 43.946,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10998",
+"sales_order": "MU-SO26-00551",
+"item_code": "FG002295",
+"batch_no": "MUBT-14581",
+"moved": 26.374,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10998",
+"sales_order": "MU-SO26-00551",
+"item_code": "FG002295",
+"batch_no": "MUBT-14652",
+"moved": 106.625,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-10998",
+"sales_order": "MU-SO26-00551",
+"item_code": "FG002295",
+"batch_no": "MUBT-14653",
+"moved": 7.05,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11007",
+"sales_order": "MU-SO26-00617",
+"item_code": "FG003885",
+"batch_no": "MUBT-15506",
+"moved": 3.63,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11008",
+"sales_order": "MU-SO26-00435",
+"item_code": "FG003120",
+"batch_no": "MUBT-12670",
+"moved": 7.73,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11008",
+"sales_order": "MU-SO26-00435",
+"item_code": "FG003120",
+"batch_no": "MUBT-12671",
+"moved": 9.365,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11008",
+"sales_order": "MU-SO26-00435",
+"item_code": "FG003822",
+"batch_no": "MUBT-14541",
+"moved": 12.085,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11009",
+"sales_order": "MU-SO26-00610",
+"item_code": "FG003126",
+"batch_no": "MUBT-16155",
+"moved": 1.45,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11010",
+"sales_order": "MU-SO26-00438",
+"item_code": "FG003791",
+"batch_no": "MUBT-13572",
+"moved": 0.89,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11010",
+"sales_order": "MU-SO26-00438",
+"item_code": "FG003109",
+"batch_no": "MUBT-13695",
+"moved": 12.15,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11011",
+"sales_order": "MU-SO26-00483",
+"item_code": "FG003787",
+"batch_no": "MUBT-13732",
+"moved": 12.013,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11011",
+"sales_order": "MU-SO26-00483",
+"item_code": "FG003792",
+"batch_no": "MUBT-14531",
+"moved": 15.225,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11011",
+"sales_order": "MU-SO26-00483",
+"item_code": "FG003794",
+"batch_no": "MUBT-15125",
+"moved": 3.032,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11011",
+"sales_order": "MU-SO26-00483",
+"item_code": "FG003791",
+"batch_no": "MUBT-15481",
+"moved": 12.31,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11011",
+"sales_order": "MU-SO26-00483",
+"item_code": "FG003791",
+"batch_no": "MUBT-15519",
+"moved": 1.478,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11011",
+"sales_order": "MU-SO26-00483",
+"item_code": "FG002731",
+"batch_no": "MUBT-16099",
+"moved": 0.164,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11012",
+"sales_order": "MU-SO26-00480",
+"item_code": "FG003787",
+"batch_no": "MUBT-13734",
+"moved": 44.668,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11012",
+"sales_order": "MU-SO26-00480",
+"item_code": "FG002823",
+"batch_no": "MUBT-14229",
+"moved": 9.076,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11012",
+"sales_order": "MU-SO26-00480",
+"item_code": "FG003792",
+"batch_no": "MUBT-14534",
+"moved": 0.221,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11012",
+"sales_order": "MU-SO26-00480",
+"item_code": "FG003791",
+"batch_no": "MUBT-15521",
+"moved": 8.63,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11013",
+"sales_order": "MU-SO26-00447",
+"item_code": "FG003791",
+"batch_no": "MUBT-13469",
+"moved": 1.335,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11013",
+"sales_order": "MU-SO26-00447",
+"item_code": "FG003791",
+"batch_no": "MUBT-13576",
+"moved": 51.65,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11014",
+"sales_order": "MU-SO26-00481",
+"item_code": "FG003794",
+"batch_no": "MUBT-15124",
+"moved": 0.721,
+"to": "For Mill (EXTRA) - MUPL"
+},
+{
+"stock_entry": "MUST26-11015",
+"sales_order": "MU-SO26-00497",
+"item_code": "FG002731",
+"batch_no": "MUBT-14911",
+"moved": 21.685,
+"to": "For Mill (EXTRA) - MUPL"
+}
+],
+"MAD-194": [
+{
+"name": "MUBT-13577",
+"Item": "FG003791",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.949,
+"Bars left": 0
+},
+{
+"name": "MUBT-15131",
+"Item": "FG002268",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.626,
+"Bars left": 0
+},
+{
+"name": "MUBT-15935",
+"Item": "FG000559",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.48,
+"Bars left": 0
+},
+{
+"name": "MUBT-11824",
+"Item": "FG003763",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.3,
+"Bars left": 0
+},
+{
+"name": "MUBT-11821",
+"Item": "FG003768",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.295,
+"Bars left": 0
+},
+{
+"name": "MUBT-15943",
+"Item": "FG000778",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.284,
+"Bars left": 0
+},
+{
+"name": "MUBT-14891",
+"Item": "FG000569",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.233,
+"Bars left": 0
+},
+{
+"name": "MUBT-15660",
+"Item": "FG000241",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.204,
+"Bars left": 0
+},
+{
+"name": "MUBT-14827",
+"Item": "FG000501",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.179,
+"Bars left": 0
+},
+{
+"name": "MUBT-15618",
+"Item": "FG000160",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.155,
+"Bars left": 0
+},
+{
+"name": "MUBT-16565",
+"Item": "FG001320",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.14,
+"Bars left": 0
+},
+{
+"name": "MUBT-15881",
+"Item": "FG001643",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.14,
+"Bars left": 0
+},
+{
+"name": "MUBT-16164",
+"Item": "FG000408",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.14,
+"Bars left": 0
+},
+{
+"name": "MUBT-15096",
+"Item": "FG001386",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.135,
+"Bars left": 0
+},
+{
+"name": "MUBT-14806",
+"Item": "FG000560",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.125,
+"Bars left": 0
+},
+{
+"name": "MUBT-12413",
+"Item": "FG002295",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.125,
+"Bars left": 0
+},
+{
+"name": "MUBT-15795",
+"Item": "FG001681",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.12,
+"Bars left": 0
+},
+{
+"name": "MUBT-15041",
+"Item": "FG001375",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.12,
+"Bars left": 0
+},
+{
+"name": "MUBT-15925",
+"Item": "FG001567",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.115,
+"Bars left": 0
+},
+{
+"name": "MUBT-12290",
+"Item": "FG001225",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.114,
+"Bars left": 0
+},
+{
+"name": "MUBT-15449",
+"Item": "FG001111",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.105,
+"Bars left": 0
+},
+{
+"name": "MUBT-15671",
+"Item": "FG001149",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.1,
+"Bars left": 0
+},
+{
+"name": "MUBT-15349",
+"Item": "FG001014",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.095,
+"Bars left": 0
+},
+{
+"name": "MUBT-15475",
+"Item": "FG002250",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.095,
+"Bars left": 0
+},
+{
+"name": "MUBT-15417",
+"Item": "FG000978",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.09,
+"Bars left": 0
+},
+{
+"name": "MUBT-15440",
+"Item": "FG001063",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.09,
+"Bars left": 0
+},
+{
+"name": "MUBT-15074",
+"Item": "FG001327",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.09,
+"Bars left": 0
+},
+{
+"name": "MUBT-15666",
+"Item": "FG000241",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.08,
+"Bars left": 0
+},
+{
+"name": "MUBT-16353",
+"Item": "FG000902",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.08,
+"Bars left": 0
+},
+{
+"name": "MUBT-13482",
+"Item": "FG000873",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.077,
+"Bars left": 0
+},
+{
+"name": "MUBT-15344",
+"Item": "FG001014",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.07,
+"Bars left": 0
+},
+{
+"name": "MUBT-15873",
+"Item": "FG001586",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.065,
+"Bars left": 0
+},
+{
+"name": "MUBT-16360",
+"Item": "FG000911",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.06,
+"Bars left": 0
+},
+{
+"name": "MUBT-16190",
+"Item": "FG000427",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.06,
+"Bars left": 0
+},
+{
+"name": "MUBT-12016",
+"Item": "FG002268",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.059,
+"Bars left": 0
+},
+{
+"name": "MUBT-16406",
+"Item": "FG000835",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.055,
+"Bars left": 0
+},
+{
+"name": "MUBT-15084",
+"Item": "FG001384",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.055,
+"Bars left": 0
+},
+{
+"name": "MUBT-13767",
+"Item": "FG002776",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.053,
+"Bars left": 0
+},
+{
+"name": "MUBT-15094",
+"Item": "FG001386",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.05,
+"Bars left": 0
+},
+{
+"name": "MUBT-16151",
+"Item": "FG000465",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.045,
+"Bars left": 0
+},
+{
+"name": "MUBT-15667",
+"Item": "FG001147",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.045,
+"Bars left": 0
+},
+{
+"name": "MUBT-15711",
+"Item": "FG001244",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.045,
+"Bars left": 0
+},
+{
+"name": "MUBT-14262",
+"Item": "FG001120",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.045,
+"Bars left": 0
+},
+{
+"name": "MUBT-15345",
+"Item": "FG001014",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.043,
+"Bars left": 0
+},
+{
+"name": "MUBT-15538",
+"Item": "FG000238",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.042,
+"Bars left": 0
+},
+{
+"name": "MUBT-16584",
+"Item": "FG001377",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-16189",
+"Item": "FG000427",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-16346",
+"Item": "FG000902",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-15326",
+"Item": "FG000976",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-15670",
+"Item": "FG001149",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-15542",
+"Item": "FG000236",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-15717",
+"Item": "FG001244",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-15071",
+"Item": "FG001327",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-14210",
+"Item": "FG000987",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-13858",
+"Item": "FG000957",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.04,
+"Bars left": 0
+},
+{
+"name": "MUBT-16178",
+"Item": "FG000417",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.035,
+"Bars left": 0
+},
+{
+"name": "MUBT-16096",
+"Item": "FG000607",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.035,
+"Bars left": 0
+},
+{
+"name": "MUBT-15510",
+"Item": "FG002249",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.035,
+"Bars left": 0
+},
+{
+"name": "MUBT-15100",
+"Item": "FG001441",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.035,
+"Bars left": 0
+},
+{
+"name": "MUBT-15088",
+"Item": "FG001386",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.035,
+"Bars left": 0
+},
+{
+"name": "MUBT-16583",
+"Item": "FG001377",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.03,
+"Bars left": 0
+},
+{
+"name": "MUBT-16251",
+"Item": "FG000730",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.03,
+"Bars left": 0
+},
+{
+"name": "MUBT-15321",
+"Item": "FG000976",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.03,
+"Bars left": 0
+},
+{
+"name": "MUBT-15668",
+"Item": "FG001149",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.03,
+"Bars left": 0
+},
+{
+"name": "MUBT-11800",
+"Item": "FG000957",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.03,
+"Bars left": 0
+},
+{
+"name": "MUBT-15078",
+"Item": "FG001327",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.03,
+"Bars left": 0
+},
+{
+"name": "MUBT-13231",
+"Item": "FG000873",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.03,
+"Bars left": 0
+},
+{
+"name": "MUBT-15073",
+"Item": "FG001327",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.029,
+"Bars left": 0
+},
+{
+"name": "MUBT-16300",
+"Item": "FG000644",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.027,
+"Bars left": 0
+},
+{
+"name": "MUBT-16314",
+"Item": "FG000863",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.025,
+"Bars left": 0
+},
+{
+"name": "MUBT-15396",
+"Item": "FG000959",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.025,
+"Bars left": 0
+},
+{
+"name": "MUBT-15675",
+"Item": "FG001149",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.025,
+"Bars left": 0
+},
+{
+"name": "MUBT-15328",
+"Item": "FG000995",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.025,
+"Bars left": 0
+},
+{
+"name": "MUBT-15662",
+"Item": "FG000241",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.025,
+"Bars left": 0
+},
+{
+"name": "MUBT-16012",
+"Item": "FG000492",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.024,
+"Bars left": 0
+},
+{
+"name": "MUBT-16283",
+"Item": "FG000654",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.023,
+"Bars left": 0
+},
+{
+"name": "MUBT-16552",
+"Item": "FG001301",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-16356",
+"Item": "FG000911",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-15322",
+"Item": "FG000976",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-15426",
+"Item": "FG000987",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-15960",
+"Item": "FG000522",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-14464",
+"Item": "FG000863",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-16320",
+"Item": "FG000864",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-16321",
+"Item": "FG000864",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-15082",
+"Item": "FG001329",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-13755",
+"Item": "FG003603",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.02,
+"Bars left": 0
+},
+{
+"name": "MUBT-15539",
+"Item": "FG000238",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.018,
+"Bars left": 0
+},
+{
+"name": "MUBT-16323",
+"Item": "FG000873",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.018,
+"Bars left": 0
+},
+{
+"name": "MUBT-15709",
+"Item": "FG001225",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.016,
+"Bars left": 0
+},
+{
+"name": "MUBT-15677",
+"Item": "FG001166",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.015,
+"Bars left": 0
+},
+{
+"name": "MUBT-15429",
+"Item": "FG000987",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.015,
+"Bars left": 0
+},
+{
+"name": "MUBT-16287",
+"Item": "FG000655",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.015,
+"Bars left": 0
+},
+{
+"name": "MUBT-15710",
+"Item": "FG001244",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.015,
+"Bars left": 0
+},
+{
+"name": "MUBT-14372",
+"Item": "FG000909",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.015,
+"Bars left": 0
+},
+{
+"name": "MUBT-15085",
+"Item": "FG001384",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.015,
+"Bars left": 0
+},
+{
+"name": "MUBT-16261",
+"Item": "FG000635",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.014,
+"Bars left": 0
+},
+{
+"name": "MUBT-15995",
+"Item": "FG000483",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.012,
+"Bars left": 0
+},
+{
+"name": "MUBT-16396",
+"Item": "FG000873",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.012,
+"Bars left": 0
+},
+{
+"name": "MUBT-15994",
+"Item": "FG000483",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.012,
+"Bars left": 0
+},
+{
+"name": "MUBT-15547",
+"Item": "FG000241",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-15664",
+"Item": "FG000241",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-16126",
+"Item": "FG000446",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-16582",
+"Item": "FG001377",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-16177",
+"Item": "FG000417",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-16193",
+"Item": "FG000427",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-15997",
+"Item": "FG000483",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-15719",
+"Item": "FG001244",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-14378",
+"Item": "FG000911",
+"Warehouse": "Finished Goods - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-15077",
+"Item": "FG001327",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-15098",
+"Item": "FG001441",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-13662",
+"Item": "FG000864",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.01,
+"Bars left": 0
+},
+{
+"name": "MUBT-16262",
+"Item": "FG000635",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.009,
+"Bars left": 0
+},
+{
+"name": "MUBT-16263",
+"Item": "FG000635",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.009,
+"Bars left": 0
+},
+{
+"name": "MUBT-16302",
+"Item": "FG000644",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.009,
+"Bars left": 0
+},
+{
+"name": "MUBT-15106",
+"Item": "FG001453",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.008,
+"Bars left": 0
+},
+{
+"name": "MUBT-15996",
+"Item": "FG000483",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.007,
+"Bars left": 0
+},
+{
+"name": "MUBT-14642",
+"Item": "FG001451",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.007,
+"Bars left": 0
+},
+{
+"name": "MUBT-14643",
+"Item": "FG001453",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.007,
+"Bars left": 0
+},
+{
+"name": "MUBT-11815",
+"Item": "FG001054",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.006,
+"Bars left": 0
+},
+{
+"name": "MUBT-15635",
+"Item": "FG000182",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-15362",
+"Item": "FG001033",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-16394",
+"Item": "FG000872",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-16325",
+"Item": "FG000873",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-15706",
+"Item": "FG001185",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-16163",
+"Item": "FG000408",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-16288",
+"Item": "FG000655",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-15723",
+"Item": "FG001263",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-15712",
+"Item": "FG001244",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-13224",
+"Item": "FG000873",
+"Warehouse": "Finished Goods - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-14905",
+"Item": "FG000605",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-14907",
+"Item": "FG000605",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-15163",
+"Item": "FG002250",
+"Warehouse": "For Mill (EXTRA) - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-14995",
+"Item": "FG003198",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-11784",
+"Item": "FG000902",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.005,
+"Bars left": 0
+},
+{
+"name": "MUBT-15517",
+"Item": "FG002250",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.004,
+"Bars left": 0
+},
+{
+"name": "MUBT-16009",
+"Item": "FG000492",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.003,
+"Bars left": 0
+},
+{
+"name": "MUBT-16303",
+"Item": "FG000644",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.003,
+"Bars left": 0
+},
+{
+"name": "MUBT-15347",
+"Item": "FG001014",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.002,
+"Bars left": 0
+},
+{
+"name": "MUBT-16013",
+"Item": "FG000492",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.002,
+"Bars left": 0
+},
+{
+"name": "MUBT-15998",
+"Item": "FG000483",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.002,
+"Bars left": 0
+},
+{
+"name": "MUBT-16027",
+"Item": "FG000502",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-16277",
+"Item": "FG000654",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-15377",
+"Item": "FG001071",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-16426",
+"Item": "FG003870",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-16238",
+"Item": "FG000693",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-15799",
+"Item": "FG001736",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-16265",
+"Item": "FG000636",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-15953",
+"Item": "FG000521",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-15433",
+"Item": "FG001054",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-15072",
+"Item": "FG001327",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-14312",
+"Item": "FG000691",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-14695",
+"Item": "FG001299",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+},
+{
+"name": "MUBT-14293",
+"Item": "FG000987",
+"Warehouse": "Finished Goods RD - MUPL",
+"Leftover (t)": 0.001,
+"Bars left": 0
+}
+]
+}
