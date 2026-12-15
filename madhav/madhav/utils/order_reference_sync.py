@@ -19,6 +19,13 @@ Each Work Order changed gets a Version, so its activity shows the old and new va
 Sales Order ..." (team feedback 12, 10 Dec 2026, MAD-175: "when we changed the Customer PO
 number although it was properly updated in work order but such change not marked in the work
 order activity details"). The rows are updated in SQL, which writes no Version by itself.
+
+The PO number is also copied onto the rows of Finish Work Orders (Pending Work Orders, po_no)
+and Stock Transfers (Stock Transfer Item, customer_po_no). Those kept the old number after a
+change (team feedback 13, 14 Dec 2026, MAD-175), so they are updated too, drafts and submitted,
+with a Version on each document changed. A Stock Transfer row belongs to the order it was
+filled from: its reservation's order, the hold's order, its Work Order's order, its Purchase
+Receipt line's order, or else the transfer's own Sales Order.
 """
 
 import frappe
@@ -60,7 +67,92 @@ def sync_order_references(sales_order):
 		{"so": sales_order, "done": DONE_STATUSES},
 	)
 	_add_versions(sales_order, history)
+	if po_no:
+		changed["finish_work_order_rows_po"] = _sync_finish_work_orders(sales_order, po_no)
+		changed["stock_transfer_rows_po"] = _sync_stock_transfers(sales_order, po_no)
 	return changed
+
+
+def _sync_finish_work_orders(sales_order, po_no):
+	"""Pending Work Orders rows of the order (by Sales Order or by its Work Orders)."""
+	rows = frappe.db.sql(
+		"""select pwo.name, pwo.parent, pwo.idx, pwo.po_no
+		from `tabPending Work Orders` pwo join `tabFinish Work Order` fwo on fwo.name = pwo.parent
+		where pwo.parenttype = 'Finish Work Order' and fwo.docstatus < 2
+		and ifnull(pwo.po_no, '') != %(po)s
+		and (pwo.sales_order = %(so)s or pwo.work_order in (
+			select name from `tabWork Order` where sales_order = %(so)s))""",
+		{"so": sales_order, "po": po_no},
+		as_dict=True,
+	)
+	return _update_rows("Finish Work Order", "Pending Work Orders", "pending_work_orders", "po_no",
+		rows, po_no, sales_order)
+
+
+def _sync_stock_transfers(sales_order, po_no):
+	"""Stock Transfer Item rows that belong to the order (see the module note)."""
+	customer = frappe.db.get_value("Sales Order", sales_order, "customer")
+	candidates = frappe.db.sql(
+		"""select sti.name, sti.parent, sti.idx, sti.customer_po_no as po_no, sti.batch,
+			sti.source_document_type, sti.source_document_name, st.sales_order as parent_order
+		from `tabStock Transfer Item` sti join `tabStock Transfer` st on st.name = sti.parent
+		where sti.parenttype = 'Stock Transfer' and st.docstatus < 2
+		and ifnull(sti.customer_po_no, '') != %(po)s
+		and (st.sales_order = %(so)s or sti.customer = %(customer)s)""",
+		{"so": sales_order, "po": po_no, "customer": customer},
+		as_dict=True,
+	)
+	rows = [r for r in candidates if _transfer_row_order(r) == sales_order]
+	return _update_rows("Stock Transfer", "Stock Transfer Item", "transfer_item", "customer_po_no",
+		rows, po_no, sales_order)
+
+
+def _transfer_row_order(row):
+	"""The Sales Order a Stock Transfer row took its customer and PO number from."""
+	source_type, source = row.source_document_type, row.source_document_name
+	order = None
+	if source_type == "Stock Reservation Entry" and source:
+		order = frappe.db.get_value("Stock Reservation Entry", source, "voucher_no")
+	elif source_type == "Stock Entry" and source:
+		from madhav.madhav.utils.qc_line import get_pending_hold
+
+		hold = get_pending_hold(source, row.batch)
+		if hold:
+			order = hold.get("sales_order")
+		else:
+			work_order = frappe.db.get_value("Stock Entry", source, "work_order")
+			if work_order:
+				order = frappe.db.get_value("Work Order", work_order, "sales_order")
+	elif source_type == "Purchase Receipt" and source:
+		order = frappe.db.get_value(
+			"Purchase Receipt Item", {"parent": source, "batch_no": row.batch}, "sales_order")
+	return order or row.parent_order
+
+
+def _update_rows(doctype, child_doctype, table_field, field, rows, po_no, sales_order):
+	"""Set the PO number on the rows and leave one Version per document."""
+	by_parent = {}
+	for r in rows:
+		frappe.db.set_value(child_doctype, r.name, field, po_no, update_modified=False)
+		by_parent.setdefault(r.parent, []).append([table_field, r.idx, r.name, [[field, r.po_no, po_no]]])
+	for parent, row_changes in by_parent.items():
+		version = frappe.new_doc("Version")
+		version.ref_doctype = doctype
+		version.docname = parent
+		version.data = frappe.as_json(
+			{
+				"added": [],
+				"changed": [],
+				"removed": [],
+				"row_changed": row_changes,
+				"data_import": None,
+				"updater_reference": {"doctype": "Sales Order", "docname": sales_order,
+					"label": frappe._("via Sales Order {0}").format(sales_order)},
+			},
+			indent=None,
+		)
+		version.insert(ignore_permissions=True)
+	return len(rows)
 
 
 def _work_order_changes(sales_order, po_no):

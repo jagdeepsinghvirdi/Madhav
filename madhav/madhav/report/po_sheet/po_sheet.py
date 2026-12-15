@@ -757,6 +757,46 @@ def order_names(value):
     return [v for v in value if v]
 
 
+def po_numbers(value):
+    """The PO No filter: a list of PO numbers from the multi-select, or typed text.
+
+    The PO Sheet and SO Consolidated Status pick several PO numbers (team feedback
+    13, 14 Dec 2026, MAD-202: multi-select on PO Number, like Sales Order). FG
+    Pending To Roll and saved links still send text, matched as before (contains).
+    Returns (list, None) or (None, text).
+    """
+    if not value:
+        return None, None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text.startswith("["):
+            return None, text
+        value = frappe.parse_json(text)
+    values = [v for v in value if v]
+    return (values or None), None
+
+
+@frappe.whitelist()
+def po_number_options(txt=None):
+    """PO numbers of orders that are not cancelled, for the PO No multi-select."""
+    txt = (txt or "").strip()
+    rows = frappe.get_all(
+        "Sales Order",
+        filters={"docstatus": ["!=", 2], "po_no": ["like", f"%{txt}%"] if txt else ["is", "set"]},
+        fields=["po_no", "customer_name"],
+        order_by="transaction_date desc",
+        limit_page_length=500,
+    )
+    seen, out = set(), []
+    for r in rows:
+        if r.po_no and r.po_no not in seen:
+            seen.add(r.po_no)
+            out.append({"value": r.po_no, "description": r.customer_name or ""})
+        if len(out) >= 50:
+            break
+    return out
+
+
 def get_data(filters):
     filters = filters or {}
 
@@ -782,8 +822,11 @@ def get_data(filters):
             customers = frappe.parse_json(customers)
         so_filters["customer"] = ["in", customers]
 
-    if filters.get("po_no"):
-        so_filters["po_no"] = ["like", f"%{filters.get('po_no')}%"]
+    po_list, po_text = po_numbers(filters.get("po_no"))
+    if po_list:
+        so_filters["po_no"] = ["in", po_list]
+    elif po_text:
+        so_filters["po_no"] = ["like", f"%{po_text}%"]
 
     # Cancelled orders never count (team feedback, 2 Dec 2026: 79 cancelled
     # orders showed their lines, reservations and pending production). Drafts

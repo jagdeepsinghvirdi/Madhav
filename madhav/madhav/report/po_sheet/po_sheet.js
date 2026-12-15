@@ -58,9 +58,13 @@ frappe.query_reports["PO Sheet"] = {
         },
         
         {
+            // Team feedback 13 (14 Dec 2026, MAD-202): several PO numbers, as Sales Order.
             fieldname: "po_no",
             label: __("PO No"),
-            fieldtype: "Data"
+            fieldtype: "MultiSelectList",
+            get_data: function(txt) {
+                return frappe.xcall("madhav.madhav.report.po_sheet.po_sheet.po_number_options", { txt: txt });
+            }
         },
         {
             "fieldname": "show_batch_wise",
