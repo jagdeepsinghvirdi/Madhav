@@ -175,3 +175,28 @@ class TestLinkPastInvoices(FrappeTestCase):
 		self.assertTrue(state["done"])
 		self.assertIn("A", state)
 		self.assertIn("E", state)
+
+
+class TestTrialRun(FrappeTestCase):
+	def test_a_trial_does_not_mark_the_site_done(self):
+		with patch.object(frappe.db, "commit"), patch.object(frappe, "enqueue"), \
+			patch.object(lpi, "candidates", side_effect=lambda invoices=None: lpi.collections.OrderedDict()):
+			state = lpi.run(commit=False, limit=5, only_link=True)
+		frappe.db.rollback()
+		self.assertNotIn("done", state)
+		self.assertEqual(state["trial"], {"limit": 5, "only_link": True})
+		self.assertNotIn("A", state)
+
+
+class TestBatchBelowZero(FrappeTestCase):
+	def test_a_batch_below_zero_in_any_warehouse_is_skipped(self):
+		bad = frappe.db.sql("""select sbe.batch_no from `tabStock Ledger Entry` sle
+			join `tabSerial and Batch Entry` sbe on sbe.parent = sle.serial_and_batch_bundle
+			where sle.is_cancelled = 0 group by sbe.batch_no, sle.warehouse
+			having sum(sign(sle.actual_qty) * abs(sbe.qty)) < -0.000001 limit 1""")
+		if not bad:
+			self.skipTest("no batch below zero on this site")
+		self.assertTrue(lpi.below_zero_somewhere(bad[0][0]))
+		ok = frappe.db.get_value("Batch", {"disabled": 0, "batch_qty": [">", 1]})
+		if ok:
+			self.assertFalse(lpi.below_zero_somewhere(ok))

@@ -162,6 +162,14 @@ def pool(item_code, gstin, first_batch=None):
 	return rows
 
 
+def below_zero_somewhere(batch_no):
+	return bool(frappe.db.sql(
+		"""select 1 from `tabStock Ledger Entry` sle
+		join `tabSerial and Batch Entry` sbe on sbe.parent = sle.serial_and_batch_bundle
+		where sle.is_cancelled = 0 and sbe.batch_no = %s group by sle.warehouse
+		having sum(sign(sle.actual_qty) * abs(sbe.qty)) < -0.000001 limit 1""", batch_no))
+
+
 def allocate(row, taken):
 	"""Take the row's quantity from the oldest free batches. Returns [(batch, warehouse, qty, pieces)].
 	`taken` is what earlier rows of the same (unsaved) note already took: {(item, batch, warehouse): [qty, pieces]}.
@@ -172,6 +180,8 @@ def allocate(row, taken):
 		if need <= steps.EPS:
 			break
 		t_q, t_p = taken.get((row.item_code, b, w), (0.0, 0))
+		if below_zero_somewhere(b):
+			continue  # ERPNext refuses any move of a batch that is below zero in a warehouse (MUBT-14704)
 		n = steps.bars(row.item_code, w, b)
 		if n is not None:
 			n = n - t_p
@@ -344,6 +354,11 @@ def run(commit=True, limit=0, only_link=False):
 				frappe.db.commit()
 				save_state(state)
 	state["after"] = money()
+	if limit:  # a trial (demo): the full run is still to come
+		state["trial"] = {"limit": limit, "only_link": only_link}
+		if commit:
+			save_state(state)
+		return state
 	state["done"] = True
 	state["finished"] = str(now_datetime())
 	if commit:
@@ -366,13 +381,14 @@ def preview():
 
 
 @frappe.whitelist()
-def start():
-	"""Queue the clean-up on the long queue (once). Take a backup first."""
+def start(limit=0, only_link=0):
+	"""Queue the clean-up on the long queue (once). Take a backup first. limit / only_link: a trial on demo
+	(the first `limit` invoices, step B only)."""
 	frappe.only_for("System Manager")
 	if load_state().get("done"):
 		frappe.throw("The clean-up has already run on this site.")
 	frappe.enqueue("madhav.madhav.cleanup.link_past_invoices.run", queue="long", timeout=6 * 3600,
-		job_id=JOB_ID, deduplicate=True)
+		job_id=JOB_ID, deduplicate=True, limit=cint(limit), only_link=bool(cint(only_link)))
 	return "queued"
 
 
