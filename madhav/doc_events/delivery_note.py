@@ -205,6 +205,9 @@ def before_validate(self, method):
     # Re-run on every save (not only insert): Create DN / Duplicate leftovers
     # can carry a FIFO batch_no that is not the reserved batch; clear +
     # rebuild from SRE and stamp custom_sre so WH pin survives validate.
+    # Trading rows (no order): a Batch No ERPNext filled for Qty 1 is cleared when the batch
+    # holds less than the row's Qty, so Submit takes the oldest batches (team feedback 14).
+    clear_short_batch_on_rows_without_order(self)
     populate_missing_batch_bundle(self)
     scale_return_row_pieces(self)
     # Previous flow restored (client Nov 2026): Qty is not rebuilt from
@@ -216,6 +219,39 @@ def before_validate(self, method):
     set_dn_sw_qty(self)
     # Display only: reserved batch's Assorted Length on blank rows.
     _fill_dn_assorted_length_from_reservations(self)
+
+
+def clear_short_batch_on_rows_without_order(doc):
+    """On a draft Delivery Note row with no Sales Order or invoice behind it, a Batch No that holds
+    less than the row's Qty is cleared, with a message. ERPNext fills Batch No when the item is
+    picked (for Qty 1) and keeps it when the Qty is raised, so Submit then failed with
+    'negative stock' on that batch; with Batch No empty ERPNext takes the oldest batches."""
+    if doc.docstatus != 0 or doc.get("is_return"):
+        return
+    from erpnext.stock.doctype.batch.batch import get_batch_qty
+
+    cleared = []
+    for d in doc.get("items") or []:
+        if (
+            not d.get("batch_no")
+            or not d.get("warehouse")
+            or d.get("serial_and_batch_bundle")
+            or d.get("against_sales_order")
+            or d.get("so_detail")
+            or d.get("against_sales_invoice")
+        ):
+            continue
+        need = flt(d.get("stock_qty")) or flt(d.get("qty")) * (flt(d.get("conversion_factor")) or 1)
+        have = flt(get_batch_qty(batch_no=d.batch_no, warehouse=d.warehouse))
+        if have + 1e-6 < need:
+            cleared.append(_("Row {0}: batch {1} holds only {2} of {3}.").format(d.idx, d.batch_no, flt(have, 3), flt(need, 3)))
+            d.batch_no = None
+    if cleared:
+        frappe.msgprint(
+            "<br>".join(cleared) + "<br>" + _("Batch No was cleared on these rows: on Submit the oldest batches are taken."),
+            title=_("Batch cleared"),
+            indicator="orange",
+        )
 
 
 def return_row_pieces(original_pieces, original_qty, return_qty):

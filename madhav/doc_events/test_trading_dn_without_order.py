@@ -298,8 +298,10 @@ class TestTradingDeliveryNoteWithoutOrder(FrappeTestCase):
 			dn.submit()
 
 	def test_typed_batch_cannot_go_below_zero(self):
-		batch, batch_qty = self.batches[0]
-		dn = _hand_made_note(flt(batch_qty + 1, 3), batch_no=batch)
+		# A short typed batch is cleared on Save (TestShortBatchClearedWithoutOrder); more than all
+		# the batches hold together is still refused.
+		batch, _ = self.batches[0]
+		dn = _hand_made_note(flt(sum(q for _, q in self.batches) + 1, 3), batch_no=batch)
 		dn.insert()
 		with self.assertRaises(frappe.ValidationError):
 			dn.submit()
@@ -310,3 +312,51 @@ class TestTradingDeliveryNoteWithoutOrder(FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError) as cm:
 			dn.submit()
 		self.assertIn("Cost Center", str(cm.exception))
+
+
+class TestShortBatchClearedWithoutOrder(FrappeTestCase):
+	"""Demo, 15 Dec 2026: picking the item fills Batch No for Qty 1 (the oldest batch); raising Qty
+	past that batch then failed on Submit with 'negative stock'. The short batch is now cleared on Save."""
+
+	def setUp(self):
+		if not frappe.db.exists("Item", {"name": ITEM, "item_group": "TRADING", "has_batch_no": 1}):
+			self.skipTest(f"{ITEM} not on this site")
+		if not frappe.db.exists("Customer", CUSTOMER):
+			self.skipTest(f"{CUSTOMER} not on this site")
+		self.batches = _batches_oldest_first(ITEM, WAREHOUSE)
+		if len(self.batches) < 2:
+			self.skipTest(f"{ITEM} has fewer than two batches in {WAREHOUSE}")
+		self._no_commit = patch.object(frappe.db, "commit")
+		self._no_commit.start()
+		frappe.local.message_log = []
+
+	def tearDown(self):
+		self._no_commit.stop()
+		frappe.local.message_log = []
+		frappe.db.rollback()
+
+	def test_short_prefilled_batch_is_cleared_and_oldest_batches_taken(self):
+		(first, first_qty), (second, second_qty) = self.batches[:2]
+		take = flt(first_qty + min(1, second_qty / 2), 3)
+		dn = _hand_made_note(take, batch_no=first)
+		dn.insert()
+		self.assertFalse(dn.items[0].batch_no)
+		self.assertIn("Batch cleared", str(frappe.local.message_log))
+		dn.submit()
+		dn.reload()
+		self.assertEqual(_bundle_batches(dn.items[0]), [(first, first_qty), (second, flt(take - first_qty, 3))])
+
+	def test_batch_that_holds_the_qty_is_kept(self):
+		first, first_qty = self.batches[0]
+		dn = _hand_made_note(min(1, first_qty), batch_no=first)
+		dn.insert()
+		self.assertEqual(dn.items[0].batch_no, first)
+
+	def test_order_rows_are_left_alone(self):
+		from madhav.doc_events.delivery_note import clear_short_batch_on_rows_without_order
+
+		first, first_qty = self.batches[0]
+		dn = _hand_made_note(flt(first_qty + 5, 3), batch_no=first)
+		dn.items[0].against_sales_order = "MU-SO-ANY"
+		clear_short_batch_on_rows_without_order(dn)
+		self.assertEqual(dn.items[0].batch_no, first)
