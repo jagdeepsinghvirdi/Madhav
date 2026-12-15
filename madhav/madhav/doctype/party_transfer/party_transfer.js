@@ -192,15 +192,8 @@ function party_transfer_load_lines(frm, auto_pick) {
 			const map = {};
 			const options = [""];
 			lines.forEach((l) => {
-				const pending = Math.max(0, flt(l.stock_qty) - flt(l.delivered_qty) * (flt(l.conversion_factor) || 1));
-				// Stored in a Select (max 140 chars), so keep it short.
-				const label = __("#{0} {1} | pending {2} | reserved {3}{4}", [
-					l.idx,
-					l.item_code,
-					flt(pending, 3),
-					flt(l.stock_reserved_qty, 3),
-					l.length_size ? __(" | len {0}", [l.length_size]) : "",
-				]).slice(0, 140);
+				// Built on the server (order_line_label): line, item code and name, pending, reserved, length.
+				const label = l.label;
 				map[label] = l.name;
 				options.push(label);
 			});

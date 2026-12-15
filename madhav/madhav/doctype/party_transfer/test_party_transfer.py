@@ -157,3 +157,55 @@ class TestRowsWithPieces(unittest.TestCase):
 			patch.object(pt.PartyTransfer, "validate_destination_allowance"):
 			doc.validate()
 		self.assertEqual(len(doc.items), 1)
+
+
+class TestOrderLineLabel(unittest.TestCase):
+	"""Team feedback 14 (15 Dec): the To Order Line picker shows the item name beside the item code."""
+
+	def line(self, **kw):
+		base = frappe._dict(
+			idx=1, item_code="FG001118", item_name="A 150X150X12 HT E410 BR", stock_qty=2.912,
+			delivered_qty=0, conversion_factor=1, stock_reserved_qty=0, length_size=8.25,
+		)
+		base.update(kw)
+		return base
+
+	def test_item_name_beside_code(self):
+		self.assertEqual(
+			pt.order_line_label(self.line()),
+			"#1 FG001118 A 150X150X12 HT E410 BR | pending 2.912 | reserved 0 | len 8.25",
+		)
+
+	def test_pending_after_delivery_and_reserved(self):
+		label = pt.order_line_label(self.line(idx=2, stock_qty=10, delivered_qty=7.882, stock_reserved_qty=0.715, length_size=8))
+		self.assertEqual(label, "#2 FG001118 A 150X150X12 HT E410 BR | pending 2.118 | reserved 0.715 | len 8")
+
+	def test_no_length_no_name(self):
+		self.assertEqual(
+			pt.order_line_label(self.line(item_name="", length_size=0)),
+			"#1 FG001118 | pending 2.912 | reserved 0",
+		)
+		# a name equal to the code is not repeated
+		self.assertEqual(
+			pt.order_line_label(self.line(item_name="FG001118", length_size=0)),
+			"#1 FG001118 | pending 2.912 | reserved 0",
+		)
+
+	def test_long_name_is_shortened_and_label_fits_select(self):
+		label = pt.order_line_label(self.line(item_name="X" * 200, idx=123))
+		self.assertLessEqual(len(label), 140)
+		self.assertIn("X" * 39 + "…", label)
+		self.assertTrue(label.endswith("| len 8.25"))
+
+	def test_get_order_lines_gives_labels(self):
+		so = frappe.db.get_value(
+			"Sales Order Item", {"docstatus": 1, "item_name": ["!=", ""], "length_size": [">", 0]}, "parent"
+		)
+		if not so:
+			self.skipTest("no submitted order line with a length")
+		res = pt.get_order_lines(so)
+		self.assertTrue(res["lines"])
+		for l in res["lines"]:
+			self.assertEqual(l["label"], pt.order_line_label(l))
+			if l.item_name and l.item_name != l.item_code:
+				self.assertIn(l.item_name[:20], l["label"])
