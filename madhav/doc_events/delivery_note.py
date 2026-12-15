@@ -90,6 +90,8 @@ def _on_submit(doc):
     # on every return with a typed Batch No (3 Dec 2026).
     is_return = cint(getattr(doc, "is_return", 0))
     for row in doc.items:
+        if _no_invoice_qty_to_compare(row):
+            continue
         if not is_return and row.invoice_qty != row.qty:
             frappe.msgprint(
                 _(
@@ -110,6 +112,26 @@ def _on_submit(doc):
 
     stamp_bundle_pieces_from_rows(doc)
     sync_batch_master_qty_from_delivery(doc)
+
+
+def _no_invoice_qty_to_compare(row):
+    """A row typed by hand (no Sales Order, no Sales Invoice) with no Invoice Qty
+    and Deliver as Qty off: nothing to compare Qty with.
+
+    Trading goods are delivered this way from "Delivery Note first" (21 Dec
+    2026). Their batch is typed, or filled by ERPNext on Save when one batch
+    holds the Qty, and every such note showed "Invoice qty 0.0 is not equal to
+    Delivery qty" after a good Submit. Rows from an order or an invoice keep
+    the message as before.
+    """
+    return not (
+        flt(row.get("invoice_qty"))
+        or cint(row.get("custom_deliver_as_qty"))
+        or row.get("against_sales_order")
+        or row.get("so_detail")
+        or row.get("against_sales_invoice")
+        or row.get("si_detail")
+    )
 
 
 def stamp_bundle_pieces_from_rows(doc):
