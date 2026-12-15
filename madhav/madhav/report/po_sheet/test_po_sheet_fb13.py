@@ -148,8 +148,8 @@ class TestBatchRows(FrappeTestCase):
 		rows = fb7_rows(bulk, show_batch_wise=1)
 		self.assertEqual([r["batch_no"] for r in rows], ["B-SE-P1"])
 		self.assertEqual(pq(rows[0], "ready_pc", "ready_weight"), (73, 4.935))
-		# The line view is unchanged: it still counts them.
-		self.assertEqual(pq(fb7_rows(bulk)[0], "ready_pc", "ready_weight"), (79, 5.535))
+		# The line view leaves them out too since 16 Dec (they were counted as Ready).
+		self.assertEqual(pq(fb7_rows(bulk)[0], "ready_pc", "ready_weight"), (73, 4.935))
 
 	def test_only_for_mill_rows_is_one_row_without_a_batch(self):
 		bulk = FakeBulk([fb7_line("L1", pieces=6, qty=1.0)],
@@ -255,11 +255,11 @@ class TestRealData(FrappeTestCase):
 
 	def test_every_line_adds_up(self):
 		# Every order on the site: each line of the line view has its batch rows,
-		# whose figures add up to the line's. Ready / QC Accepted / RFD differ by
-		# what the mill made into For Mill (EXTRA) (left out of the batch rows);
-		# QC Accepted / Under Inspection can also differ on a QC line whose stock
-		# was written off from Quality Inspection (the batch rows take each
-		# write-off off its own batch, the line view off the line's accepted).
+		# whose figures add up to the line's. Since 16 Dec neither view counts what
+		# the mill made into For Mill (EXTRA), so Ready adds up too. QC Accepted /
+		# Under Inspection can differ on a QC line whose stock was written off
+		# from Quality Inspection (the batch rows take each write-off off its own
+		# batch, the line view off the line's accepted).
 		if not frappe.db.exists("Sales Order", "MU-SO26-00442"):
 			self.skipTest("needs production data")
 		lines = {r["sales_order_item"]: r for r in po_sheet.get_data(frappe._dict(type=""))}
@@ -270,7 +270,7 @@ class TestRealData(FrappeTestCase):
 		self.assertTrue(any(len(v) > 1 for v in rows.values()))
 		for line, l in lines.items():
 			for f in LINE_FIGURES + ["reserved_pc", "reserved_weight", "qc_rejected_pc", "after_clr_rejected",
-					"dispatch_pcs", "dispatch_weight"]:
+					"dispatch_pcs", "dispatch_weight", "ready_pc", "ready_weight"]:
 				self.assertAlmostEqual(sum(flt(r[f]) for r in rows[line]), flt(l[f]), 3, (l["sales_order"], line, f))
 			self.assertTrue(all(r[f] is None for r in rows[line][1:] for f in LINE_FIGURES), line)
 			self.assertLessEqual(sum(flt(r["ready_weight"]) for r in rows[line]), flt(l["ready_weight"]) + 0.001, line)

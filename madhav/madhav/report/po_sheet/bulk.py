@@ -131,7 +131,7 @@ class PoSheetBulk:
 				{"docstatus": 1, "item": ["in", list(items) or [""]]},
 				["name", "ready_pieces", "ready_qty", "sales_order", "item", "item_name", "length_size",
 					"pieces", "qty", "target_warehouse", "stock_entry_reference", "work_order", "variation",
-					"old_sales_order", "calculated_qty", "deliver_as_qty", "make_it_unplanned"],
+					"old_sales_order", "calculated_qty", "deliver_as_qty", "make_it_unplanned", "old_work_order"],
 				order_by="`tabPending Work Orders`.`modified` DESC",
 				or_in_fields=["sales_order", "old_sales_order"]):
 			r.ready_qty = posted_ready_qty(r)
@@ -140,6 +140,11 @@ class PoSheetBulk:
 					seen[(so, r.item)].add(r.name)
 					self._pwo[(so, r.item)].append(r)
 		pwo_rows = [r for rows in self._pwo.values() for r in rows]
+		# An unplanned row's Old Work Order (the order's own, which names the
+		# line) when it is not among the order's submitted Work Orders above.
+		old_wos = {r.old_work_order for r in pwo_rows if r.get("old_work_order")} - set(self._work_order_line)
+		for r in _get_all("Work Order", "name", old_wos, None, ["name", "sales_order", "sales_order_item"]):
+			self._work_order_line[r.name] = (r.sales_order, r.sales_order_item)
 
 		# Manufacture Stock Entries per Work Order.
 		wo_names = {r.name for rows in self._work_orders.values() for r in rows}
