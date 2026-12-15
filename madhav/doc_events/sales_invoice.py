@@ -8,9 +8,9 @@ Since June, 37 Rolling scrap invoices (372 t) were made without Update Stock and
 a Delivery Note, so Scrap RD kept growing in the ERP (1,519 t against about 28 t in the yard).
 Every other scrap invoice already used Update Stock from its unit's scrap warehouse.
 
-A direct invoice while a Delivery Note of the same customer and item waits to be billed is
-refused (audit 12 Dec 2026, gap 1), and a stock credit note keeps the link to the invoice it
-corrects (gap 7); Finance Head may go ahead.
+A direct invoice while a Delivery Note of the same customer, item and length waits to be billed
+is refused (audit 12 Dec 2026, gap 1; the length since MAD-209, 15 Dec), and a stock credit note
+keeps the link to the invoice it corrects (gap 7); Finance Head may go ahead.
 """
 
 import re
@@ -94,23 +94,54 @@ def scrap_takes_stock(doc, method=None):
 
 NOTE_WINDOW_DAYS = 7
 OVERRIDE_ROLE = "Finance Head"  # the role that may change a locked order rate
+LENGTH_PRECISION = 3
+
+
+def _length(value):
+	"""A length in metres, to 3 decimals (the precision of the Length Size fields)."""
+	return flt(value, LENGTH_PRECISION)
+
+
+def _same_product_line(row, note_row):
+	"""Is the note row the same product line as the invoice row typed without a note?
+
+	MAD-209 (team, 14 Dec 2026): FG002776 at 6.200 m is not FG002776 at 5.620 m.
+	* Same item, and the same length to 3 decimals: the invoice's Length Size against the
+	  note row's Length Size or its order line's length (Length Size SO). When either side
+	  has no length, the lengths can't tell the lines apart, so the item alone decides (as before).
+	* When both rows have a Sales Order line, it must be the same line."""
+	if row.item_code != note_row.item_code:
+		return False
+	if row.get("so_detail") and note_row.so_detail and row.so_detail != note_row.so_detail:
+		return False
+	length = _length(row.get("length_size"))
+	note_lengths = {_length(note_row.length_size), _length(note_row.length_sizeso)} - {0}
+	if not length or not note_lengths:
+		return True
+	return length in note_lengths
+
+
+def _row_label(item_code, length):
+	return "{0} ({1:.3f} m)".format(item_code, length) if length else item_code
 
 
 def notes_waiting_to_be_billed(doc):
 	"""Submitted Delivery Notes of the invoice's customer, not Closed and not fully billed,
-	posted within 7 days of the invoice, that have an item of a direct row of this invoice
-	(a row without a Delivery Note) still unbilled. Notes this invoice already bills are left out.
-	Returns [{name, posting_date, items, closed_orders}]."""
+	posted within 7 days of the invoice, that have a row still unbilled for the same product line
+	as a direct row of this invoice (a row without a Delivery Note): same item and length, and the
+	same order line when both have one (see _same_product_line). Notes this invoice already bills
+	are left out. Returns [{name, posting_date, items, closed_orders}]; items are labels such as
+	"FG002776 (5.620 m)"."""
 	if doc.get("is_return") or not doc.get("customer"):
 		return []
-	direct = {d.item_code for d in doc.get("items") or [] if d.item_code and not d.get("delivery_note")}
+	direct = [d for d in doc.get("items") or [] if d.item_code and not d.get("delivery_note")]
 	if not direct:
 		return []
 	billed_here = {d.delivery_note for d in doc.get("items") or [] if d.get("delivery_note")}
 	posting_date = getdate(doc.get("posting_date") or nowdate())
 	rows = frappe.db.sql(
-		"""select dn.name, dn.posting_date, dni.item_code,
-			if(so.status = 'Closed', so.name, null) as closed_order
+		"""select dn.name, dn.posting_date, dni.item_code, dni.length_size, dni.length_sizeso,
+			dni.so_detail, if(so.status = 'Closed', so.name, null) as closed_order
 		from `tabDelivery Note` dn
 		join `tabDelivery Note Item` dni on dni.parent = dn.name
 		left join `tabSales Order` so on so.name = dni.against_sales_order
@@ -120,33 +151,34 @@ def notes_waiting_to_be_billed(doc):
 			and dn.posting_date between %(from_date)s and %(to_date)s
 			and dni.item_code in %(items)s
 			and (dni.amount = 0 or dni.billed_amt < dni.amount - 0.01)
-		order by dn.posting_date, dn.name""",
+		order by dn.posting_date, dn.name, dni.idx""",
 		{
 			"customer": doc.customer,
 			"company": doc.company,
 			"from_date": add_days(posting_date, -NOTE_WINDOW_DAYS),
 			"to_date": add_days(posting_date, NOTE_WINDOW_DAYS),
-			"items": tuple(direct),
+			"items": tuple({d.item_code for d in direct}),
 		},
 		as_dict=True,
 	)
 	notes = {}
 	for r in rows:
-		if r.name in billed_here:
+		if r.name in billed_here or not any(_same_product_line(d, r) for d in direct):
 			continue
 		note = notes.setdefault(
 			r.name, frappe._dict(name=r.name, posting_date=r.posting_date, items=[], closed_orders=[])
 		)
-		if r.item_code not in note["items"]:
-			note["items"].append(r.item_code)
+		label = _row_label(r.item_code, _length(r.length_size) or _length(r.length_sizeso))
+		if label not in note["items"]:
+			note["items"].append(label)
 		if r.closed_order and r.closed_order not in note["closed_orders"]:
 			note["closed_orders"].append(r.closed_order)
 	return list(notes.values())
 
 
 def refuse_direct_invoice_when_note_waits(doc, method=None):
-	"""Sales Invoice validate: a row typed without a Delivery Note, for an item the customer has
-	on a Delivery Note still waiting to be billed, is refused. Billing it directly leaves the note
+	"""Sales Invoice validate: a row typed without a Delivery Note, for an item and length the
+	customer has on a Delivery Note still waiting to be billed, is refused. Billing it directly leaves the note
 	"To Bill" for ever and its stock in the ERP (MAD-051). Finance Head may go ahead."""
 	if doc.docstatus != 0:
 		return
@@ -160,7 +192,7 @@ def refuse_direct_invoice_when_note_waits(doc, method=None):
 		for n in notes
 	)
 	message = _(
-		"{0} has a Delivery Note waiting to be billed for the same item:<ul>{1}</ul>"
+		"{0} has a Delivery Note waiting to be billed for the same item and length:<ul>{1}</ul>"
 		"Make the invoice from the note: open the Delivery Note, then <b>Create &gt; Sales Invoice</b>. "
 		"An invoice typed separately leaves the note To Bill and its stock in the ERP."
 	).format(frappe.bold(doc.customer), lines)
