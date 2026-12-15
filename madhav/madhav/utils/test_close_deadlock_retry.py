@@ -28,11 +28,17 @@ def _deadlock_once(real):
 
 
 def _open_order_with_reservations():
+	# Not an order with a reservation delivered in full but left "Partially
+	# Delivered" (3 on live, 12 Dec 2026, e.g. MAT-SRE-2026-04335 of
+	# MU-SO26-00574): Close has nothing to release on it, so it stays listed.
 	return frappe.db.sql(
 		"""select so.name from `tabSales Order` so
 		where so.docstatus = 1 and so.status = 'To Deliver and Bill'
 			and (select count(*) from `tabStock Reservation Entry` sre where sre.voucher_no = so.name
 				and sre.docstatus = 1 and sre.status not in ('Delivered', 'Cancelled')) > 1
+			and not exists (select 1 from `tabStock Reservation Entry` sre where sre.voucher_no = so.name
+				and sre.docstatus = 1 and sre.status not in ('Delivered', 'Cancelled')
+				and sre.delivered_qty >= sre.reserved_qty)
 		order by so.modified desc limit 1""",
 		pluck=True,
 	)

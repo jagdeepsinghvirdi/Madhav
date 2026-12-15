@@ -10,19 +10,20 @@ from frappe.utils import flt, cint
 # bars for a 5.62 m line).
 #
 # Team feedback 11 (8 Dec 2026), 1.3 / MAD-181: lines with an assorted length
-# (F/L 10-12 m, T/L 5-7 m, madhav.madhav.utils.assorted_length) take nothing
-# by themselves: the list opens with the batches inside the range only and the
-# user ticks them (``pick_only``). Before, they took any length, oldest first
-# (MU-SO26-00671, F/L: a 3.555 m batch was reserved).
+# (F/L, T/L, madhav.madhav.utils.assorted_length) take nothing by themselves:
+# the list opens and the user ticks the batches (``pick_only``). Before, they
+# took any length, oldest first (MU-SO26-00671, F/L: a 3.555 m batch was
+# reserved). Team feedback 12 (10 Dec 2026), MAD-181: no 10-12 / 5-7 m range;
+# every free batch of the item is listed.
 EXACT_LENGTH_TOLERANCE = 0.005
 
 
 def _get_batch_constraints(voucher_type, voucher_detail_no, item_code=None,from_voucher_type=None):
     """Length rule of a Sales Order line for automatic batch picking.
 
-    ``min_length`` / ``max_length``: the exact ordered length (± 5 mm); on
-    an F/L / T/L line its range, with ``pick_only`` (nothing taken by itself,
-    only the batches the user ticks) and ``assorted`` (F/L or T/L).
+    ``min_length`` / ``max_length``: the exact ordered length (± 5 mm). An
+    F/L / T/L line has none, but ``pick_only`` (nothing taken by itself, only
+    the batches the user ticks, any length) and ``assorted`` (F/L or T/L).
     ``picked_batches``: {batch_no: qty} the user ticked in the Reserve dialog
     (frappe.flags.stock_reservation_item_ranges); nothing else is taken.
     """
@@ -47,13 +48,10 @@ def _get_batch_constraints(voucher_type, voucher_detail_no, item_code=None,from_
     flag_data = flag_ranges.get(voucher_detail_no) or {}
     constraints["picked_batches"] = dict(flag_data.get("picked_batches") or {})
 
-    from madhav.madhav.utils.assorted_length import assorted_range
+    from madhav.madhav.utils.assorted_length import is_assorted
 
-    bounds = assorted_range(line.get("assorted_length"))
-    if bounds:
+    if is_assorted(line.get("assorted_length")):
         constraints.update({
-            "min_length": bounds[0],
-            "max_length": bounds[1],
             "pick_only": 1,
             "assorted": line.get("assorted_length").strip().upper(),
         })
@@ -200,22 +198,12 @@ def get_reservation_plan(item_code, warehouse, min_length=None, max_length=None,
     Batches with no whole bar free ("crumbs", e.g. 0.002 t left on an empty
     batch) are never offered or taken (team feedback 9, point 1).
 
-    ``pick_only`` (F/L / T/L line, min/max its range; team feedback 11, 1.3):
-    nothing is taken by itself, ``outside`` is the batches inside the range
-    and the rest are left out (``rejected``, by batch).
+    ``pick_only`` (F/L / T/L line; team feedback 11, 1.3 and 12): nothing is
+    taken by itself and ``outside`` is every free batch, any length.
     """
     free = _free_batch_qty(item_code, warehouse)
-    rejected = {}
     if pick_only:
-        from madhav.madhav.utils.assorted_length import length_in_bounds
-
-        rows, _none = _split_batches_by_window(list(free))
-        outside, rejected = [], {}
-        for r in rows:
-            if length_in_bounds(r.length, (min_length, max_length)):
-                outside.append(r)
-            else:
-                rejected[r.batch_no] = r
+        outside, _none = _split_batches_by_window(list(free))
         inside = []
     else:
         inside, outside = _split_batches_by_window(list(free), min_length, max_length)
@@ -233,7 +221,6 @@ def get_reservation_plan(item_code, warehouse, min_length=None, max_length=None,
         inside_qty=sum(r.qty for r in kept_inside),
         outside_qty=sum(r.qty for r in kept_outside),
         pick_only=1 if pick_only else 0,
-        rejected=rejected,
     )
 
 
@@ -241,9 +228,9 @@ def picked_qty_by_batch(plan, picked, sales_order_item=None):
     """{batch_no: qty} of the ticked batches, checked against the plan.
 
     ``picked``: rows ``{batch_no, pieces}`` (or ``qty``) from the dialog. Only
-    free batches at other lengths can be ticked (on an F/L / T/L line, only
-    those inside its range); pieces give whole bars at the batch's own weight
-    per bar, all pieces the whole free qty."""
+    free batches at other lengths can be ticked (on an F/L / T/L line, any
+    free batch); pieces give whole bars at the batch's own weight per bar,
+    all pieces the whole free qty."""
     from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
         qty_for_pieces,
     )
@@ -253,10 +240,6 @@ def picked_qty_by_batch(plan, picked, sales_order_item=None):
     for p in picked or []:
         p = frappe._dict(p)
         row = offered.get(p.batch_no)
-        if not row and plan.get("pick_only") and sales_order_item:
-            from madhav.madhav.utils.assorted_length import throw_if_out_of_range
-
-            throw_if_out_of_range(sales_order_item, batch_no=p.batch_no)
         if not row:
             frappe.throw(
                 _("Batch {0} can't be reserved here: it is not free stock of this item at another length.").format(
@@ -446,6 +429,9 @@ def _build_stock_reservation_summary(prep_items, filtered_out, reservation_resul
                 "No Eligible Batches": '<span class="badge badge-danger">{0}</span>'.format(
                     _("Failed")
                 ),
+                "Sent to QC": '<span class="badge badge-info">{0}</span>'.format(
+                    _("Sent to Quality Inspection")
+                ),
             }.get(r.status, r.status)
 
             rows += (
@@ -529,7 +515,7 @@ def auto_reserve_serial_and_batch(self, based_on=None):
 
     Takes the batches of the exact ordered length, oldest first, then only
     the batches the user ticked in the Reserve dialog, each up to the qty
-    ticked (on an F/L / T/L line only the ticked batches, inside its range).
+    ticked (on an F/L / T/L line only the ticked batches, any length).
     Batches with no whole bar free are never taken (team feedback 9, point 1).
     """
     import erpnext.stock.doctype.serial_and_batch_bundle.serial_and_batch_bundle as _sabb
@@ -538,8 +524,13 @@ def auto_reserve_serial_and_batch(self, based_on=None):
         self.voucher_type, self.voucher_detail_no, self.item_code ,self.from_voucher_type
     )
 
-    # No length rule on this item — run original unchanged
-    if constraints.get("min_length") is None and constraints.get("max_length") is None:
+    # No length rule on this item — run original unchanged (an F/L / T/L
+    # line has no length rule but takes only the ticked batches).
+    if (
+        constraints.get("min_length") is None
+        and constraints.get("max_length") is None
+        and not cint(constraints.get("pick_only"))
+    ):
         _ORIGINAL_AUTO_RESERVE_SERIAL_AND_BATCH(self, based_on=based_on)
         _update_sb_entries_custom_fields(self)
         return
@@ -722,9 +713,11 @@ def create_stock_reservation_entries_for_so_items(
             from_voucher_type=from_voucher_type,
             notify=notify,
         )
-    from madhav.madhav.utils.qc_line import reserve_button_refusal
+    from madhav.madhav.utils.qc_line import line_quality_required
 
     items_details = list(items_details or [])
+    qc_rows = []  # team feedback 12: QC lines go to Quality Inspection
+    qc_untick = []  # on submit: QC lines left out of ERPNext's own call
     frappe.flags.stock_reservation_item_ranges = {}
     frappe.flags.stock_reservation_results = []  # collected by auto_reserve_serial_and_batch
 
@@ -739,13 +732,18 @@ def create_stock_reservation_entries_for_so_items(
                 so_item = frappe.get_doc(
                     "Sales Order Item", row.get("sales_order_item")
                 )
-                # MAD-147: a line with Quality Required is reserved by the
-                # Batch Wise Reservation Tool, which sends it to QC first.
-                refusal = reserve_button_refusal(so_item)
-                if refusal:
-                    filtered_out_items.append({"item_code": so_item.item_code, "message": refusal})
-                    continue
                 warehouse = row.get("warehouse") or so_item.warehouse
+                # Team feedback 12 (MAD-147 / MAD-205): a line with Quality
+                # Required is picked as below, then sent to QC instead of
+                # reserved (_send_qc_rows_to_qc). It may take only what the
+                # line still needs past what is already held in QC for it.
+                qc_open = None
+                if line_quality_required(so_item.name, so_item.parent):
+                    qc_open, refusal = _qc_line_open_qty(so_item, warehouse)
+                    if refusal:
+                        filtered_out_items.append({"item_code": so_item.item_code, "message": refusal})
+                        continue
+                    row["_qc"] = 1
                 has_batch_no = frappe.get_cached_value(
                     "Item", so_item.item_code, "has_batch_no"
                 )
@@ -753,7 +751,7 @@ def create_stock_reservation_entries_for_so_items(
                 # Team feedback 9, point 1: the line's own length rule (exact
                 # length); other lengths only as the batches the user ticked
                 # (picked_batches on the row). F/L / T/L: only the ticked
-                # batches, inside the range (team feedback 11, 1.3).
+                # batches, any length (team feedback 11, 1.3 and 12).
                 frappe.flags.stock_reservation_item_ranges[so_item.name] = {"picked_batches": {}}
 
                 constraints = _get_batch_constraints(
@@ -777,6 +775,8 @@ def create_stock_reservation_entries_for_so_items(
                         or 1
                     )
                     requested_qty = flt(row.get("qty_to_reserve")) * conversion_factor
+                    if qc_open is not None:
+                        requested_qty = min(requested_qty, qc_open)
                     picked_qty = sum(picked.values())
                     exact_taken = min(plan.inside_qty, requested_qty)
                     if picked_qty > requested_qty - exact_taken + QTY_EPSILON and plan.pick_only:
@@ -852,6 +852,10 @@ def create_stock_reservation_entries_for_so_items(
                         }
                     )
 
+                elif qc_open is not None:
+                    conversion_factor = flt(row.get("conversion_factor")) or flt(so_item.conversion_factor) or 1
+                    row.qty_to_reserve = min(flt(row.get("qty_to_reserve")), qc_open / conversion_factor)
+
                 updated_items_details.append(row)
 
             # Show success message if items were successfully prepared
@@ -887,14 +891,6 @@ def create_stock_reservation_entries_for_so_items(
             for so_item in sales_order.get("items") or []:
                 if not so_item.get("reserve_stock"):
                     continue
-                # MAD-147: not on a QC line (see reserve_button_refusal). Only
-                # this call skips it: the line's Reserve Stock tick is kept.
-                refusal = reserve_button_refusal(so_item)
-                if refusal:
-                    so_item.reserve_stock = 0
-                    if notify:
-                        frappe.msgprint(refusal, title=_("Stock Reservation"), indicator="orange")
-                    continue
 
                 has_batch_no = frappe.get_cached_value(
                     "Item", so_item.item_code, "has_batch_no"
@@ -907,17 +903,50 @@ def create_stock_reservation_entries_for_so_items(
                         so_item.item_code, so_item.warehouse, constraints
                     )
 
+                # Team feedback 12: a QC line is sent to QC (see the dialog
+                # path). Only this call skips it here; the tick is kept.
+                if line_quality_required(so_item.name, so_item.parent):
+                    qc_open, refusal = _qc_line_open_qty(so_item, so_item.warehouse)
+                    so_item.reserve_stock = 0
+                    qc_untick.append(so_item)
+                    if refusal:
+                        if notify:
+                            frappe.msgprint(refusal, title=_("Stock Reservation"), indicator="orange")
+                        continue
+                    qty = qc_open
+                    if has_batch_no:
+                        qty = min(qty, flt(so_item.qty_to_reserve))
+                    if qty > QTY_EPSILON:
+                        qc_rows.append(frappe._dict(
+                            sales_order_item=so_item.name,
+                            warehouse=so_item.warehouse,
+                            conversion_factor=flt(so_item.conversion_factor) or 1,
+                            qty_to_reserve=qty / (flt(so_item.conversion_factor) or 1),
+                            reserve_stock=1,
+                        ))
+
 
         for row in items_details:
             row["reserve_stock"] = 1
 
-        # Call the original function
-        result = _ORIGINAL_CREATE_STOCK_RESERVATION_ENTRIES_FOR_SO_ITEMS(
-            sales_order=sales_order,
-            items_details=items_details or None,
-            from_voucher_type=from_voucher_type,
-            notify=notify,
-        )
+        dialog = bool(items_details)
+        if dialog:
+            qc_rows = [row for row in items_details if row.get("_qc")]
+            items_details = [row for row in items_details if not row.get("_qc")]
+
+        # Call the original function (lines without QC; on submit, every
+        # ticked line but the QC ones)
+        result = None
+        if items_details or not dialog:
+            result = _ORIGINAL_CREATE_STOCK_RESERVATION_ENTRIES_FOR_SO_ITEMS(
+                sales_order=sales_order,
+                items_details=items_details or None,
+                from_voucher_type=from_voucher_type,
+                notify=notify,
+            )
+        for so_item in qc_untick:
+            so_item.reserve_stock = 1
+        sent = _send_qc_rows_to_qc(sales_order, qc_rows, from_voucher_type) if qc_rows else None
 
         # Show final consolidated message after reservation
         if notify:
@@ -935,6 +964,8 @@ def create_stock_reservation_entries_for_so_items(
                         title=_("Stock Reservation Summary"),
                         indicator="green",
                     )
+            if sent:
+                _qc_sent_message(sales_order, sent)
 
         return result
 
@@ -946,24 +977,127 @@ def create_stock_reservation_entries_for_so_items(
 
 
 # ---------------------------------------------------------------------------
+# Team feedback 12 (10 Dec 2026, MAD-147 / MAD-205): Reserve on a QC line
+# sends the stock to Quality Inspection; it is reserved when QC accepts it.
+# ---------------------------------------------------------------------------
+
+def _qc_line_open_qty(so_item, warehouse):
+    """(stock qty a QC line may still send to QC, refusal or None).
+
+    What ERPNext would still reserve on the line, less what is already held
+    in QC for it and not reserved yet (MAD-134): Reserve counts only
+    reservations, so a second Reserve would send the same need again."""
+    from erpnext.selling.doctype.sales_order.sales_order import get_unreserved_qty
+    from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+        get_sre_reserved_qty_details_for_voucher,
+    )
+
+    from madhav.madhav.utils.qc_line import held_qty, reserve_from_qc_warehouse_refusal
+
+    refusal = reserve_from_qc_warehouse_refusal(so_item, warehouse)
+    if refusal:
+        return 0.0, refusal
+    reserved = get_sre_reserved_qty_details_for_voucher("Sales Order", so_item.parent)
+    held = held_qty(sales_order_item=so_item.name)
+    open_qty = flt(get_unreserved_qty(so_item, reserved) - held, 6)
+    if open_qty <= QTY_EPSILON:
+        return 0.0, _(
+            "Row #{0}: {1} is already reserved or Under Inspection for this line ({2} in Quality Inspection)."
+        ).format(so_item.idx, frappe.bold(so_item.item_code), flt(held, 3))
+    return open_qty, None
+
+
+def _picks_without_reserving(sales_order, rows, from_voucher_type=None):
+    """The batches Reserve would reserve for ``rows``, without reserving.
+
+    ERPNext's Reserve (with Madhav's length rules and ticked batches) runs
+    inside a savepoint; the batches it put on each new reservation are read,
+    then everything it wrote is rolled back."""
+    lines = list({r.get("sales_order_item") for r in rows})
+    filters = {"voucher_type": "Sales Order", "voucher_no": sales_order.name, "voucher_detail_no": ["in", lines]}
+    before = set(frappe.get_all("Stock Reservation Entry", filters=filters, pluck="name"))
+    save_point = "madhav_reserve_to_qc"
+    frappe.db.savepoint(save_point)
+    picks = []
+    try:
+        _ORIGINAL_CREATE_STOCK_RESERVATION_ENTRIES_FOR_SO_ITEMS(
+            sales_order=sales_order,
+            items_details=[dict(r) for r in rows],
+            from_voucher_type=from_voucher_type,
+            notify=False,
+        )
+        for name in frappe.get_all(
+            "Stock Reservation Entry", filters=dict(filters, docstatus=1), pluck="name", order_by="creation"
+        ):
+            if name in before:
+                continue
+            sre = frappe.get_doc("Stock Reservation Entry", name)
+            entries = [e for e in sre.get("sb_entries") or [] if flt(e.qty) > 0]
+            for e in entries or [None]:
+                picks.append(frappe._dict(
+                    sales_order_item=sre.voucher_detail_no,
+                    item_code=sre.item_code,
+                    batch_no=e.batch_no if e else None,
+                    qty=flt(e.qty if e else sre.reserved_qty, 3),
+                    pieces=cint(e.get("pieces")) if e else 0,
+                    length=flt(e.get("length")) if e else 0,
+                    section_weight=flt(e.get("section_weight")) if e else 0,
+                    warehouse=(e.warehouse if e else None) or sre.warehouse,
+                ))
+    finally:
+        frappe.db.rollback(save_point=save_point)
+    return picks
+
+
+def _send_qc_rows_to_qc(sales_order, rows, from_voucher_type=None):
+    """QC lines of a Reserve: pick as Reserve does, then send to QC."""
+    from madhav.madhav.utils.qc_line import send_reserve_to_qc
+
+    results = frappe.flags.setdefault("stock_reservation_results", [])
+    start = len(results)
+    picks = _picks_without_reserving(sales_order, rows, from_voucher_type)
+    for r in results[start:]:
+        if r.get("status") == "Reserved":
+            r.status = "Sent to QC"
+    if not picks:
+        return None
+    return send_reserve_to_qc(sales_order, picks)
+
+
+def _qc_sent_message(sales_order, sent):
+    idx = {d.name: d.idx for d in sales_order.get("items") or []}
+    lines = []
+    for r in sent.rows:
+        lines.append(
+            _("Row #{0}: {1}: {2} t ({3} pcs) sent to {4}.").format(
+                idx.get(r.sales_order_item, ""), frappe.bold(r.item_code), flt(r.qty, 3), cint(r.pieces), r.warehouse
+            )
+        )
+    lines.extend(sent.warnings or [])
+    text = "<br>".join(lines)
+    text += "<br><br>" + _(
+        "These lines have Quality Required, so the stock is not reserved yet: it is reserved for the order "
+        "when a Stock Transfer accepts it to Finished Goods, and freed if QC rejects it."
+    )
+    text += "<br>" + _("Moved by {0}, made by {1}. To take it back, cancel {1}.").format(
+        ", ".join(frappe.utils.get_link_to_form("Stock Entry", m) for m in sent.moves) or "-",
+        frappe.utils.get_link_to_form("Batch Wise Reservation Tool", sent.tool),
+    )
+    frappe.msgprint(text, title=_("Sent to Quality Inspection"), indicator="blue")
+
+
+# ---------------------------------------------------------------------------
 # Team feedback 7 Q2 (3 Dec 2026): ask before reserving other lengths
 # ---------------------------------------------------------------------------
 
 QTY_EPSILON = 0.0005
 
 
-def _assorted_range_text(constraints):
-    from madhav.madhav.utils.assorted_length import range_text
-
-    return range_text(constraints.get("assorted"))
-
-
 def _assorted_nothing_ticked(so_item, constraints, plan):
     """Skipped-row reason on an F/L / T/L line (team feedback 11, 1.3)."""
     if not plan.outside:
-        return _("Row #{0}: No free stock of Item {1} inside {2} ({3}).").format(
-            so_item.idx, frappe.bold(so_item.item_code), constraints.get("assorted"),
-            _assorted_range_text(constraints),
+        return _("Row #{0}: No free stock of Item {1}.").format(
+            so_item.idx, frappe.bold(so_item.item_code)
         )
     return _(
         "Row #{0}: Item {1} is {2}: nothing is reserved by itself. Tick the batches in the list."
@@ -981,7 +1115,7 @@ def preview_reservation_rows(sales_order, items_details):
     ``needs_pick`` open the tick list.
 
     Team feedback 11, 1.3: an F/L / T/L row takes nothing by itself; the list
-    opens straight away with the batches inside its range only.
+    opens straight away with every free batch (no range, team feedback 12).
     """
     out = []
     for row in items_details or []:
@@ -995,15 +1129,19 @@ def preview_reservation_rows(sales_order, items_details):
             )
         if not frappe.get_cached_value("Item", so_item.item_code, "has_batch_no"):
             continue
-        # MAD-147: Reserve refuses a QC line; no tick list for it.
-        from madhav.madhav.utils.qc_line import reserve_button_refusal
+        # Team feedback 12: a QC line is sent to QC, for what the line still
+        # needs past what is held in QC for it; none from a QC warehouse.
+        from madhav.madhav.utils.qc_line import line_quality_required
 
-        if reserve_button_refusal(so_item):
-            continue
+        qc_open = None
+        if line_quality_required(so_item.name, so_item.parent):
+            qc_open, refusal = _qc_line_open_qty(so_item, row.get("warehouse") or so_item.warehouse)
+            if refusal:
+                continue
 
         constraints = _get_batch_constraints("Sales Order", so_item.name, so_item.item_code)
         pick_only = cint(constraints.get("pick_only"))
-        if constraints.get("min_length") is None:
+        if constraints.get("min_length") is None and not pick_only:
             continue  # line without a length: ERPNext picks as before
 
         warehouse = row.get("warehouse") or so_item.warehouse
@@ -1011,6 +1149,8 @@ def preview_reservation_rows(sales_order, items_details):
             flt(row.get("conversion_factor")) or flt(so_item.conversion_factor) or 1
         )
         requested = flt(row.get("qty_to_reserve")) * conversion_factor
+        if qc_open is not None:
+            requested = min(requested, qc_open)
 
         plan = get_reservation_plan(
             so_item.item_code,
@@ -1049,7 +1189,6 @@ def preview_reservation_rows(sales_order, items_details):
                 length_size=flt(so_item.length_size),
                 assorted_length=so_item.get("assorted_length") or None,
                 pick_only=pick_only,
-                range_text=_assorted_range_text(constraints) if pick_only else None,
                 stock_uom=so_item.stock_uom,
                 requested_qty=flt(requested, 3),
                 inside_qty=flt(min(plan.inside_qty, requested), 3),

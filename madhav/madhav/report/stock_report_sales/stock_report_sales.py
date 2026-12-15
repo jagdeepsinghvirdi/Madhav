@@ -113,12 +113,13 @@ def open_reservations(batches):
 	return out
 
 
-def made_for_orders(batches):
+def made_for_orders(batches, include_closed=False):
 	"""{batch_no: (sales_order, order line or None)} for batches made for an order.
 
 	Batch -> its Manufacture Stock Entry -> Work Order -> Sales Order (and
 	line); a Finish Work Order line that names the same Stock Entry fills in
-	when the entry has no Work Order. Closed and cancelled orders are left out.
+	when the entry has no Work Order. Closed and cancelled orders are left out,
+	unless include_closed (closed ones kept; QC Pending Clearance, MAD-026).
 
 	A line made unplanned (variation) keeps its order in Old Sales Order; the
 	PO Sheet counts it for that order, so this does too (team feedback 9,
@@ -144,10 +145,10 @@ def made_for_orders(batches):
 		as_dict=True,
 	)
 	orders = {r.sales_order for r in rows if r.sales_order}
-	open_orders = set(frappe.get_all(
-		"Sales Order", filters={"name": ["in", list(orders)], "docstatus": 1, "status": ["!=", "Closed"]},
-		pluck="name",
-	)) if orders else set()
+	order_filters = {"name": ["in", list(orders)], "docstatus": 1}
+	if not include_closed:
+		order_filters["status"] = ["!=", "Closed"]
+	open_orders = set(frappe.get_all("Sales Order", filters=order_filters, pluck="name")) if orders else set()
 	out = {}
 	for r in rows:
 		if r.sales_order in open_orders and r.batch_no not in out:

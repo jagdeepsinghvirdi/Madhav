@@ -106,22 +106,57 @@ class TestMadeForOrdersOnRealData(FrappeTestCase):
 		self.assertAlmostEqual(total, stock, delta=0.01)
 
 
+def unplanned_bar():
+	"""(batch, order) for a bar made on a Finish Work Order row made unplanned
+	(its order only in Old Sales Order), still in stock and not reserved, its
+	order open. The team's MUBT-14717 left with MU-SO26-00498, which was closed
+	on 8 Dec 2026 (the bar went to For Mill), so one is found on the site."""
+	rows = frappe.db.sql(
+		"""select b.name batch, pwo.old_sales_order so from tabBatch b
+		join `tabStock Entry` se on se.name = b.reference_name and b.reference_doctype = 'Stock Entry'
+		left join `tabWork Order` wo on wo.name = se.work_order
+		join `tabPending Work Orders` pwo on pwo.stock_entry_reference = se.name
+			and pwo.parenttype = 'Finish Work Order'
+		join `tabSales Order` so on so.name = pwo.old_sales_order
+		where ifnull(wo.sales_order, '') = '' and ifnull(pwo.sales_order, '') = ''
+			and so.docstatus = 1 and so.status != 'Closed'
+			and not exists (select 1 from `tabSerial and Batch Entry` sbe
+				join `tabStock Reservation Entry` sre on sre.name = sbe.parent
+				where sbe.batch_no = b.name and sre.docstatus = 1
+					and sre.status not in ('Delivered', 'Cancelled'))
+		order by b.creation desc limit 30""",
+		as_dict=True,
+	)
+	if not rows:
+		return None
+	in_stock = {batch for (_item, batch, _wh), qty in srs.batch_stock().items() if qty > 0.0005}
+	for r in rows:
+		if r.batch in in_stock:
+			return r
+	return None
+
+
 class TestVariationBarShowsItsOrder(FrappeTestCase):
 	"""Team feedback 9 (4 Dec 2026), point 2: MUBT-14717, one 8.6 m bar made for
 	MU-SO26-00498 on PEN-WO-00472 (row made unplanned: the order is in Old Sales
 	Order). The PO Sheet counted it for the order; Stock Report-Sales showed it as
 	free stock (528 pcs against the PO Sheet's 529)."""
 
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.case = unplanned_bar()
+
+	def setUp(self):
+		if not self.case:
+			self.skipTest("no free bar of an unplanned Finish row for an open order on this site")
+
 	def test_old_sales_order_links_the_bar(self):
-		if not frappe.db.exists("Batch", "MUBT-14717"):
-			self.skipTest("needs production data")
-		self.assertEqual(srs.made_for_orders(["MUBT-14717"]).get("MUBT-14717", (None,))[0], "MU-SO26-00498")
+		self.assertEqual(srs.made_for_orders([self.case.batch]).get(self.case.batch, (None,))[0], self.case.so)
 
 	def test_report_lists_it_under_the_order(self):
-		if not frappe.db.exists("Batch", "MUBT-14717"):
-			self.skipTest("needs production data")
-		data = srs.execute({"sales_order": "MU-SO26-00498", "show_batch_no": 1})[1]
-		rows = [r for r in data if r.get("batch_no") == "MUBT-14717"]
+		data = srs.execute({"sales_order": self.case.so, "show_batch_no": 1})[1]
+		rows = [r for r in data if r.get("batch_no") == self.case.batch]
 		self.assertEqual(len(rows), 1)
-		self.assertEqual(rows[0]["sales_order"], "MU-SO26-00498")
+		self.assertEqual(rows[0]["sales_order"], self.case.so)
 		self.assertFalse(rows[0]["reserved"])

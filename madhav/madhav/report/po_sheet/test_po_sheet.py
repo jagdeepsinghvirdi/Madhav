@@ -681,7 +681,13 @@ class TestFb7OrderStatusByWholeOrder(FrappeTestCase):
 		# One FG001375 line fully sent, the other 51 of 53 pieces.
 		if not frappe.db.exists("Sales Order", "MU-SO26-00526"):
 			self.skipTest("MU-SO26-00526 not on this site")
+		# The team closed it on 8 Dec 2026, and every line of a Closed order is
+		# Complete. Judged here as when it was open (rolled back).
+		self.addCleanup(frappe.db.rollback)
+		frappe.db.set_value("Sales Order", "MU-SO26-00526", "status", "To Deliver and Bill", update_modified=False)
 		f = dict(sales_order="MU-SO26-00526", type="")
+		lines = po_sheet.get_data(frappe._dict(f))
+		self.assertEqual(sorted(po_sheet.line_is_complete(r) for r in lines), [False, True])
 		self.assertEqual(po_sheet.get_data(frappe._dict(f, order_status="Complete")), [])
 		self.assertEqual(len(po_sheet.get_data(frappe._dict(f, order_status="Incomplete"))),
 			len(po_sheet.get_data(frappe._dict(f))))

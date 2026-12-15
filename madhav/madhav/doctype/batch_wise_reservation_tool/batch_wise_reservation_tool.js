@@ -15,6 +15,8 @@ frappe.ui.form.on("Batch Wise Reservation Tool", {
 	refresh(frm) {
 		if (frm.doc.docstatus == 1) {
 			frm.trigger("render_batch_reserved");
+		} else {
+			bwrt_render_not_reserved(frm);
 		}
 		bwrt_render_allowance_summary(frm);
 	},
@@ -664,3 +666,28 @@ frappe.ui.form.on("Batch Wise Reservation Tool", {
 		frm.ignore_doctypes_on_cancel_all = ["Stock Reservation Entry", "Stock Entry"];
 	},
 });
+
+// fb12 fixes2 (QC-9, local browser check 11 Dec): the Reserved Batches panel
+// was drawn only on a submitted tool, so after Cancel it kept the rows it
+// showed before (a QI row, 2.5 t). A cancelled tool reserves nothing and its
+// moves to Quality Inspection are cancelled with it; a draft has none yet.
+function bwrt_render_not_reserved(frm) {
+	const field = frm.fields_dict.batch_reserved;
+	if (!field || !field.$wrapper) return;
+	if (frm.doc.docstatus == 2) {
+		field.$wrapper.html(`
+			<div style="
+				padding: 12px 16px;
+				border-radius: 6px;
+				background: #f8fafc;
+				border: 1px solid #e2e8f0;
+				color: #475569;
+				font-weight: 500;
+			">
+				${__("Cancelled: this tool no longer reserves any batch or holds any stock in Quality Inspection.")}
+			</div>
+		`);
+	} else {
+		field.$wrapper.empty();
+	}
+}

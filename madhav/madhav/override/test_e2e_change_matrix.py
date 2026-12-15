@@ -72,7 +72,8 @@ class TestE2EChangeMatrix(FrappeTestCase):
 			},
 		)()
 		self.assertEqual(_pwo_basis_qty(dav), 0.925)
-		self.assertEqual(_pwo_basis_qty(calc), 0.926)
+		# Team feedback 12: the actual weight on Deliver as Qty off rows too.
+		self.assertEqual(_pwo_basis_qty(calc), 0.925)
 		# PEN-WO-00430: mill FG 0.218 must raise WO remaining 0.2, not block.
 		self.assertEqual(qty_needed_to_cover_fg(0.2, 0, 0.218), 0.218)
 
