@@ -285,6 +285,9 @@ doc_events = {
             "madhav.doc_events.sales_invoice.refuse_direct_invoice_when_note_waits",
             # Audit 12 Dec (gap 7): a stock credit note keeps the link to its invoice.
             "madhav.doc_events.sales_invoice.credit_note_needs_its_invoice",
+            # MAD-216 / MAD-158: from "Delivery Note first from" (Selling Settings), stock items
+            # are invoiced only from a Delivery Note.
+            "madhav.doc_events.sales_invoice.delivery_note_first",
         ],
     },
     "Delivery Note": {
@@ -332,7 +335,11 @@ doc_events = {
         "validate": "madhav.doc_events.customer.refuse_duplicate_gstin",
     },
     "Payment Entry": {
-        "validate": "madhav.doc_events.payment_entry.validate_cash_limit",
+        "validate": [
+            "madhav.doc_events.payment_entry.validate_cash_limit",
+            # MAD-160 / MAD-217: a receipt whose Paid Amount includes the deductions.
+            "madhav.doc_events.payment_entry.refuse_deductions_left_unallocated",
+        ],
         "on_submit": [
             "madhav.doc_events.payment_entry.validate_cash_limit",
             # Audit 12 Dec (gap 4, MAD-160): money left unallocated while invoices are outstanding.

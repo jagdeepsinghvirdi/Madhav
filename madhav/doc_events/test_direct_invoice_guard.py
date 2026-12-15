@@ -238,3 +238,140 @@ class TestDirectInvoiceGuard(FrappeTestCase):
 		shown = " ".join(str(m) for m in frappe.get_message_log())
 		self.assertIn(NOTE, shown)
 		self.assertIn("allowed", shown)
+
+
+# ----------------------------------------------------------------------
+# MAD-209 (team, demo 14 Dec 2026): a different length is a different product line
+# ----------------------------------------------------------------------
+
+LENGTH_NOTE = "DCA/26-27/1709"  # STP00012, 8 Dec, FG002776 5.62 m, 316 pcs, order line aohjkovdgf
+LENGTH_NOTE_INVOICE = "MU/RM/26-27/4128"  # the invoice made from it (8 Dec)
+TEAM_DATE = "2026-12-14"
+
+
+def _direct_copy_of_the_note_invoice(**row):
+	"""The team's invoice of 14 Dec: STP00012, FG002776 typed without a Delivery Note, with the
+	customer's taxes and addresses as the real invoice of the note has them."""
+	doc = _copy_of(LENGTH_NOTE_INVOICE, posting_date=TEAM_DATE)
+	for d in doc.items:
+		d.delivery_note = None
+		d.dn_detail = None
+		d.sales_order = None
+		d.so_detail = None
+		d.update(row)
+	return doc
+
+
+class TestDirectInvoiceGuardLength(FrappeTestCase):
+	def setUp(self):
+		for doctype, name in (("Delivery Note", LENGTH_NOTE), ("Sales Invoice", LENGTH_NOTE_INVOICE)):
+			if not frappe.db.exists(doctype, name):
+				self.skipTest(f"{name} not on this site")
+		_as_waiting(LENGTH_NOTE)
+		self.note_row = frappe.get_all(
+			"Delivery Note Item", {"parent": LENGTH_NOTE}, ["name", "so_detail", "against_sales_order"]
+		)[0]
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def _refused(self, doc):
+		with _no_finance_head(), self.assertRaises(frappe.ValidationError) as cm:
+			doc.insert()
+		return str(cm.exception)
+
+	def _waiting(self, doc):
+		return [n.name for n in si_rules.notes_waiting_to_be_billed(doc)]
+
+	# --- the team's case ---------------------------------------------------
+
+	def test_team_case_other_length_is_allowed(self):
+		"""6.200 m, 25 pcs, 3.200 t of FG002776 while the 5.62 m note waits: allowed."""
+		doc = _direct_copy_of_the_note_invoice(length_size=6.2, pieces=25, qty=3.2)
+		with _no_finance_head():
+			doc.insert()
+		self.assertTrue(doc.name)
+
+	def test_same_item_and_length_is_still_refused(self):
+		msg = self._refused(_direct_copy_of_the_note_invoice(length_size=5.62, pieces=25, qty=3.2))
+		self.assertIn(LENGTH_NOTE, msg)
+		self.assertIn("FG002776 (5.620 m)", msg)
+		self.assertIn("same item and length", msg)
+		self.assertIn("Create &gt; Sales Invoice", msg)
+
+	def test_length_compared_to_3_decimals(self):
+		self.assertEqual(self._waiting(_direct_copy_of_the_note_invoice(length_size=5.6204)), [LENGTH_NOTE])
+		self.assertEqual(self._waiting(_direct_copy_of_the_note_invoice(length_size=5.621)), [])
+		self.assertEqual(self._waiting(_direct_copy_of_the_note_invoice(length_size=5.619)), [])
+
+	def test_order_line_length_counts_too(self):
+		"""The note row's Length Size is the batch's average length; its order line's length
+		(Length Size SO) is the product line too."""
+		frappe.db.set_value("Delivery Note Item", self.note_row.name, {"length_size": 5.55, "length_sizeso": 5.62})
+		self.assertEqual(self._waiting(_direct_copy_of_the_note_invoice(length_size=5.62)), [LENGTH_NOTE])
+		self.assertEqual(self._waiting(_direct_copy_of_the_note_invoice(length_size=5.55)), [LENGTH_NOTE])
+		self.assertEqual(self._waiting(_direct_copy_of_the_note_invoice(length_size=6.2)), [])
+
+	def test_invoice_row_without_length_is_refused_as_before(self):
+		msg = self._refused(_direct_copy_of_the_note_invoice(length_size=0))
+		self.assertIn(LENGTH_NOTE, msg)
+
+	def test_note_row_without_length_is_refused_as_before(self):
+		frappe.db.set_value("Delivery Note Item", self.note_row.name, {"length_size": 0, "length_sizeso": 0})
+		msg = self._refused(_direct_copy_of_the_note_invoice(length_size=6.2))
+		self.assertIn(LENGTH_NOTE, msg)
+		self.assertIn("FG002776</li>", msg)  # no length to show
+
+	def test_two_rows_only_the_same_length_counts(self):
+		doc = _direct_copy_of_the_note_invoice(length_size=6.2)
+		extra = frappe.copy_doc(doc.items[0])
+		extra.length_size = 5.62
+		doc.append("items", extra)
+		msg = self._refused(doc)
+		self.assertIn("FG002776 (5.620 m)", msg)
+		self.assertNotIn("6.200", msg)
+
+	# --- the order line ----------------------------------------------------
+
+	def test_other_order_line_same_length_is_allowed(self):
+		other = frappe.db.get_value(
+			"Sales Order Item",
+			{"item_code": "FG002776", "name": ["!=", self.note_row.so_detail], "docstatus": 1},
+			["name", "parent"],
+			as_dict=True,
+		)
+		if not other:
+			self.skipTest("no other order line of FG002776")
+		doc = _direct_copy_of_the_note_invoice(length_size=5.62, sales_order=other.parent, so_detail=other.name)
+		self.assertEqual(self._waiting(doc), [])
+
+	def test_same_order_line_same_length_is_refused(self):
+		doc = _direct_copy_of_the_note_invoice(
+			length_size=5.62, sales_order=self.note_row.against_sales_order, so_detail=self.note_row.so_detail
+		)
+		self.assertEqual(self._waiting(doc), [LENGTH_NOTE])
+		with _no_finance_head(), self.assertRaises(frappe.ValidationError):
+			si_rules.refuse_direct_invoice_when_note_waits(doc)
+
+	def test_same_order_line_other_length_is_allowed(self):
+		doc = _direct_copy_of_the_note_invoice(
+			length_size=6.2, sales_order=self.note_row.against_sales_order, so_detail=self.note_row.so_detail
+		)
+		self.assertEqual(self._waiting(doc), [])
+
+	def test_note_row_without_order_line_still_counts(self):
+		"""Only two different order lines tell the rows apart; a note row without one does not."""
+		frappe.db.set_value("Delivery Note Item", self.note_row.name, {"so_detail": None, "against_sales_order": None})
+		doc = _direct_copy_of_the_note_invoice(
+			length_size=5.62, sales_order=self.note_row.against_sales_order, so_detail=self.note_row.so_detail
+		)
+		self.assertEqual(self._waiting(doc), [LENGTH_NOTE])
+
+	# --- unchanged around it -------------------------------------------------
+
+	def test_finance_head_may_still_go_ahead(self):
+		frappe.clear_messages()
+		with patch.object(si_rules.frappe, "get_roles", return_value=["Accounts User", "Finance Head"]):
+			doc = _direct_copy_of_the_note_invoice(length_size=5.62)
+			doc.insert()
+		self.assertIn(LENGTH_NOTE, " ".join(str(m) for m in frappe.get_message_log()))
