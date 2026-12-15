@@ -332,7 +332,11 @@ doc_events = {
         "validate": "madhav.doc_events.customer.refuse_duplicate_gstin",
     },
     "Payment Entry": {
-        "validate": "madhav.doc_events.payment_entry.validate_cash_limit",
+        "validate": [
+            "madhav.doc_events.payment_entry.validate_cash_limit",
+            # MAD-160 / MAD-217: a receipt whose Paid Amount includes the deductions.
+            "madhav.doc_events.payment_entry.refuse_deductions_left_unallocated",
+        ],
         "on_submit": [
             "madhav.doc_events.payment_entry.validate_cash_limit",
             # Audit 12 Dec (gap 4, MAD-160): money left unallocated while invoices are outstanding.

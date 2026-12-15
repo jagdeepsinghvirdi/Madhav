@@ -84,11 +84,118 @@ def _is_customer_receipt(doc):
 	return doc.get("payment_type") == "Receive" and doc.get("party_type") == "Customer" and doc.get("party")
 
 
+# ----------------------------------------------------------------------
+# A receipt whose Paid Amount includes the deductions (MAD-160 / MAD-217, 15 Dec 2026)
+# ----------------------------------------------------------------------
+
+
+def _total_deductions(doc):
+	"""Deductions in company currency, as ERPNext counts them for the unallocated amount
+	(exchange gain / loss rows left out)."""
+	return flt(
+		sum(flt(d.get("amount")) for d in doc.get("deductions") or [] if not d.get("is_exchange_gain_loss")),
+		2,
+	)
+
+
+def deductions_left_unallocated(doc):
+	"""The Paid Amount of a customer receipt includes the deductions, or None.
+
+	Demo receipt RDCA-26-27-04800: Paid Amount 9,00,812, allocated 9,00,812 to MU/RM/26-27/4027,
+	deductions TDS 901 + discount 10,000. ERPNext credits the customer Paid Amount + deductions,
+	so 10,901 is left unallocated: an advance the customer never paid. The money received was
+	9,00,812 - 10,901 = 8,89,911.
+
+	Caught when: Receive from a Customer, deductions other than 0, at least one reference with
+	an allocated amount, and the unallocated amount (more than ₹1) equals the deductions within ₹1.
+	All in company currency. Returns {paid_amount, received_amount, base_paid_amount,
+	base_received_amount, deductions, allocated, unallocated, message}."""
+	if not _is_customer_receipt(doc):
+		return None
+	deductions = _total_deductions(doc)
+	if abs(deductions) < 0.01:
+		return None
+	references = [r for r in doc.get("references") or [] if flt(r.get("allocated_amount")) > 0]
+	if not references:
+		return None
+	source_rate = flt(doc.get("source_exchange_rate")) or 1
+	target_rate = flt(doc.get("target_exchange_rate")) or 1
+	unallocated = flt(doc.get("unallocated_amount")) * source_rate
+	if unallocated <= UNALLOCATED_TOLERANCE or abs(unallocated - deductions) > UNALLOCATED_TOLERANCE:
+		return None
+	allocated = flt(doc.get("base_total_allocated_amount")) or flt(
+		sum(flt(r.get("allocated_amount")) for r in references) * source_rate
+	)
+	base_paid = flt(allocated - deductions, 2)
+	if base_paid <= 0:
+		return None
+
+	currency = frappe.get_cached_value("Company", doc.get("company"), "default_currency") or "INR"
+	money = lambda amount: fmt_money(amount, currency=currency)  # noqa: E731
+	base_paid_now = flt(doc.get("base_paid_amount")) or flt(doc.get("paid_amount")) * source_rate
+	rows = ", ".join(
+		"{0} {1}".format(d.get("account") or "", money(d.get("amount")))
+		for d in doc.get("deductions") or []
+		if flt(d.get("amount")) and not d.get("is_exchange_gain_loss")
+	)
+	message = _(
+		"The Paid Amount {0} and the deductions {1} ({2}) together are more than the {3} allocated "
+		"to the invoices, so {4} is left unallocated: {5} would be credited {1} more than it paid, "
+		"as an advance that does not exist.<br><br>"
+		"The Paid Amount must be the money received: allocated {3} minus deductions {1} = {6}. "
+		"Set the Paid Amount to {6}.<br><br>"
+		"(If the bank really received {0}, allocate {7} to the invoices instead.)"
+	).format(
+		money(base_paid_now),
+		money(deductions),
+		rows,
+		money(allocated),
+		money(unallocated),
+		frappe.bold(doc.get("party")),
+		frappe.bold(money(base_paid)),
+		money(base_paid_now + deductions),
+	)
+	return frappe._dict(
+		paid_amount=flt(base_paid / source_rate, 2),
+		received_amount=flt(base_paid / target_rate, 2),
+		base_paid_amount=base_paid,
+		base_received_amount=base_paid,
+		deductions=deductions,
+		allocated=allocated,
+		unallocated=unallocated,
+		message=message,
+	)
+
+
+def refuse_deductions_left_unallocated(doc, method=None):
+	"""Payment Entry validate (so Save and Submit): a customer receipt whose Paid Amount includes
+	the deductions is refused. The form offers to set the Paid Amount (public/js/payment_entry.js).
+	Validate runs on Save and on Submit (docstatus already 1 then), so a draft saved before this
+	check is caught on Submit; Cancel runs no validate."""
+	problem = deductions_left_unallocated(doc)
+	if problem:
+		frappe.throw(problem.message, title=_("Paid Amount includes the deductions"))
+
+
+@frappe.whitelist()
+def get_receipt_deduction_fix(doc):
+	"""For the form: the message and the Paid Amount to set, or None."""
+	if isinstance(doc, str):
+		doc = json.loads(doc)
+	doc = frappe.get_doc(doc)
+	doc.check_permission("write")
+	return deductions_left_unallocated(doc)
+
+
 def unallocated_receipt_message(doc, submitted=False):
 	"""The warning text, or None: more than ₹1 of a customer receipt is unallocated while the
 	customer has an outstanding invoice posted on or before it. A real advance (nothing
 	outstanding) gets no warning."""
 	if not _is_customer_receipt(doc) or flt(doc.get("unallocated_amount")) <= UNALLOCATED_TOLERANCE:
+		return None
+	if deductions_left_unallocated(doc):
+		# Not money left over: the Paid Amount includes the deductions, refused on validate
+		# with its own message (one pop-up, not two).
 		return None
 	allocated = {}
 	if not submitted:  # a draft has not reduced the invoices' outstanding yet
