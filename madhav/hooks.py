@@ -205,6 +205,8 @@ doc_events = {
             "madhav.madhav.utils.repack_batches.validate_repack_reserved_stock",
             # MAD-134: stock held in QC for an order line leaves QC only by Stock Transfer
             "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
+            # MAD-219: plates between Unit 3 and Unit 2 move by Material Transfer, not Receipt
+            "madhav.doc_events.unit_receipt_guard.refuse_unit_material_receipt",
         ],
         "validate": "madhav.doc_events.stock_entry.validate",
         "before_cancel": "madhav.doc_events.stock_entry.cancel_linked_psles",
