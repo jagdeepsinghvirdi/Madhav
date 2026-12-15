@@ -11,6 +11,9 @@ Every other scrap invoice already used Update Stock from its unit's scrap wareho
 A direct invoice while a Delivery Note of the same customer, item and length waits to be billed
 is refused (audit 12 Dec 2026, gap 1; the length since MAD-209, 15 Dec), and a stock credit note
 keeps the link to the invoice it corrects (gap 7); Finance Head may go ahead.
+
+From the date in Selling Settings "Delivery Note first from" (21 Dec 2026, MAD-216), stock items
+are invoiced only from a Delivery Note, with no override.
 """
 
 import re
@@ -292,4 +295,70 @@ def credit_note_needs_its_invoice(doc, method=None):
 	frappe.throw(
 		problem + "<br><br>" + _("Only {0} can save it without the invoice.").format(OVERRIDE_ROLE),
 		title=_("Credit note without its invoice"),
+	)
+
+
+# ----------------------------------------------------------------------
+# Delivery Note first (MAD-216 / MAD-158, team answer 15 Dec 2026)
+# ----------------------------------------------------------------------
+
+DN_FIRST_COMPANY = "MADHAV UDYOG PRIVATE LIMITED"
+DN_FIRST_FIELD = "madhav_dn_first_from"  # Selling Settings, "Delivery Note first from"
+
+
+def delivery_note_first_from():
+	"""The date from which every invoice is made from a Delivery Note, or None (off)."""
+	if not frappe.get_meta("Selling Settings").has_field(DN_FIRST_FIELD):
+		return None
+	# Raw value: get_single_value casts an empty Date to 0001-01-01.
+	value = frappe.db.sql(
+		"select value from `tabSingles` where doctype = 'Selling Settings' and field = %s", DN_FIRST_FIELD
+	)
+	value = value[0][0] if value else None
+	return getdate(value) if value else None
+
+
+def rows_without_delivery_note(doc):
+	"""Rows that should have come from a Delivery Note: on an invoice of MADHAV UDYOG PRIVATE
+	LIMITED posted on or after "Delivery Note first from", a row of a stock item without a
+	Delivery Note row (delivery_note and dn_detail).
+
+	Left alone: the rule off (date empty), invoices before the date (an old one amended keeps
+	its date), other companies, returns / credit notes, debit notes, opening invoices, invoices
+	with Update Stock (how scrap is sold, see scrap_takes_stock), non-stock items. No customer
+	exceptions (team answer)."""
+	start = delivery_note_first_from()
+	if not start or doc.get("company") != DN_FIRST_COMPANY:
+		return []
+	if doc.get("is_return") or doc.get("is_debit_note") or doc.get("update_stock"):
+		return []
+	if doc.get("is_opening") == "Yes":
+		return []
+	if getdate(doc.get("posting_date") or nowdate()) < start:
+		return []
+	rows = [
+		d for d in doc.get("items") or [] if d.item_code and not (d.get("delivery_note") and d.get("dn_detail"))
+	]
+	stock = _stock_items({d.item_code for d in rows})
+	return [d for d in rows if d.item_code in stock]
+
+
+def delivery_note_first(doc, method=None):
+	"""Sales Invoice validate (Save and Submit): from "Delivery Note first from" (Selling
+	Settings), stock items are invoiced only from a Delivery Note. No override: the team
+	raises the note first for every customer."""
+	rows = rows_without_delivery_note(doc)
+	if not rows:
+		return
+	listed = "".join(
+		"<li>{0}</li>".format(_("Row {0}: {1}").format(d.idx, frappe.bold(d.item_code))) for d in rows
+	)
+	frappe.throw(
+		_(
+			"From {0} every sales invoice is made from a Delivery Note. These rows have no "
+			"Delivery Note:<ul>{1}</ul>Make the Delivery Note first, then the invoice from it: "
+			"open the Delivery Note, then <b>Create &gt; Sales Invoice</b>. "
+			"Scrap is sold with <b>Update Stock</b> ticked."
+		).format(formatdate(delivery_note_first_from()), listed),
+		title=_("Delivery Note first"),
 	)
