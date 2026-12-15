@@ -150,6 +150,11 @@ class PoSheetBulk:
 
 		# Rejected warehouses, and stock transferred there from each Stock Entry, per item.
 		self.rejected_warehouses = set(frappe.get_all("Warehouse", filters={"is_rejected_warehouse": 1}, pluck="name"))
+		# For Mill (EXTRA): extra bars made unplanned; Show Batch Wise leaves
+		# what was made there out of the order's batch rows (team feedback 13, MAD-201).
+		from madhav.madhav.utils.close_sales_order import FOR_MILL
+
+		self.for_mill_warehouses = set(frappe.get_all("Warehouse", filters={"warehouse_name": FOR_MILL}, pluck="name"))
 		self._rejected_qty = defaultdict(float)
 		if self.rejected_warehouses:
 			for item_code, source, qty in frappe.db.sql(
@@ -178,8 +183,25 @@ class PoSheetBulk:
 				order_by="`tabPurchase Receipt Item`.`modified` DESC"):
 			self._pr_items[(r.sales_order, r.sales_order_item)].append(r)
 
+		# Reservations of each line, with their batch rows (pieces, and for
+		# Show Batch Wise each reserved batch; team feedback 13, MAD-201).
+		self._sre = defaultdict(list)
+		for r in _get_all("Stock Reservation Entry", "voucher_no", so_names,
+				{"voucher_type": "Sales Order", "docstatus": 1},
+				["name", "reserved_qty", "delivered_qty", "warehouse", "voucher_no", "voucher_detail_no",
+					"from_voucher_type"]):
+			self._sre[(r.voucher_no, r.voucher_detail_no)].append(r)
+		self._load_reservation_batches()
+
 		batches = {r.batch_no for r in self._se_detail.values() if r.batch_no}
 		batches |= {r.batch_no for rows in self._pr_items.values() for r in rows if r.batch_no}
+		# Batches reserved from free stock get their own batch row (the others are the line's own production).
+		from madhav.madhav.report.po_sheet.qc_columns import is_reserved_source
+
+		batches |= {
+			b.batch_no for rows in self._sre.values() for r in rows if is_reserved_source(r.from_voucher_type)
+			for b in r.batches if b.batch_no
+		}
 		self._batch_length = {
 			r.name: r.average_length
 			for r in _get_all("Batch", "name", batches, None, ["name", "average_length"])
@@ -187,13 +209,6 @@ class PoSheetBulk:
 		self._load_batch_ledger(batches, items)
 		self._written_off = written_off_qty({r.batch_no for r in self._se_detail.values() if r.batch_no})
 
-		# Reservations of each line.
-		self._sre = defaultdict(list)
-		for r in _get_all("Stock Reservation Entry", "voucher_no", so_names,
-				{"voucher_type": "Sales Order", "docstatus": 1},
-				["name", "reserved_qty", "delivered_qty", "warehouse", "voucher_no", "voucher_detail_no",
-					"from_voucher_type"]):
-			self._sre[(r.voucher_no, r.voucher_detail_no)].append(r)
 		self._load_qc(so_names, line_names, wo_names, self._pr_items)
 
 		self._dispatch = LineDispatch(line_names)
@@ -208,21 +223,24 @@ class PoSheetBulk:
 			for r in _get_all("Address", "name", {so.customer_address for so in sales_orders}, None, ["name", "city"])
 		}
 
+	def _load_reservation_batches(self):
+		"""Each reservation's batch rows (r.batches: batch_no, qty, pieces) and its pieces (r.pieces)."""
+		sre_names = [r.name for rows in self._sre.values() for r in rows]
+		batches = defaultdict(list)
+		for r in _get_all("Serial and Batch Entry", "parent", sre_names,
+				{"parenttype": "Stock Reservation Entry"}, ["parent", "batch_no", "qty", "pieces"],
+				order_by="`tabSerial and Batch Entry`.`idx` ASC"):
+			batches[r.parent].append(frappe._dict(batch_no=r.batch_no, qty=_float(r.qty), pieces=_float(r.pieces)))
+		for rows in self._sre.values():
+			for r in rows:
+				r.batches = batches.get(r.name, [])
+				r.pieces = sum(b.pieces for b in r.batches)
+
 	def _load_qc(self, so_names, line_names, wo_names, pr_items):
 		"""What the QC columns need (team feedback 7: PO 3/4/5, Q5)."""
 		from madhav.madhav.utils.qc_line import qc_warehouses
 
 		self.qc_warehouses = qc_warehouses()
-
-		# Pieces of each reservation (its batch rows).
-		sre_names = [r.name for rows in self._sre.values() for r in rows]
-		pieces = defaultdict(float)
-		for r in _get_all("Serial and Batch Entry", "parent", sre_names,
-				{"parenttype": "Stock Reservation Entry"}, ["parent", "pieces"]):
-			pieces[r.parent] += float(r.pieces or 0)
-		for rows in self._sre.values():
-			for r in rows:
-				r.pieces = pieces.get(r.name, 0.0)
 
 		# Stock Transfer rows by source: (item, Stock Entry / Purchase Receipt)
 		# for the line's own stock, QC hold for reserved stock.
@@ -265,7 +283,7 @@ class PoSheetBulk:
 			if h.open_qty > 0:
 				self._held[h.sales_order_item].append(frappe._dict(
 					name=h.stock_entry, reserved_qty=h.open_qty, delivered_qty=0, pieces=float(h.open_pieces),
-					warehouse=h.warehouse, from_voucher_type=h.qc_for_doctype,
+					warehouse=h.warehouse, from_voucher_type=h.qc_for_doctype, batch_no=h.batch_no,
 				))
 
 		# Own production a Party Transfer gave to another order.
@@ -384,6 +402,10 @@ class PoSheetBulk:
 		"""(pieces, qty) the customer returned on the line, both positive."""
 		return self._dispatch.returned(line)
 
+	def returned_by_batch(self, line):
+		"""{batch_no: PcQty} the customer returned on the line, per batch, positive."""
+		return self._dispatch.returned_by_batch(line)
+
 	def grade(self, item_code):
 		return self._grade.get(item_code, "")
 
@@ -426,9 +448,22 @@ class LineDispatch:
 		entry) or, on old rows, in its Batch No. A row with neither is left out:
 		the PO Sheet puts it on the line's first row.
 		"""
+		return self._by_batch(self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, []))
+
+	def returned_by_batch(self, line):
+		"""{batch_no: PcQty} of the line's return rows, positive (team feedback 13,
+		MAD-201: Show Batch Wise puts a return on the row of the batch it returned)."""
+		from madhav.madhav.report.po_sheet.qc_columns import PcQty
+
+		rows = [
+			d for d in self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
+			if float(d.qty or 0) < 0
+		]
+		return {b: PcQty(abs(v.pcs), abs(v.qty)) for b, v in self._by_batch(rows).items()}
+
+	def _by_batch(self, rows):
 		from madhav.madhav.report.po_sheet.qc_columns import ZERO, PcQty
 
-		rows = self._dispatch_rows.get(line, []) + self._invoice_rows.get(line, [])
 		entries = self._bundle_entries([r.serial_and_batch_bundle for r in rows if r.serial_and_batch_bundle])
 		out = {}
 		for r in rows:

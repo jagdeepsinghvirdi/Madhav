@@ -761,7 +761,9 @@ class TestFb7TotalRow(FrappeTestCase):
 		js = open(os.path.join(frappe.get_app_path("madhav", "madhav", "report", "po_sheet"), "po_sheet.js")).read()
 		self.assertIn("get_datatable_options", js)
 		self.assertIn("columnTotal", js)
-		self.assertIn("sales_order_item", js)
+		# Team feedback 13 (MAD-201): a line's own figures are on its first batch
+		# row only, so the Total adds every row; lengths and rates get none.
+		self.assertIn("MADHAV_PO_SHEET_NO_TOTAL_FIELDS", js)
 
 
 class TestRfdFollowsPieces(FrappeTestCase):

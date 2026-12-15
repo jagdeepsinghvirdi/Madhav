@@ -5,6 +5,7 @@ from madhav.madhav.report.po_sheet.bulk import LineDispatch, PoSheetBulk, dispat
 from madhav.madhav.report.po_sheet.qc_columns import (
     ZERO,
     PcQty,
+    is_reserved_source,
     qc_figures,
     reservation_split,
     transfer_split,
@@ -59,12 +60,9 @@ def lengths_as_text(rows):
 
 
 # The Total row, the same rules as po_sheet.js (madhav_po_sheet_column_total);
-# keep the two in step.
-# Figures of the order line, repeated on every batch row of the line: once per line.
-# Dispatch is per batch row (team feedback 10, 3.2), so it adds up like any column.
-TOTAL_ONCE_PER_LINE = ("pcs", "total_weight", "balance_pcs", "balance_weight")
-# Worked out per batch row against the line's figures: no total when a line has several rows.
-TOTAL_MIXED = ("pending_ready_pc", "pending_ready_weight", "rfd_pc", "rfd")
+# keep the two in step. Every figure adds up: with Show Batch Wise the order
+# line's own figures (SO, Pending To Ready, SO Balance) sit on its first batch
+# row only and the batch figures on each batch row (team feedback 13, MAD-201).
 # Lengths and rates don't add up.
 TOTAL_NONE = ("length", "new_length", "assorted_length", "rate")
 TOTAL_FIELDTYPES = ("Currency", "Int", "Float", "Percent")
@@ -85,28 +83,15 @@ def in_report_export():
 def export_total_row(columns, rows):
     """The Total row of an export, as the PO Sheet shows it on screen.
 
-    Frappe's export added its own server sum: it totalled Rate and, with Show
-    Batch Wise, counted a line's order figures once per batch row (team
-    feedback 7, PO 10, open point 4).
+    Frappe's export added its own server sum: it totalled Rate (team feedback
+    7, PO 10, open point 4).
     """
     total = {}
     for col in columns:
         field = col.get("fieldname")
         if field in TOTAL_NONE or col.get("disable_total") or col.get("fieldtype") not in TOTAL_FIELDTYPES:
             continue
-        if field in TOTAL_ONCE_PER_LINE or field in TOTAL_MIXED:
-            seen, repeated, value = set(), False, 0
-            for i, row in enumerate(rows):
-                key = row.get("sales_order_item") or ("row", i)
-                if key in seen:
-                    repeated = True
-                    continue
-                seen.add(key)
-                value += flt(row.get(field))
-            if field in TOTAL_MIXED and repeated:
-                continue
-            total[field] = value
-        elif col.get("fieldtype") == "Percent":
+        if col.get("fieldtype") == "Percent":
             total[field] = sum(flt(r.get(field)) for r in rows) / len(rows)
         else:
             total[field] = sum(flt(r.get(field)) for r in rows)
@@ -134,14 +119,15 @@ APPROVED_ORDER = [
     ("po_no", "Customer PO No."),
     ("length", "SO Length (Mtr)"),
     ("assorted_length", "Assorted Length"),
-    ("new_length", None),
-    ("batch_no", None),
-    ("warehouse", None),
     ("pcs", "SO Pcs"),
     ("total_weight", "SO Qty"),
     ("delivery_date", "Expected Delivery Date"),
     ("rate", "Rate"),
     ("location", "Location"),
+    # Show Batch Wise (team feedback 13, MAD-201): the batch after the order's columns.
+    ("batch_no", "Batch No"),
+    ("warehouse", "Warehouse"),
+    ("new_length", "New Length"),
     ("ready_pc", "Ready PC"),
     ("ready_weight", "Ready Qty"),
     ("reserved_pc", "Reserved PC"),
@@ -236,6 +222,9 @@ def settle_by_pieces(row):
     PC the same way: no pieces ready to dispatch, no qty (MU-SO26-00526 showed
     RFD 0 PC with -0.025 t and 0.12 t, browser check of 3 Dec).
     """
+    if row.get("batch_row"):
+        # Show Batch Wise: settled per line when the rows were built (batch_rows_of_line).
+        return row
     pcs = flt(row.get("pcs"))
     if pcs > 0 and flt(row.get("pending_ready_pc")) <= 0:
         row["pending_ready_weight"] = max(0, min(
@@ -898,8 +887,6 @@ def _build_rows(sales_orders, filters, bulk):
             clearence = 0
             after_clr_rejected = 0
             made_rejected = ZERO
-            new_length_val = ""
-            batch_no_val = ""
             warehouse_display = ""
 
             # ===================================
@@ -977,7 +964,6 @@ def _build_rows(sales_orders, filters, bulk):
                 ready_weight = total_ready_weight
 
                 all_batches = []
-                all_lengths = []
                 pwo_batch_map = {}
                 pwo_length_map = {}
 
@@ -997,11 +983,8 @@ def _build_rows(sales_orders, filters, bulk):
                                 all_batches.append(batch_no)
                                 pwo_batch_map[pwo.name] = batch_no
                             if length_val:
-                                all_lengths.append(length_val)
                                 pwo_length_map[pwo.name] = length_val
 
-                batch_no_val = ", ".join(sorted(set(all_batches))) if all_batches else ""
-                new_length_val = ", ".join(sorted(set(all_lengths))) if all_lengths else ""
 
                 # -----------------------------------
                 # CURRENT WAREHOUSE(S)
@@ -1057,6 +1040,7 @@ def _build_rows(sales_orders, filters, bulk):
                 pr_in_qc = ZERO
                 pr_rejected_qty_map = {}  # Track rejected qty per PR item
                 pr_current_warehouses_map = {}  # Full warehouse list per PR item (for display)
+                pr_qc_map = {}  # (rejected, in QC) per PR item, for its batch row
 
                 for pr in pr_items:
                     batch_no = pr.batch_no or ""
@@ -1096,8 +1080,11 @@ def _build_rows(sales_orders, filters, bulk):
                         max(0, pr_qty - rejected_qty),
                     )
                     pr_pieces = flt(pr.pieces)
-                    own_rejected = own_rejected + PcQty(round(pr_pieces * rejected_qty / pr_qty), rejected_qty)
-                    pr_in_qc = pr_in_qc + PcQty(round(pr_pieces * in_qc / pr_qty), in_qc)
+                    pr_rejected = PcQty(round(pr_pieces * rejected_qty / pr_qty), rejected_qty)
+                    pr_waiting = PcQty(round(pr_pieces * in_qc / pr_qty), in_qc)
+                    pr_qc_map[pr.name] = (pr_rejected, pr_waiting)
+                    own_rejected = own_rejected + pr_rejected
+                    pr_in_qc = pr_in_qc + pr_waiting
 
                 # Bought stock is accepted once out of Quality Inspection.
                 accepted_production = PcQty(ready_pc, ready_weight) - own_rejected - pr_in_qc
@@ -1106,7 +1093,6 @@ def _build_rows(sales_orders, filters, bulk):
                 sre_qty_by_warehouse = reserved_qty_by_warehouse(sre_rows)
 
                 all_batches = []
-                all_lengths = []
                 pr_batch_map = {}
                 pr_length_map = {}
                 pr_warehouse_map = {}
@@ -1125,13 +1111,10 @@ def _build_rows(sales_orders, filters, bulk):
                         all_batches.append(batch_no)
                         pr_batch_map[pr.name] = batch_no
                     if length_val:
-                        all_lengths.append(length_val)
                         pr_length_map[pr.name] = length_val
                     if pr.warehouse:
                         pr_warehouse_map[pr.name] = pr.warehouse
 
-                batch_no_val = ", ".join(sorted(set(all_batches))) if all_batches else ""
-                new_length_val = ", ".join(sorted(set(all_lengths))) if all_lengths else ""
 
                 # -----------------------------------
                 # CURRENT WAREHOUSE(S) -- show every warehouse the
@@ -1193,149 +1176,69 @@ def _build_rows(sales_orders, filters, bulk):
             # -----------------------------------
             # APPEND DATA
             # -----------------------------------
-            if soi.is_manufacture and show_batch_wise_flag and matching_pwo_rows:
+            given = ZERO
+            for g in given_rows:
+                given = given + PcQty(g.transfer_pieces, g.transfer_qty)
+            line_figures = qc_figures(
+                line_qc, so_figure, dispatched,
+                ready=PcQty(ready_pc, ready_weight),
+                given=given,
+                reserved=reserved,
+                reserved_in_qc=reserved_in_qc,
+                hold_rejected=hold_rejected,
+                returned=returned,
+                rejected=own_rejected,
+                accepted_production=accepted_production,
+                made_rejected=made_rejected,
+            )
 
-                # Reservations, and own production given away without a
-                # matching batch row, are shown on the line's first row, so
-                # the column totals count them once.
-                given_by_row = {}
-                given_left = ZERO
-                row_batches = {pwo_batch_map.get(p.name) for p in matching_pwo_rows}
-                # Each batch row takes the dispatch of its own batch; dispatch
-                # of other batches goes on the first row (team feedback 10,
-                # 3.2: every row took the line's whole dispatch, RFD -1 / -2).
-                dispatch_by_row, dispatch_left = split_dispatch_by_batch(
-                    dispatched, bulk.dispatch_by_batch(soi.name), row_batches
+            line_row = {
+                "customer": so.customer,
+                "party_name": so.customer_name,
+                "sales_order": so.name,
+                "sales_order_item": soi.name,
+                "so_status": so.status,
+                "so_date": so.transaction_date,
+                "item_name": soi.item_name,
+                "grade": grade,
+                "po_no": so.po_no,
+                "section": section,
+                "so_warehouse": soi.warehouse,
+                "length": soi.length_size,
+                "new_length": "",
+                "batch_no": "",
+                "pcs": total_pcs,
+                "assorted_length": soi.assorted_length,
+                "total_weight": total_weight,
+                "after_mfg": after_mfg,
+                **line_figures,
+                "dispatch_pcs": dispatch_pcs,
+                "dispatch_weight": dispatch_weight,
+                "balance_pcs": balance_pcs,
+                "balance_weight": balance_weight,
+                "po_date": so.po_date,
+                "item_code": soi.item_code,
+                "delivery_date": so.delivery_date,
+                "rate": soi.rate,
+                "location": location,
+                "warehouse": warehouse_display,
+            }
+
+            if not show_batch_wise_flag:
+                data.append(line_row)
+                continue
+
+            # Show Batch Wise (team feedback 13, MAD-201): one row per batch.
+            if soi.is_manufacture:
+                parts = production_batch_parts(
+                    matching_pwo_rows, pwo_batch_map, pwo_length_map, pwo_warehouse_map, soi.item_code, bulk
                 )
-                for g in given_rows:
-                    amount = PcQty(g.transfer_pieces, g.transfer_qty)
-                    if g.batch_no and g.batch_no in row_batches:
-                        given_by_row[g.batch_no] = given_by_row.get(g.batch_no, ZERO) + amount
-                    else:
-                        given_left = given_left + amount
-
-                for i, pwo in enumerate(matching_pwo_rows):
-                    pwo_batch_no = pwo_batch_map.get(pwo.name, "")
-                    pwo_new_length = pwo_length_map.get(pwo.name, "")
-
-                    wh_current_list = pwo_warehouse_map.get(pwo.name, [])
-                    # Display value shows EVERY warehouse the batch
-                    # currently sits in.
-                    wh_display = ", ".join(wh_current_list) if wh_current_list else ""
-
-                    pwo_ready = PcQty(pwo.ready_pieces, pwo.ready_qty)
-                    pwo_made_rejected = ZERO
-                    if made_into_rejected(pwo, bulk.rejected_warehouses):
-                        pwo_made_rejected, pwo_ready = pwo_ready, ZERO
-                    pwo_accepted, pwo_rejected, pwo_rejected_late = transfer_split(
-                        bulk.transfers(soi.item_code, [pwo.stock_entry_reference] if pwo.stock_entry_reference else []),
-                        bulk.qc_warehouses, bulk.rejected_warehouses,
-                    )
-                    if pwo.target_warehouse not in bulk.qc_warehouses:
-                        pwo_accepted = pwo_accepted + pwo_ready
-                    first = i == 0
-                    row_dispatch = dispatch_by_row.pop(pwo_batch_no, ZERO) if pwo_batch_no else ZERO
-                    if first:
-                        row_dispatch = row_dispatch + dispatch_left
-                    pwo_given = given_by_row.pop(pwo_batch_no, ZERO) if pwo_batch_no else ZERO
-                    if first:
-                        pwo_given = pwo_given + given_left
-                    row_figures = qc_figures(
-                        line_qc, so_figure, row_dispatch,
-                        ready=pwo_ready,
-                        given=pwo_given,
-                        reserved=reserved if first else ZERO,
-                        reserved_in_qc=reserved_in_qc if first else ZERO,
-                        hold_rejected=hold_rejected if first else ZERO,
-                        returned=returned if first else ZERO,
-                        rejected=pwo_rejected,
-                        accepted_production=pwo_accepted - pwo_rejected_late,
-                        made_rejected=pwo_made_rejected,
-                        line_dispatch=dispatched,
-                    )
-
-                    data.append({
-                        "customer": so.customer,
-                        "party_name": so.customer_name,
-                        "sales_order": so.name,
-                        "sales_order_item": soi.name,
-                        "so_status": so.status,
-                        "so_date": so.transaction_date,
-                        "item_name": soi.item_name,
-                        "grade": grade,
-                        "po_no": so.po_no,
-                        "section": section,
-                        "so_warehouse": soi.warehouse,
-                        "length": soi.length_size,
-                        "new_length": pwo_new_length,
-                        "batch_no": pwo_batch_no,
-                        "pcs": total_pcs,
-                        "assorted_length": soi.assorted_length,
-                        "total_weight": total_weight,
-                        "after_mfg": max(0, total_weight - pwo_ready.qty),
-                        **row_figures,
-                        "dispatch_pcs": row_dispatch.pcs,
-                        "dispatch_weight": row_dispatch.qty,
-                        "balance_pcs": total_pcs - dispatch_pcs,
-                        "balance_weight": total_weight - dispatch_weight,
-                        "po_date": so.po_date,
-                        "item_code": soi.item_code,
-                        "delivery_date": so.delivery_date,
-                        "rate": soi.rate,
-                        "location": location,
-                        "warehouse": wh_display,
-                    })
             else:
-                display_new_length = new_length_val if show_batch_wise_flag else ""
-                display_batch_no = batch_no_val if show_batch_wise_flag else ""
-
-                given = ZERO
-                for g in given_rows:
-                    given = given + PcQty(g.transfer_pieces, g.transfer_qty)
-                line_figures = qc_figures(
-                    line_qc, so_figure, dispatched,
-                    ready=PcQty(ready_pc, ready_weight),
-                    given=given,
-                    reserved=reserved,
-                    reserved_in_qc=reserved_in_qc,
-                    hold_rejected=hold_rejected,
-                    returned=returned,
-                    rejected=own_rejected,
-                    accepted_production=accepted_production,
-                    made_rejected=made_rejected,
-                )
-
-                data.append({
-                    "customer": so.customer,
-                    "party_name": so.customer_name,
-                    "sales_order": so.name,
-                    "sales_order_item": soi.name,
-                    "so_status": so.status,
-                    "so_date": so.transaction_date,
-                    "item_name": soi.item_name,
-                    "grade": grade,
-                    "po_no": so.po_no,
-                    "section": section,
-                    "so_warehouse": soi.warehouse,
-                    "length": soi.length_size,
-                    "new_length": display_new_length,
-                    "batch_no": display_batch_no,
-                    "pcs": total_pcs,
-                    "assorted_length": soi.assorted_length,
-                    "total_weight": total_weight,
-                    "after_mfg": after_mfg,
-                    **line_figures,
-                    "dispatch_pcs": dispatch_pcs,
-                    "dispatch_weight": dispatch_weight,
-                    "balance_pcs": balance_pcs,
-                    "balance_weight": balance_weight,
-                    "po_date": so.po_date,
-                    "item_code": soi.item_code,
-                    "delivery_date": so.delivery_date,
-                    "rate": soi.rate,
-                    "location": location,
-                    "warehouse": warehouse_display,
-                })
+                parts = purchase_batch_parts(pr_items, pr_batch_map, pr_length_map, pr_current_warehouses_map, pr_qc_map)
+            data.extend(batch_rows_of_line(
+                line_row, parts, soi, bulk, line_qc, so_figure, dispatched,
+                list(sre_rows) + bulk.held(soi.name), given_rows,
+            ))
 
     return data
 
@@ -1343,6 +1246,199 @@ def _build_rows(sales_orders, filters, bulk):
 def made_into_rejected(pwo, rejected_warehouses):
     """A Finish Work Order row the mill sent straight to a rejected warehouse."""
     return bool(pwo.get("target_warehouse")) and pwo.get("target_warehouse") in (rejected_warehouses or ())
+
+
+def made_into_for_mill(pwo, bulk):
+    """A Finish Work Order row made into For Mill (EXTRA): extra bars, not the order's.
+
+    Team feedback 13 (MAD-201): "For mill warehouse will not fetch in this; it
+    is extra material under unplanned". Show Batch Wise leaves these batches
+    out (MU-SO26-00442 FG000407: MUBT-16158/59/60, 2 bars each, unplanned)."""
+    return bool(pwo.get("target_warehouse")) and pwo.get("target_warehouse") in (
+        getattr(bulk, "for_mill_warehouses", None) or ()
+    )
+
+
+def new_batch_part(batch_no, new_length=""):
+    """One batch row of an order line, before the line's reservations, dispatch and so on are added."""
+    return frappe._dict(
+        batch_no=batch_no or "", new_length=new_length or "", warehouses=set(),
+        ready=ZERO, made_rejected=ZERO, rejected=ZERO, accepted=ZERO,
+    )
+
+
+def production_batch_parts(pwo_rows, pwo_batch_map, pwo_length_map, pwo_warehouse_map, item_code, bulk):
+    """{batch: part} of a manufacturing line: its Finish Work Order rows by batch, in their order.
+
+    The same figures as the line view takes for the whole line, per batch: Ready
+    (less what the mill made straight into a rejected warehouse), QC Rejected,
+    and what QC accepted. A row without a batch is a part of its own."""
+    parts = {}
+    for pwo in pwo_rows:
+        if made_into_for_mill(pwo, bulk):
+            continue
+        batch = pwo_batch_map.get(pwo.name, "")
+        part = parts.setdefault(batch or ("row", pwo.name), new_batch_part(batch, pwo_length_map.get(pwo.name, "")))
+        ready, made_rejected = PcQty(pwo.ready_pieces, pwo.ready_qty), ZERO
+        if made_into_rejected(pwo, bulk.rejected_warehouses):
+            made_rejected, ready = ready, ZERO
+        accepted, rejected, rejected_late = transfer_split(
+            bulk.transfers(item_code, [pwo.stock_entry_reference] if pwo.stock_entry_reference else []),
+            bulk.qc_warehouses, bulk.rejected_warehouses,
+        )
+        if pwo.target_warehouse not in bulk.qc_warehouses:
+            accepted = accepted + ready
+        part.ready = part.ready + ready
+        part.made_rejected = part.made_rejected + made_rejected
+        part.rejected = part.rejected + rejected
+        part.accepted = part.accepted + accepted - rejected_late
+        part.warehouses.update(pwo_warehouse_map.get(pwo.name) or [])
+    return parts
+
+
+def purchase_batch_parts(pr_items, pr_batch_map, pr_length_map, pr_warehouses_map, pr_qc_map):
+    """{batch: part} of a trading line: its Purchase Receipt rows by batch."""
+    parts = {}
+    for pr in pr_items:
+        batch = pr_batch_map.get(pr.name, "")
+        part = parts.setdefault(batch or ("row", pr.name), new_batch_part(batch, pr_length_map.get(pr.name, "")))
+        ready = PcQty(pr.pieces, pr.qty)
+        rejected, in_qc = pr_qc_map.get(pr.name, (ZERO, ZERO))
+        part.ready = part.ready + ready
+        part.rejected = part.rejected + rejected
+        part.accepted = part.accepted + ready - rejected - in_qc
+        part.warehouses.update(pr_warehouses_map.get(pr.name) or ([pr.warehouse] if pr.warehouse else []))
+    return parts
+
+
+def reserved_batch_rows(rows, rejected_warehouses):
+    """[(batch, row)] of a line's reservations, one per reserved batch, for reservation_split.
+
+    A reservation's batches are its Serial and Batch Entry rows (r.batches); a
+    QC hold carries its batch_no. A reservation without a batch gives batch ""."""
+    out = []
+    for r in rows or []:
+        batches = r.get("batches")
+        if batches:
+            for b in batches:
+                out.append((b.batch_no or "", frappe._dict(
+                    reserved_qty=b.qty, pieces=b.pieces, warehouse=r.get("warehouse"),
+                    from_voucher_type=r.get("from_voucher_type"),
+                )))
+        else:
+            out.append((r.get("batch_no") or "", r))
+    return out
+
+
+# Order-line figures: on the first batch row only (team feedback 13, MAD-201).
+LINE_ONLY_FIELDS = (
+    "pcs", "total_weight", "pending_ready_pc", "pending_ready_weight", "balance_pcs", "balance_weight", "after_mfg",
+)
+
+
+def batch_rows_of_line(line_row, parts, soi, bulk, line_qc, so_figure, dispatched, reservation_rows, given_rows):
+    """The Show Batch Wise rows of one order line (team feedback 13, MAD-201).
+
+    One row per batch: the line's own batches (made by its Finish Work Order,
+    or bought, for trading), then the batches reserved to it from free stock.
+    Each row has its batch's Ready, Reserved, QC, Dispatch and RFD. The line's
+    own figures (SO Pcs / Qty, Pending To Ready, SO Balance) are on the first
+    row only, as the line view has them, so every column adds up. What has no
+    batch row (a reservation or dispatch without a batch, or of another batch)
+    goes on the first row, so the rows add up to the line. A line with no
+    batch is one row, as in the line view.
+    """
+    parts = dict(parts)
+    reserved_rows = reserved_batch_rows(reservation_rows, bulk.rejected_warehouses)
+    for batch, r in reserved_rows:
+        if (batch and batch not in parts and is_reserved_source(r.get("from_voucher_type"))
+                and r.get("warehouse") not in bulk.rejected_warehouses):
+            part = parts[batch] = new_batch_part(batch, bulk.batch_length(batch))
+            part.warehouses.update(get_current_warehouses_from_sle(bulk.sle_by_batch(soi.item_code, batch))
+                or ([r.warehouse] if r.get("warehouse") else []))
+    if not parts:
+        return [line_row]
+
+    keys = list(parts)
+    row_batches = {parts[k].batch_no for k in keys if parts[k].batch_no}
+
+    def by_batch(amounts):
+        """{batch: PcQty} of the batch rows, and the rest (for the first row)."""
+        rows, rest = {}, ZERO
+        for batch, amount in amounts:
+            if batch and batch in row_batches:
+                rows[batch] = rows.get(batch, ZERO) + amount
+            else:
+                rest = rest + amount
+        return rows, rest
+
+    reservations, reservations_left = {}, []
+    for batch, r in reserved_rows:
+        if batch and batch in row_batches:
+            reservations.setdefault(batch, []).append(r)
+        else:
+            reservations_left.append(r)
+    hold_rows = {}
+    for t in bulk.hold_transfers(soi.name):
+        hold_rows.setdefault(t.get("batch") or "", []).append(t)
+    hold_rejected, hold_rejected_left = by_batch(
+        (batch, transfer_split(rows, bulk.qc_warehouses, bulk.rejected_warehouses)[1])
+        for batch, rows in hold_rows.items()
+    )
+    given, given_left = by_batch((g.batch_no, PcQty(g.transfer_pieces, g.transfer_qty)) for g in given_rows)
+    returned_by_batch = getattr(bulk, "returned_by_batch", None)
+    returned, _ = by_batch((returned_by_batch(soi.name) if returned_by_batch else {}).items())
+    returned_left = PcQty(*bulk.returned(soi.name))
+    for v in returned.values():
+        returned_left = returned_left - v
+    dispatch, dispatch_left = split_dispatch_by_batch(dispatched, bulk.dispatch_by_batch(soi.name), row_batches)
+
+    line = settle_by_pieces(dict(line_row))
+    out = []
+    for i, key in enumerate(keys):
+        part, first = parts[key], i == 0
+        batch = part.batch_no
+
+        def take(by, left):
+            value = by.get(batch, ZERO) if batch else ZERO
+            return value + left if first else value
+
+        reserved, reserved_in_qc = reservation_split(
+            reservations.get(batch, []) if batch else [], bulk.qc_warehouses, bulk.rejected_warehouses
+        )
+        if first:
+            left, left_in_qc = reservation_split(reservations_left, bulk.qc_warehouses, bulk.rejected_warehouses)
+            reserved, reserved_in_qc = reserved + left, reserved_in_qc + left_in_qc
+        row_dispatch = take(dispatch, dispatch_left)
+        figures = qc_figures(
+            line_qc, so_figure, row_dispatch,
+            ready=part.ready,
+            given=take(given, given_left),
+            reserved=reserved,
+            reserved_in_qc=reserved_in_qc,
+            hold_rejected=take(hold_rejected, hold_rejected_left),
+            returned=take(returned, returned_left),
+            rejected=part.rejected,
+            accepted_production=part.accepted,
+            made_rejected=part.made_rejected,
+            line_dispatch=dispatched,
+        )
+        row = dict(line_row, **figures)
+        row.update({
+            "batch_row": 1,
+            "batch_no": batch,
+            "new_length": part.new_length,
+            "warehouse": ", ".join(sorted(part.warehouses)),
+            "dispatch_pcs": row_dispatch.pcs,
+            "dispatch_weight": row_dispatch.qty,
+        })
+        # RFD Qty follows RFD PC on each row, as settle_by_pieces does for a line.
+        if flt(line_row.get("pcs")) > 0 and flt(row["rfd_pc"]) <= 0:
+            row["rfd"] = 0
+        for field in LINE_ONLY_FIELDS:
+            row[field] = line.get(field) if first else None
+        out.append(row)
+    return out
 
 
 def split_dispatch_by_batch(dispatched, by_batch, row_batches):
@@ -1363,9 +1459,10 @@ def clear_pending_production_of_finished_order(row):
     """A Completed / Closed order needs no more production (team, Observation
     7): Pending To Ready is 0. Ready, Dispatch and Balance are left as they are."""
     if row.get("so_status") in ("Completed", "Closed"):
-        row["pending_ready_pc"] = 0
-        row["pending_ready_weight"] = 0
-        row["after_mfg"] = 0
+        for field in ("pending_ready_pc", "pending_ready_weight", "after_mfg"):
+            # A later batch row leaves the line's figures blank (team feedback 13, MAD-201).
+            if row.get(field, 0) is not None:
+                row[field] = 0
     return row
 
 
