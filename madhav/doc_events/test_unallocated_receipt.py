@@ -18,6 +18,30 @@ from frappe.utils import flt
 
 from madhav.doc_events import payment_entry as pe_rules
 
+_dev_mode = None
+
+
+def setUpModule():
+	# This checkout's hooks, not the copy another checkout may have left in the cache
+	# (as test_qc_line / test_close_challans do).
+	global _dev_mode
+	_dev_mode = frappe.conf.developer_mode
+	frappe.conf.developer_mode = 1
+	_reset_hooks()
+
+
+def _reset_hooks():
+	frappe.local.doc_events_hooks = None
+	cache = getattr(frappe.local, "request_cache", None)
+	if cache is not None:
+		cache.clear()
+
+
+def tearDownModule():
+	frappe.conf.developer_mode = _dev_mode
+	_reset_hooks()
+
+
 REAL = "RDCA-26-27-04854"  # STP00012, nothing allocated
 ADVANCE = "MUBA-26-27-03233"  # STP00681, ₹7.5 lakh, customer had nothing outstanding
 
