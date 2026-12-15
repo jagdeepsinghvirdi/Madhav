@@ -200,3 +200,19 @@ class TestBatchBelowZero(FrappeTestCase):
 		ok = frappe.db.get_value("Batch", {"disabled": 0, "batch_qty": [">", 1]})
 		if ok:
 			self.assertFalse(lpi.below_zero_somewhere(ok))
+
+
+class TestDebitNotes(FrappeTestCase):
+	def test_debit_notes_are_not_linked(self):
+		"""A debit note (rate difference on an earlier invoice, e.g. DN/RM/26-27/0001) sends no goods."""
+		dn = frappe.db.sql("""select si.name from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+			join tabItem i on i.name = sii.item_code
+			where si.docstatus = 1 and si.is_debit_note = 1 and si.update_stock = 0 and si.is_return = 0
+				and si.posting_date >= %s and i.is_stock_item = 1 and ifnull(sii.delivery_note, '') = ''
+				and sii.stock_qty > 0
+				and not exists (select 1 from `tabDelivery Note Item` d where d.si_detail = sii.name and d.docstatus = 1)
+			limit 1""", lpi.SINCE)
+		dn = dn[0][0] if dn else None
+		if not dn:
+			self.skipTest("no debit note on this site")
+		self.assertEqual(lpi.candidates([dn]), {})

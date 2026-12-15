@@ -11,6 +11,7 @@ Steps, in this order (each one can be run again: it skips what is already done):
      day, taking that item's oldest free batches (the invoice's own batch first, if it names one) in the
      selling unit's finished-goods warehouses. The note books the cost to Cost of Goods Sold and counts as
      billed. Stock reserved for an open order is never taken. Scrap and by-products are left to MAD-178.
+     Debit notes (a rate difference on an earlier invoice) and credit-note series send no goods: never linked.
   C. MAD-052, issue: what the closed orders held and B did not use goes out by Material Issue to Stock
      Adjustment.
   D. MAD-203 and E. MAD-194, as rehearsed (fb12_steps).
@@ -135,6 +136,7 @@ def candidates(invoices=None):
 		join `tabSales Invoice` si on si.name = sii.parent
 		join tabItem i on i.name = sii.item_code
 		where si.docstatus = 1 and si.is_return = 0 and si.posting_date >= %(since)s and si.update_stock = 0
+			and ifnull(si.is_debit_note, 0) = 0 and si.naming_series not like 'CN%%'
 			and i.is_stock_item = 1 and ifnull(sii.delivery_note, '') = '' and sii.stock_qty > 0
 			and not exists (select 1 from `tabDelivery Note Item` d where d.si_detail = sii.name and d.docstatus = 1)
 			{cond}
