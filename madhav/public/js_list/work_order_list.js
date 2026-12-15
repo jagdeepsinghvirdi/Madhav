@@ -33,41 +33,54 @@ frappe.listview_settings["Work Order"] = {
 	},
 
 	refresh(listview) {
-		// Prevent duplicate action on every refresh
+		// List and report view both call this on every refresh: add the action once.
 		if (listview.close_action_added) return;
 		listview.close_action_added = true;
 
-		listview.page.add_action_item(__("Close"), () => {
-			const selected = listview.get_checked_items();
-
-			if (!selected.length) {
+		// MAD-221: close each selected Work Order as the form's Status > Close does.
+		// (Actions > Edit > Status = Closed is refused by ERPNext: a bulk edit is not Close.)
+		listview.page.add_action_item(__("Close selected"), () => {
+			const names = listview.get_checked_items(true);
+			if (!names.length) {
 				frappe.msgprint(__("Please select at least one Work Order."));
 				return;
 			}
 
-			frappe.confirm(
-				__("Once the Work Order is Closed. It can't be resumed."),
-				async () => {
-					for (const row of selected) {
-						await frappe.call({
-							method: "erpnext.manufacturing.doctype.work_order.work_order.stop_unstop",
-							args: {
-								work_order: row.name,
-                                "status": "Closed"
-							},
-							freeze: true,
-							freeze_message: __("Updating Work Order status"),
-						});
-					}
+			const message =
+				(names.length === 1
+					? __("Close 1 selected Work Order?")
+					: __("Close {0} selected Work Orders?", [names.length])) +
+				"<br>" +
+				__("Once a Work Order is Closed it can't be resumed. Work Orders that can't be closed are skipped and listed.");
 
-					frappe.show_alert({
-						message: __("Selected Work Orders have been closed."),
-						indicator: "green",
-					});
-
-					listview.refresh();
-				}
-			);
+			frappe.confirm(message, () => {
+				frappe.call({
+					method: "madhav.madhav.utils.close_work_orders.close_selected",
+					args: { names: names },
+					freeze: true,
+					freeze_message: __("Closing Work Orders"),
+					callback(r) {
+						const out = r.message || {};
+						if (out.queued || out.already_running) {
+							frappe.msgprint({
+								title: __("Close selected Work Orders"),
+								indicator: "blue",
+								message: out.already_running
+									? __("These {0} Work Orders are already being closed in the background.", [out.count])
+									: __("Closing {0} Work Orders in the background. You will get a message with the result when it is done.", [out.count]),
+							});
+						} else {
+							frappe.msgprint({
+								title: __("Close selected Work Orders"),
+								indicator: (out.skipped || []).length ? "orange" : "green",
+								message: out.summary,
+							});
+						}
+						listview.clear_checked_items && listview.clear_checked_items();
+						listview.refresh();
+					},
+				});
+			});
 		});
 	},
 };
