@@ -132,3 +132,47 @@ class TestScrapInvoiceStock(FrappeTestCase):
 		after = flt(frappe.db.get_value("Bin", {"item_code": doc.items[0].item_code, "warehouse": "Scrap RD - MUPL"}, "actual_qty"))
 		self.assertAlmostEqual(before - after, qty, places=3)
 		frappe.db.rollback()
+
+
+class TestByProductInvoiceStock(FrappeTestCase):
+	"""Team feedback 14 (15 Dec 2026): by-products (item group BY PRODUCT) are sold like scrap.
+	48 Melting Scrap (SC000006) invoices since October had no Update Stock and no Delivery Note;
+	from "Delivery Note first" they would all be refused."""
+
+	MELTING = "SC000006"  # Melting Scrap, BY PRODUCT, sold by Rolling Division
+	ZINC_ASH = "SC000004"  # Zinc Ash, BY PRODUCT, sold by Unit 3
+
+	def setUp(self):
+		for item in (self.MELTING, self.ZINC_ASH):
+			if frappe.db.get_value("Item", item, "item_group") != "BY PRODUCT":
+				self.skipTest("by-product items not on this site")
+
+	def test_melting_scrap_invoice_takes_stock_from_rolling_scrap(self):
+		doc = _si([{"item_code": self.MELTING}])
+		scrap_takes_stock(doc)
+		self.assertEqual(doc.update_stock, 1)
+		self.assertEqual(doc.items[0].warehouse, "Scrap RD - MUPL")
+
+	def test_zinc_ash_invoice_takes_stock_from_unit3_scrap(self):
+		doc = _si([{"item_code": self.ZINC_ASH}], cost_center=U3)
+		scrap_takes_stock(doc)
+		self.assertEqual(doc.update_stock, 1)
+		self.assertEqual(doc.items[0].warehouse, "Scrap U3 - MUPL")
+
+	def test_by_product_with_a_finished_good_is_refused(self):
+		fg = frappe.db.get_value("Item", {"item_group": ["not in", ["SCRAP", "BY PRODUCT"]], "name": ["like", "FG%"], "disabled": 0}, "name")
+		doc = _si([{"item_code": self.MELTING}, {"item_code": fg}])
+		with self.assertRaises(frappe.ValidationError):
+			scrap_takes_stock(doc)
+
+	def test_melting_scrap_passes_delivery_note_first(self):
+		from madhav.doc_events import sales_invoice as si_rules
+
+		doc = _si([{"item_code": self.MELTING}], posting_date="2099-01-01", set_posting_time=1)
+		scrap_takes_stock(doc)  # before_validate, as on Save
+		original = si_rules.delivery_note_first_from
+		si_rules.delivery_note_first_from = lambda: frappe.utils.getdate("2026-12-21")
+		try:
+			self.assertEqual(si_rules.rows_without_delivery_note(doc), [])
+		finally:
+			si_rules.delivery_note_first_from = original
