@@ -817,3 +817,69 @@ class TestLineAddedAfterSubmit(FrappeTestCase):
 		added = _update_items_adding_a_line(so[0][0])
 		self.assertEqual(len(added), 1)
 		self.assertEqual(cint(frappe.db.get_value("Sales Order Item", added[0], "quality_required")), 0)
+
+
+class TestLineAddedLaterRealCase(FrappeTestCase):
+	"""Audit 12 Dec 2026, gap 5 (MAD-205): MU-SO26-00695 (STP00239, Quality Required) got lines
+	11-13 for FG001681 through Update Items on 10 Dec, all three with QC off. The rule of
+	team feedback 11, 1.2 (46979d8, on demo, not yet on live on 10 Dec) gives such a line the
+	order's QC. Same line again on the 12 Dec copy, rolled back."""
+
+	SO = "MU-SO26-00695"
+
+	def setUp(self):
+		needs_columns(self)
+		use_this_checkouts_hooks()
+		if not frappe.db.exists("Sales Order", {"name": self.SO, "docstatus": 1, "quality_required": 1}):
+			self.skipTest(f"{self.SO} not on this site")
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def _rows(self):
+		so = frappe.get_doc("Sales Order", self.SO)
+		return [
+			{
+				"docname": d.name, "name": d.name, "item_code": d.item_code, "qty": d.qty, "rate": d.rate,
+				"delivery_date": str(d.delivery_date), "conversion_factor": d.conversion_factor, "uom": d.uom,
+				"pieces": d.get("pieces"), "length_size": d.get("length_size"), "idx": d.idx,
+			}
+			for d in so.items
+		], so
+
+	def _update_items(self, rows):
+		import json
+
+		from madhav.api import update_child_qty_rate
+
+		with patch("madhav.api.get_workflow_name", return_value=None):
+			update_child_qty_rate("Sales Order", json.dumps(rows), self.SO)
+
+	def test_fg001681_line_added_after_submit_gets_qc(self):
+		rows, so = self._rows()
+		before = {d.name for d in so.items}
+		# What the team typed for line 12 on 10 Dec: FG001681, 2 t, 2 pcs of 10.45 m.
+		rows.append({
+			"item_code": "FG001681", "qty": 2, "rate": 69700, "delivery_date": str(so.delivery_date),
+			"conversion_factor": 1, "uom": so.items[0].uom, "pieces": 2, "length_size": 10.45,
+			"idx": len(rows) + 1,
+		})
+		self._update_items(rows)
+		added = [d for d in frappe.get_all("Sales Order Item", {"parent": self.SO},
+			["name", "item_code", "quality_required"]) if d.name not in before]
+		self.assertEqual([(d.item_code, cint(d.quality_required)) for d in added], [("FG001681", 1)])
+		self.assertTrue(qc_line.needs_qc_route(added[0].name, "Finished Goods RD - MUPL", self.SO))
+		# Lines 1-10 keep their QC; lines 11-13 are left as they are (no data change here).
+		got = dict(frappe.get_all("Sales Order Item", {"parent": self.SO, "name": ["in", list(before)]},
+			["idx", "quality_required"], as_list=True))
+		self.assertEqual({i: cint(got[i]) for i in range(1, 11)}, {i: 1 for i in range(1, 11)})
+		self.assertEqual({i: cint(got[i]) for i in (11, 12, 13)}, {11: 0, 12: 0, 13: 0})
+
+	def test_editing_an_existing_line_keeps_its_qc(self):
+		rows, so = self._rows()
+		first = next(r for r in rows if r["idx"] == 1)
+		first["qty"] = flt(first["qty"]) + 0.5
+		self._update_items(rows)
+		self.assertEqual(cint(frappe.db.get_value("Sales Order Item", first["docname"], "quality_required")), 1)
+		line_11 = next(r for r in rows if r["idx"] == 11)
+		self.assertEqual(cint(frappe.db.get_value("Sales Order Item", line_11["docname"], "quality_required")), 0)
