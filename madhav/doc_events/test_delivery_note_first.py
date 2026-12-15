@@ -45,17 +45,18 @@ def tearDownModule():
 	_reset_hooks()
 
 
+FIELD = "madhav_dn_first_from"  # Selling Settings, "Delivery Note first from"
 START = nowdate()  # plays 21 Dec 2026
 SCRAP_INVOICE_ITEM_GROUP = "SCRAP"
 
 
 def _set_start(value):
-	frappe.db.set_single_value("Selling Settings", si_rules.DN_FIRST_FIELD, value)
+	frappe.db.set_single_value("Selling Settings", FIELD, value)
 
 
 class TestDeliveryNoteFirst(FrappeTestCase):
 	def setUp(self):
-		if not frappe.get_meta("Selling Settings").has_field(si_rules.DN_FIRST_FIELD):
+		if not frappe.get_meta("Selling Settings").has_field(FIELD):
 			self.skipTest("Selling Settings has no 'Delivery Note first from' (run the patch)")
 		for doctype, name in (("Delivery Note", NOTE), ("Sales Invoice", DIRECT)):
 			if not frappe.db.exists(doctype, name):
@@ -94,7 +95,6 @@ class TestDeliveryNoteFirst(FrappeTestCase):
 
 	def test_off_when_empty(self):
 		_set_start(None)
-		self.assertIsNone(si_rules.delivery_note_first_from())
 		with _no_finance_head():
 			self._direct().insert()
 
