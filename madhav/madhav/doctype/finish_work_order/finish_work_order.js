@@ -666,20 +666,44 @@ function add_correct_button(frm) {
             const s = r.message || {};
             if (!s.allowed || frm.doc.docstatus !== 1) return;
             const left = s.hours_left == null ? "" : __(" ({0} h left)", [s.hours_left]);
-            frm.add_custom_button(__("Correct") + left, () => {
-                frappe.confirm(
-                    __("Correct {0}? Its stock entries and reservations are cancelled, and an amended copy opens. Correct quantity, pieces, length or batch there and submit it to book the production again.", [frm.doc.name]),
-                    () => frappe.call({
-                        method: `${method}.correct_finish_work_order`,
-                        args: { name: frm.doc.name },
-                        freeze: true,
-                        freeze_message: __("Cancelling and making the amended copy..."),
-                        callback(res) {
-                            if (res.message) frappe.set_route("Form", "Finish Work Order", res.message);
-                        },
-                    })
-                );
-            });
+            frm.add_custom_button(__("Correct") + left, () => correct_with_plan(frm, method));
+        },
+    });
+}
+
+// MAD-208 (15 Dec 2026): Correct also takes back the QC step. The confirm
+// lists what will be cancelled or changed; the server refuses if that has
+// changed by the time the user confirms.
+function correct_with_plan(frm, method) {
+    frappe.call({
+        method: `${method}.get_correction_plan`,
+        args: { name: frm.doc.name },
+        freeze: true,
+        callback(r) {
+            const p = r.message || {};
+            const list = (items) => "<ul>" + items.map((t) => `<li>${t}</li>`).join("") + "</ul>";
+            if ((p.blockers || []).length) {
+                frappe.msgprint({
+                    title: __("Production already used"),
+                    indicator: "red",
+                    message: __("{0} can't be corrected because the stock it made has been used:", [frm.doc.name])
+                        + list(p.blockers) + __("Cancel or change those first."),
+                });
+                return;
+            }
+            let msg = __("Correct {0}? Its stock entries and reservations are cancelled, and an amended copy opens. Correct quantity, pieces, length or batch there and submit it to book the production again.", [frm.doc.name]);
+            if ((p.changes || []).length) {
+                msg += "<br><br><b>" + __("Correct will also:") + "</b>" + list(p.changes);
+            }
+            frappe.confirm(msg, () => frappe.call({
+                method: `${method}.correct_finish_work_order`,
+                args: { name: frm.doc.name, confirmed: p.signature || [] },
+                freeze: true,
+                freeze_message: __("Cancelling and making the amended copy..."),
+                callback(res) {
+                    if (res.message) frappe.set_route("Form", "Finish Work Order", res.message);
+                },
+            }));
         },
     });
 }
