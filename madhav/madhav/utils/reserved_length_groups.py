@@ -73,6 +73,26 @@ def merge_entries_by_batch(entries):
 	return [merged[k] for k in order]
 
 
+def group_length(entries, key_length=0):
+	"""The length a group's row shows: its batches' own length.
+
+	The key rounds to the centimetre only to decide which batches share a row.
+	Team feedback 12, MAD-105: the row showed that key, so a 12.885 m batch
+	showed 12.880 on the draft note (12.885 again after Submit). One length:
+	that length; batches that differ in the third decimal: the qty-weighted
+	length, as the note works it out on Submit.
+	"""
+	lengths = [(flt(e.get("length")), flt(e.get("qty"))) for e in entries if flt(e.get("length"))]
+	if not lengths:
+		return key_length
+	if len({round(length, 6) for length, _ in lengths}) == 1:
+		return lengths[0][0]
+	total = sum(qty for _, qty in lengths)
+	if total <= QTY_EPSILON:
+		return lengths[0][0]
+	return flt(sum(length * qty for length, qty in lengths) / total, 3)
+
+
 def group_pool_by_length(entries):
 	"""Group pool entries into Delivery Note rows: warehouse + length.
 
@@ -102,6 +122,7 @@ def group_pool_by_length(entries):
 		group["entries"].sort(key=fifo_sort_key)
 		group["qty"] = flt(sum(flt(e.get("qty")) for e in group["entries"]), QTY_PRECISION)
 		group["pieces"] = sum(cint(e.get("pieces")) for e in group["entries"])
+		group["length"] = group_length(group["entries"], group["length"])
 		sres = []
 		for e in group["entries"]:
 			for sre in e.get("sres") or ([e.get("sre")] if e.get("sre") else []):

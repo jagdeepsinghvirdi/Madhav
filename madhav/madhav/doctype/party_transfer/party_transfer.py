@@ -347,11 +347,8 @@ class PartyTransfer(Document):
 			self.validate_pieces(row, source)
 
 			# Same item, any length: the team moves stock of another length
-			# too. Rows outside the receiving line's length ± 2 are marked.
-			# An F/L / T/L line takes only its range (team feedback 11, 1.3).
-			from madhav.madhav.utils.assorted_length import throw_if_out_of_range
-
-			throw_if_out_of_range(self.to_sales_order_item, batch_no=row.batch_no, length=row.length, row_idx=row.idx)
+			# too. Rows outside the receiving line's length ± 2 are marked
+			# (not on F/L / T/L or Variation Allowed lines: team feedback 12).
 			row.other_length = 0 if length_fits(self.to_sales_order_item, row.length, row.batch_no) else 1
 
 	@staticmethod
@@ -1077,10 +1074,6 @@ def get_available_reservations(to_sales_order, to_sales_order_item):
 		frappe.throw(_("Pick a line of {0}.").format(to_sales_order))
 	company = frappe.db.get_value("Sales Order", to_sales_order, "company")
 	min_len, max_len, _so_len = get_so_length_window(to_sales_order_item)
-	# F/L / T/L line: only stock inside its range is listed (team feedback 11, 1.3).
-	from madhav.madhav.utils.assorted_length import batch_length, length_in_range, line_assorted
-
-	assorted = line_assorted(to_sales_order_item)
 
 	rows = frappe.db.sql(
 		"""
@@ -1128,8 +1121,6 @@ def get_available_reservations(to_sales_order, to_sales_order_item):
 			continue
 		if is_hold(r):
 			# Under Inspection for its order: accept or reject it first.
-			continue
-		if assorted and not length_in_range(batch_length(r.batch_no, length), assorted):
 			continue
 		length_ok = min_len is None or (length and min_len <= length <= max_len)
 		out.append(

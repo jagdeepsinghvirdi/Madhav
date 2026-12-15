@@ -2763,24 +2763,60 @@ def _absorb_allocation_remainder(desired, target_qty):
     desired[largest] += remainder
 
 
-def _expand_entries_within_live_stock(item, batch_entries, originals, target_qty, already_claimed=None):
-    """Grow each bundle entry toward its proportional share of target_qty
-    without ever handing a batch more than it physically holds.
+def _stock_qty_precision():
+    return cint(frappe.get_precision("Delivery Note Item", "qty") or 3)
 
-    Availability comes from the same live Stock Ledger source as
-    get_available_qty_for_item. Batch.batch_qty is deliberately not used:
-    it is a master-data field that drifts out of step with the ledger, so
-    allocating against it lets one batch be given stock another batch
-    actually holds.
 
-    A batch whose live qty cannot be resolved is floored at what it
-    already holds rather than treated as empty — an unresolved lookup is
-    not evidence of an empty batch.
+def _round_allocation_to_stock_precision(desired, caps):
+    """Each batch's share at the stock precision (3 decimals), same total.
 
-    ``already_claimed`` subtracts qty already taken by earlier rows on the
-    same Delivery Note (same item/warehouse/batch), so a batch split
-    across two DaQ rows cannot be expanded twice to the full live balance.
+    Team feedback 12, MAD-206: 10.315 t billed over MUBT-13512 (0.595) and
+    MUBT-13573 (9.725) gave MUBT-13573 9.720288 t. Its last bars left 0.004712
+    t, and the leftover removal (a Stock Reconciliation, which ERPNext works
+    out at 3 decimals) took 0.005 t: the batch went to -0.000288 and Submit
+    failed. At 3 decimals the shares are 0.595 and 9.720, and 0.005 is left.
+
+    The total is rounded once and the rounding difference moves one unit at
+    a time to the biggest shares; a share never goes above its cap (what the
+    batch can give) or below 0.
     """
+    if not desired:
+        return desired
+    precision = _stock_qty_precision()
+    unit = 10 ** -precision
+    total = flt(sum(desired), precision)
+    rounded = []
+    for i, d in enumerate(desired):
+        value = flt(d, precision)
+        cap = flt(caps[i]) if i < len(caps) else value
+        if value > cap + 1e-9:
+            # A cap off the 3-decimal grid (0.004712 left in a batch): round
+            # down so the batch is never asked for more than it holds.
+            value = flt(int(cap / unit + 1e-9) * unit, precision)
+        rounded.append(max(0.0, value))
+    order = sorted(range(len(rounded)), key=lambda i: -flt(desired[i]))
+    steps = int(round((total - sum(rounded)) / unit))
+    while steps:
+        step = unit if steps > 0 else -unit
+        moved = False
+        for i in order:
+            value = flt(rounded[i] + step, precision)
+            cap = flt(caps[i]) if i < len(caps) else value
+            if value < 0 or value > cap + 1e-9:
+                continue
+            rounded[i] = value
+            steps += -1 if steps > 0 else 1
+            moved = True
+            if not steps:
+                break
+        if not moved:
+            break
+    return rounded
+
+
+def _live_batch_caps(item, batch_entries, originals, already_claimed=None):
+    """What each batch of the bundle can give: its live ledger balance less
+    what earlier rows of the same note already claimed."""
     warehouse = item.warehouse or frappe.db.get_value(
         "Serial and Batch Bundle", item.serial_and_batch_bundle, "warehouse"
     )
@@ -2807,6 +2843,29 @@ def _expand_entries_within_live_stock(item, batch_entries, originals, target_qty
             caps.append(max(0, flt(live) - used))
         else:
             caps.append(originals[i])
+    return caps
+
+
+def _expand_entries_within_live_stock(item, batch_entries, originals, target_qty, already_claimed=None, caps=None):
+    """Grow each bundle entry toward its proportional share of target_qty
+    without ever handing a batch more than it physically holds.
+
+    Availability comes from the same live Stock Ledger source as
+    get_available_qty_for_item. Batch.batch_qty is deliberately not used:
+    it is a master-data field that drifts out of step with the ledger, so
+    allocating against it lets one batch be given stock another batch
+    actually holds.
+
+    A batch whose live qty cannot be resolved is floored at what it
+    already holds rather than treated as empty — an unresolved lookup is
+    not evidence of an empty batch.
+
+    ``already_claimed`` subtracts qty already taken by earlier rows on the
+    same Delivery Note (same item/warehouse/batch), so a batch split
+    across two DaQ rows cannot be expanded twice to the full live balance.
+    """
+    if caps is None:
+        caps = _live_batch_caps(item, batch_entries, originals, already_claimed=already_claimed)
 
     total_original = sum(originals)
     desired = [
@@ -2828,6 +2887,46 @@ def _expand_entries_within_live_stock(item, batch_entries, originals, target_qty
         leftover -= take
 
     return desired
+
+
+def _fit_pieces_to_batch_stock(item, batch_entries, piece_alloc, weights):
+    """Keep each batch's share of the row's pieces within the bars it has.
+
+    A share above a batch's bars moves to the next batch with bars to spare
+    (entries are oldest first), so the row total stays the same. Only when no
+    batch has room does a share stay too big; the piece check after it then
+    stops the note instead of leaving a negative bar balance.
+    """
+    if not cint(frappe.get_cached_value("Item", item.item_code, "required_stock_in_pieces")):
+        return piece_alloc
+    alloc = [cint(p) for p in piece_alloc]
+    room = {}
+    for entry in batch_entries:
+        warehouse = getattr(entry, "warehouse", None) or item.warehouse
+        key = (entry.batch_no, warehouse)
+        if key not in room:
+            room[key] = max(0, cint(_batch_available_pieces_for_row(
+                frappe._dict(item_code=item.item_code, warehouse=warehouse), entry.batch_no
+            )))
+    keys = [(e.batch_no, getattr(e, "warehouse", None) or item.warehouse) for e in batch_entries]
+    over = 0
+    for i, key in enumerate(keys):
+        take = min(alloc[i], room[key])
+        over += alloc[i] - take
+        alloc[i] = take
+        room[key] -= take
+    for i, key in enumerate(keys):
+        if over <= 0:
+            break
+        if flt(weights[i]) <= 0:
+            continue
+        extra = min(over, room[key])
+        alloc[i] += extra
+        room[key] -= extra
+        over -= extra
+    if over > 0 and alloc:
+        alloc[-1] += over
+    return alloc
 
 
 def update_bundle_to_invoice_qty(item, invoice_qty, qty, deliver_as_qty, already_claimed=None):
@@ -2860,15 +2959,19 @@ def update_bundle_to_invoice_qty(item, invoice_qty, qty, deliver_as_qty, already
         # it — scale every entry by the same factor.
         desired = [target_qty * (o / total_original_qty) for o in originals]
         _absorb_allocation_remainder(desired, target_qty)
+        caps = list(originals)
     else:
+        caps = _live_batch_caps(item, batch_entries, originals, already_claimed=already_claimed)
         desired = _expand_entries_within_live_stock(
-            item, batch_entries, originals, target_qty, already_claimed=already_claimed
+            item, batch_entries, originals, target_qty, already_claimed=already_claimed, caps=caps
         )
+
+    desired = _round_allocation_to_stock_precision(desired, caps)
 
     # The bundle may not have been able to absorb the full invoice qty (a
     # batch ran out of live stock). Deliver what was actually allocated so
     # the row qty, the bundle total and the entries all agree.
-    target_qty = sum(desired)
+    target_qty = flt(sum(desired), _stock_qty_precision())
 
     # ── Apply qty change; KEEP physical pieces from the DN row ──
     from madhav.madhav.utils.stock_piece_utils import (
@@ -2900,7 +3003,18 @@ def update_bundle_to_invoice_qty(item, invoice_qty, qty, deliver_as_qty, already
         item_pieces = 0
 
     if item_pieces > 0 and target_qty > 0:
-        piece_alloc = distribute_integer_pieces(item_pieces, desired)
+        stored = [stored_entry_pieces(entry) for entry in batch_entries]
+        if item_pieces == sum(stored) and all(
+            (stored[i] > 0) == (desired[i] > 0) for i in range(len(batch_entries))
+        ):
+            # Team feedback 11, 2.2: the same bars at the billed weight. Each
+            # batch keeps its own count; sharing the row's pieces out by weight
+            # gave MUBT-14991 99 of its 98 bars (balance -1).
+            piece_alloc = stored
+        else:
+            piece_alloc = _fit_pieces_to_batch_stock(
+                item, batch_entries, distribute_integer_pieces(item_pieces, desired), desired
+            )
     else:
         piece_alloc = []
         for i, entry in enumerate(batch_entries):
@@ -3035,6 +3149,11 @@ from frappe.utils import get_datetime, add_to_date, nowtime
 
 
 def before_submit(self, method):
+    from madhav.doc_events.section_weight_billing import (
+        bill_section_weight,
+        top_up_section_weight_rows,
+    )
+
     if cint(getattr(self, "is_return", 0)):
         return
 
@@ -3056,6 +3175,8 @@ def before_submit(self, method):
     for i in self.items:
         if not i.custom_deliver_as_qty:
             i.difference_qty = 0
+            # Team feedback 12 (MAD-188): own production billed at section weight.
+            bill_section_weight(self, i, already_claimed=claimed)
             _register_dn_row_batch_claims(claimed, i)
             continue
 
@@ -3098,8 +3219,13 @@ def before_submit(self, method):
 
         _register_dn_row_batch_claims(claimed, i)
 
+    # Team feedback 11, 2.2: the billed weight above can share the bars out
+    # again; check them once more so no batch is left below 0 bars.
+    _validate_piece_availability(self)
+
     cancel_stock_reservations_from_so(self)
     create_stock_reconciliation(self)
+    top_up_section_weight_rows(self)
     self.calculate_taxes_and_totals()
 
 CANCELLED_SRE_COMMENT_PREFIX = "MADHAV_DN_CANCELLED_SRE::"

@@ -67,8 +67,11 @@ class TestDeliverExtraWithoutStockManager(FrappeTestCase):
 			r.branch = r.branch or "Rolling Division"
 		d.insert()
 		d.submit()
+		d.reload()
+		# The billed weight: the batch's weight, or its section weight when a
+		# Finish Work Order made it (team feedback 12, section_weight_billing).
 		self.assertAlmostEqual(flt(frappe.db.get_value("Sales Order Item", line.line, "delivered_qty")),
-			flt(line.delivered_qty) + flt(b["available_qty"], 3), places=3)
+			flt(line.delivered_qty) + sum(flt(i.qty) for i in d.items), places=3)
 
 
 class TestPickerOffersReservedDeliveredLine(FrappeTestCase):

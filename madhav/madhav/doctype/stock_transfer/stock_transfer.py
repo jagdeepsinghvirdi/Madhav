@@ -463,6 +463,8 @@ class StockTransfer(Document):
                         row.customer_po_no = so.po_no
 
     def before_submit(self):
+        # MAD-199: what the order lines still had to plan, before the move.
+        self._plan_before = self.lines_left_to_plan(self.rejected_order_lines())
         # Holds data collected while creating the Stock Entry so on_submit
         # can create the Stock Reservation Entries afterwards.
         # Build + validate reservation candidates BEFORE creating the Stock
@@ -523,10 +525,11 @@ class StockTransfer(Document):
                     )
                     self._fg_reservation_data.append(payload)
                 elif wor.sales_order:
-                    skipped_warehouse.append(
+                    skipped_warehouse.append((
+                        wor.sales_order_item,
                         f"Row #{row.idx}: {row.item_code} "
                         f"(target {target_wh or '-'} ≠ SO warehouse {so_wh or '-'})"
-                    )
+                    ))
             elif row.source_document_type == "Purchase Receipt":
                 pr_item = frappe.db.get_value(
                     "Purchase Receipt Item",
@@ -564,22 +567,37 @@ class StockTransfer(Document):
                     )
                     self._fg_reservation_data.append(payload)
                 else:
-                    skipped_warehouse.append(
+                    skipped_warehouse.append((
+                        pr_item.sales_order_item,
                         f"Row #{row.idx}: {row.item_code} "
                         f"(target {target_wh or '-'} ≠ SO warehouse {so_wh or '-'})"
-                    )
+                    ))
 
-        if skipped_warehouse:
+        # Shown in on_submit, after the move: a row whose line the move gives
+        # back to the Production Plan gets only that message (MAD-199).
+        self._skipped_warehouse = skipped_warehouse
+
+        self.create_stock_entry()
+
+    def notify_reservation_skipped(self, back_lines=()):
+        """The orange "Reservation Skipped" note, without the rows whose order
+        line goes back to the Production Plan: stock rejected from Quality
+        Inspection is not meant to be reserved, and the blue "Back to
+        Production Plan" message already says what happens to it (fb12,
+        MAD-199: the team saw both in one pop-up)."""
+        skipped = [
+            text for line, text in getattr(self, "_skipped_warehouse", None) or []
+            if not (line and line in back_lines)
+        ]
+        if skipped:
             frappe.msgprint(
                 _(
                     "Stock reservation was skipped because the Target Warehouse "
                     "does not match the Sales Order item warehouse:<br><ul><li>{0}</li></ul>"
-                ).format("</li><li>".join(skipped_warehouse)),
+                ).format("</li><li>".join(skipped)),
                 title=_("Reservation Skipped"),
                 indicator="orange",
             )
-
-        self.create_stock_entry()
 
     def restore_released_reservations(self):
         """On cancel: give back an own-line reservation a round 3 transfer moved.
@@ -678,6 +696,103 @@ class StockTransfer(Document):
             )
 
         self.accept_qc_holds()
+        back = self.back_to_production_plan()
+        self.notify_reservation_skipped({l.line for l, _qty, _pcs in back})
+        self.notify_back_to_production_plan(back)
+
+    # ------------------------------------------------------------------
+    # Rejected steel back to the Production Plan (team feedback 12, MAD-199)
+    # ------------------------------------------------------------------
+
+    def rejected_order_lines(self):
+        """Order lines this transfer may give back to the Production Plan: rows
+        sent to a rejected warehouse that are the line's own production (its
+        Work Order's Manufacture entry, as production_demand counts rejected
+        production, MAD-200) or stock held in QC for the line. The message
+        shows only if what the line has left to plan really goes up."""
+        lines = set()
+        for row in self.transfer_item or []:
+            target = row.target_warehouse or self.target_warehouse
+            if not target or not frappe.db.get_value("Warehouse", target, "is_rejected_warehouse"):
+                continue
+            if row.source_document_type == HOLD_SOURCE and row.source_document_name:
+                line = frappe.db.get_value(HOLD_SOURCE, row.source_document_name, "voucher_detail_no")
+            elif self.pending_hold_of(row):
+                # Stock moved to QC for the line (MAD-134).
+                line = self.pending_hold_of(row).sales_order_item
+            elif row.source_document_type == "Stock Entry" and row.source_document_name:
+                line = frappe.db.sql(
+                    """select wo.sales_order_item from `tabStock Entry` se
+                    join `tabWork Order` wo on wo.name = se.work_order
+                        and ifnull(wo.production_plan_sub_assembly_item, '') = ''
+                    where se.name = %s and se.docstatus = 1 and se.purpose = 'Manufacture'
+                        and wo.production_item = %s""",
+                    (row.source_document_name, row.item_code),
+                )
+                line = line[0][0] if line else None
+            else:
+                line = None
+            if line:
+                lines.add(line)
+        return lines
+
+    def lines_left_to_plan(self, lines):
+        """{line: (qty, pieces)} a new Production Plan would still take, for lines of
+        submitted orders that Get Sales Orders lists (not Closed or Completed)."""
+        from madhav.madhav.override.production_plan import (
+            get_remaining_pieces_for_new_production_plan,
+            get_remaining_unreserved_stock_qty,
+        )
+
+        out = {}
+        for line in lines:
+            soi = frappe.db.sql(
+                """select soi.parent, soi.idx, soi.item_code, soi.pieces, soi.production_plan_pieces
+                from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
+                where soi.name = %s and so.docstatus = 1 and so.status not in ('Closed', 'Completed')""",
+                line, as_dict=True,
+            )
+            if not soi:
+                continue
+            soi = soi[0]
+            out[line] = frappe._dict(
+                line=line, sales_order=soi.parent, idx=soi.idx, item_code=soi.item_code,
+                qty=get_remaining_unreserved_stock_qty(line),
+                pieces=get_remaining_pieces_for_new_production_plan(line, soi.pieces, soi.production_plan_pieces),
+            )
+        return out
+
+    def back_to_production_plan(self):
+        """[(line figures, qty, pieces)] that this transfer gave back to the plan."""
+        before = getattr(self, "_plan_before", None) or {}
+        after = self.lines_left_to_plan(before.keys())
+        out = []
+        for line, old in before.items():
+            new = after.get(line)
+            if not new:
+                continue
+            qty, pieces = flt(new.qty - old.qty, 3), cint(new.pieces - old.pieces)
+            # The plan lists a line by its qty; the pieces go with it.
+            if qty > 0.0005:
+                out.append((new, qty, max(pieces, 0)))
+        return out
+
+    def notify_back_to_production_plan(self, back=None):
+        if back is None:
+            back = self.back_to_production_plan()
+        if not back:
+            return
+        rows = "".join(
+            "<li>{0} line {1} ({2}): {3} MT, {4} pcs</li>".format(
+                l.sales_order, l.idx, l.item_code, frappe.format(qty, {"fieldtype": "Float", "precision": 3}), pcs)
+            for l, qty, pcs in back
+        )
+        frappe.msgprint(
+            _("This rejected quantity will come back into the Production Plan, to be planned again:")
+            + "<ul>" + rows + "</ul>",
+            title=_("Back to Production Plan"),
+            indicator="blue",
+        )
 
     # ------------------------------------------------------------------
     # QC holds (team feedback 7, Q5)
@@ -1043,15 +1158,6 @@ class StockTransfer(Document):
 
         item = so_items[0]
         so_detail = item.name
-
-        # Team feedback 11, 1.3 (sheet 9 T3): on an F/L / T/L line only bars
-        # inside the range are reserved (F/L 10-12 m, T/L 5-7 m).
-        from madhav.madhav.utils.assorted_length import production_skip_message
-
-        skip = production_skip_message(so_detail, batch_no=batch_no, length=length, item_code=item_code)
-        if skip:
-            frappe.msgprint(skip, title=_("Reservation Skipped"), indicator="orange")
-            return
 
         from madhav.madhav.doctype.batch_wise_reservation_tool.batch_wise_reservation_tool import (
             get_auto_reserve_available_qty,

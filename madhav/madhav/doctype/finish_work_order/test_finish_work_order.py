@@ -24,9 +24,11 @@ class TestFinishWorkOrderRmSplit(unittest.TestCase):
 		row = type("R", (), {"make_it_unplanned": 0, "sales_order": "SO-1", "deliver_as_qty": 1, "ready_qty": 10, "calculated_qty": 9})()
 		self.assertEqual(_pwo_basis_qty(row), 10)
 
-	def test_basis_qty_uses_calculated_when_deliver_as_qty_off(self):
+	def test_basis_qty_is_actual_weight_when_deliver_as_qty_off(self):
+		# Team feedback 12 (MAD-182 / MAD-198): the actual weight is booked on
+		# every row; before, Deliver as Qty off posted Calculated Qty (9).
 		row = type("R", (), {"make_it_unplanned": 0, "sales_order": "SO-1", "deliver_as_qty": 0, "ready_qty": 10, "calculated_qty": 9})()
-		self.assertEqual(_pwo_basis_qty(row), 9)
+		self.assertEqual(_pwo_basis_qty(row), 10)
 
 	def test_wo_qty_covers_mill_calculated_fg(self):
 		# PEN-WO-00430: mill 0.218 vs planned remaining 0.2.
@@ -204,26 +206,25 @@ class TestFwoEntryValues(unittest.TestCase):
 		self.assertTrue(any("overproduction" in e and "Qty" in e for e in errs))
 		self.assertTrue(any("overproduction" in e and "Pieces" in e for e in errs))
 
-	def test_calculated_qty_over_allowance_rejected(self):
-		# PEN-WO-00475 row 4: Qty 0.462, 100% → max 0.924. Ready 0.924 / 2 pcs
-		# is inside, but Calculated Qty 2 × 10.15 × 45.6 / 1000 = 0.926 is posted.
+	def test_calculated_qty_over_allowance_no_longer_blocks(self):
+		# PEN-WO-00475 row 4: Qty 0.462, 100% → max 0.924. Calculated Qty
+		# 0.926 used to be posted and was refused; now Actual Ready Qty 0.924
+		# is posted (team feedback 12), inside the cap.
 		row = self._row(
 			qty=0.462, pieces=1, ready_qty=0.924, ready_pieces=2, length_size=10.15,
 			standard_weight=45.6, calculated_qty=0.926, sales_order="SO-1", deliver_as_qty=0,
 		)
-		errs = self._errors([row])
-		self.assertEqual(len(errs), 1)
-		self.assertIn("Calculated Qty 0.926", errs[0])
+		self.assertEqual(self._errors([row]), [])
 
-	def test_calculated_qty_one_gram_over_is_rejected(self):
-		# 0.925 vs max 0.924 — no rounding allowance on the overproduction cap.
+	def test_actual_weight_over_allowance_rejected_when_deliver_as_qty_off(self):
+		# The cap now applies to the weight typed, on every row.
 		row = self._row(
-			qty=0.462, pieces=1, ready_qty=0.924, ready_pieces=2, length_size=10.15,
-			standard_weight=45.6, calculated_qty=0.925, sales_order="SO-1", deliver_as_qty=0,
+			qty=0.462, pieces=1, ready_qty=0.925, ready_pieces=2, length_size=10.15,
+			standard_weight=45.5, calculated_qty=0.924, sales_order="SO-1", deliver_as_qty=0,
 		)
 		errs = self._errors([row])
 		self.assertEqual(len(errs), 1)
-		self.assertIn("Calculated Qty 0.925", errs[0])
+		self.assertIn("Actual Ready Qty 0.925", errs[0])
 
 	def test_calculated_qty_exactly_at_cap_passes(self):
 		row = self._row(

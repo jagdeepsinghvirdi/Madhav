@@ -16,8 +16,6 @@ from frappe.utils import flt
 
 from madhav.madhav.report.po_sheet import po_sheet
 from madhav.madhav.report.po_sheet.bulk import posted_ready_qty, written_off_qty
-import unittest
-from madhav.release_holds import HOLD_WEIGHT_LOCK
 
 
 def _line(rows, line):
@@ -71,9 +69,10 @@ class TestReadyQtyAsPosted(FrappeTestCase):
 		base.update(kw)
 		return frappe._dict(base)
 
-	@unittest.skipIf(HOLD_WEIGHT_LOCK, "MAD-187/188/198 held on live (madhav/release_holds.py)")
-	def test_deliver_as_qty_off_is_section_weight(self):
-		self.assertEqual(posted_ready_qty(self._pwo()), 14.1504)
+	def test_deliver_as_qty_off_is_actual_weight(self):
+		# Team feedback 12, MAD-187: "Ready Qty should always be on the actual
+		# weight" (team feedback 9 had shown the section weight 14.1504).
+		self.assertEqual(posted_ready_qty(self._pwo()), 14.22)
 
 	def test_deliver_as_qty_is_scale_weight(self):
 		self.assertEqual(posted_ready_qty(self._pwo(deliver_as_qty=1)), 14.22)
@@ -85,15 +84,16 @@ class TestReadyQtyAsPosted(FrappeTestCase):
 	def test_missing_calculated_falls_back(self):
 		self.assertEqual(posted_ready_qty(self._pwo(calculated_qty=0)), 14.22)
 
-	@unittest.skipIf(HOLD_WEIGHT_LOCK, "MAD-187/188/198 held on live (madhav/release_holds.py)")
 	def test_mu_so26_00498_fg000521(self):
-		# PEN-WO-00482: 88 pcs, 14.220 on the scale, 14.150 posted and accepted.
+		# PEN-WO-00482: 88 pcs, 14.220 on the scale, 14.150 posted (before team
+		# feedback 12) and accepted. Ready shows the actual weight (MAD-187);
+		# QC Accepted stays what is in stock.
 		if not frappe.db.exists("Sales Order Item", "4396nfv7d8"):
 			self.skipTest("needs production data")
 		rows = _line(po_sheet.get_data({"sales_order": "MU-SO26-00498"}), "4396nfv7d8")
 		self.assertEqual(len(rows), 1)
-		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), 14.150, places=3)
-		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), flt(rows[0]["clearence"]), places=2)
+		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), 14.220, places=3)
+		self.assertAlmostEqual(flt(rows[0]["clearence"]), 14.150, places=2)
 		self.assertEqual(rows[0]["ready_pc"], 88)
 
 
@@ -145,6 +145,10 @@ class TestWrittenOffRows(FrappeTestCase):
 		# Before: Ready 29.78 t; now nothing ready and all of it pending again.
 		if not frappe.db.exists("Sales Order Item", "320h8qr8d9"):
 			self.skipTest("needs production data")
+		# The team closed the order on 8 Dec 2026, and a Closed order has nothing
+		# pending (Observation 7). Looked at as when it was open (rolled back).
+		self.addCleanup(frappe.db.rollback)
+		frappe.db.set_value("Sales Order", "MU-SO26-00379", "status", "To Deliver and Bill", update_modified=False)
 		rows = _line(po_sheet.get_data({"sales_order": "MU-SO26-00379"}), "320h8qr8d9")
 		self.assertEqual(len(rows), 1)
 		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), 0, places=3)

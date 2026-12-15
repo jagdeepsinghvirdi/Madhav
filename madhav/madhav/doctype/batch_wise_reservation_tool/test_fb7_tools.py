@@ -49,6 +49,20 @@ def full_orders(statuses=("To Bill", "Completed")):
 	return out
 
 
+def open_orders():
+	"""Open orders with something still to deliver and their 20 % not used up, newest first."""
+	return [
+		so for so in frappe.get_all(
+			"Sales Order",
+			filters={"docstatus": 1, "status": ["in", ["To Deliver and Bill", "To Deliver"]], "per_delivered": ["<", 99.99]},
+			pluck="name",
+			order_by="modified desc",
+			limit=30,
+		)
+		if bwrt.get_remaining_tolerance_qty(so) > 0.05
+	]
+
+
 def delivered_lines_of(so):
 	return frappe.db.sql(
 		"""select parent so, name line, item_code, qty, stock_qty, delivered_qty, conversion_factor
@@ -88,12 +102,30 @@ class TestAllowanceSummary(FrappeTestCase):
 		)
 
 	def test_max_reservable_is_the_tools_reserve_qty(self):
-		team_order_as_on_2_dec(self)
-		[o] = bwrt.get_order_allowance_summary([TEAM_ORDER])
-		rows = {r["sales_order_item"]: r for r in bwrt.fetch_sales_order_items({"sales_order": TEAM_ORDER})}
-		for l in o["lines"]:
-			self.assertEqual(rows[l["sales_order_item"]]["reserve_qty"], l["max_reservable"])
-			self.assertEqual(rows[l["sales_order_item"]]["pending_qty"], l["pending_qty"])
+		# Every line the tool lists shows the summary's Max reservable as its
+		# Reserve Qty. A line it leaves out is one not open for reservation:
+		# the team order was Closed on 8 Dec 2026, so its delivered line 1 is
+		# left out now; open orders with their 20 % left are checked too.
+		compared = 0
+		for so in [TEAM_ORDER] + open_orders()[:5]:
+			if not frappe.db.exists("Sales Order", so):
+				continue
+			[o] = bwrt.get_order_allowance_summary([so])
+			status, per_delivered = frappe.db.get_value("Sales Order", so, ["status", "per_delivered"])
+			rows = {r["sales_order_item"]: r for r in bwrt.fetch_sales_order_items({"sales_order": so})}
+			for l in o["lines"]:
+				row = rows.get(l["sales_order_item"])
+				if row is None:
+					self.assertFalse(
+						bwrt.line_open_for_reservation(l["pending_qty"], status, per_delivered, l["max_reservable"]),
+						(so, l),
+					)
+					continue
+				self.assertAlmostEqual(row["reserve_qty"], l["max_reservable"], places=3, msg=(so, l))
+				self.assertEqual(row["pending_qty"], l["pending_qty"], (so, l))
+				compared += 1
+		if not compared:
+			self.skipTest("no open order line with its 20 % left on this site")
 
 	def test_used_and_left_add_up_to_the_20_percent(self):
 		for so in [TEAM_ORDER] + full_orders()[:5]:

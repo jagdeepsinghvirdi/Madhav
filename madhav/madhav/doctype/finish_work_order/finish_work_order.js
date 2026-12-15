@@ -39,6 +39,7 @@ frappe.ui.form.on("Finish Work Order", {
     },
 
     refresh(frm) {
+        add_correct_button(frm);
         set_unplanned_checkbox_lock(frm);
         set_batch_query(frm);
         apply_work_order_filters(frm);
@@ -151,7 +152,8 @@ frappe.ui.form.on("Finish Work Order", {
 
                         row.sales_order = wo.sales_order;
                         row.deliver_as_qty = cint(wo.deliver_as_qty);
-                        if (fwo_weight_follows_pieces(row)) {
+                        if (fwo_prefills_section_weight(row)) {
+                            // A starting value only: type the scale weight.
                             row.ready_qty = fwo_section_weight_qty(row);
                         }
 
@@ -379,15 +381,6 @@ function fetch_missing_titles(frm) {
 frappe.ui.form.on("Pending Work Orders", {
     ready_qty(frm, cdt, cdn) {
         let row = locals[cdt][cdn];
-        // Team feedback 9, Q9-3: Deliver as Qty off → the weight is the
-        // section weight and can't be changed (the server sets it too).
-        if (fwo_weight_follows_pieces(row)) {
-            const section_qty = fwo_section_weight_qty(row);
-            if (flt(row.ready_qty, 3) !== section_qty) {
-                frappe.model.set_value(cdt, cdn, "ready_qty", section_qty);
-                return;
-            }
-        }
         update_fwo_work_order_totals(frm);
 
         frappe.db.get_single_value("Manufacturing Settings",
@@ -430,9 +423,6 @@ frappe.ui.form.on("Pending Work Orders", {
             update_fwo_work_order_totals(frm);
         });
         frappe.model.set_value(cdt, cdn, "calculated_qty", row.ready_pieces * row.length_size * row.standard_weight / 1000);
-        if (fwo_weight_follows_pieces(row)) {
-            frappe.model.set_value(cdt, cdn, "ready_qty", fwo_section_weight_qty(row));
-        }
         update_fwo_work_order_totals(frm);
     },
 
@@ -454,6 +444,14 @@ frappe.ui.form.on("Pending Work Orders", {
             row.sales_order = row.old_sales_order;
             row.old_sales_order = "";
             row.variation = 0;
+            // Team feedback 12 (MAD-197): back on the order, the row keeps the
+            // Work Order's Variation Allowed (any length is then reserved).
+            if (row.work_order) {
+                frappe.db.get_value("Work Order", row.work_order, "variation_allowed").then((r) => {
+                    row.variation = cint(r.message && r.message.variation_allowed);
+                    frm.refresh_field("pending_work_orders");
+                });
+            }
         }
         frm.refresh_field("pending_work_orders");
     },
@@ -478,15 +476,11 @@ frappe.ui.form.on("Pending Work Orders", {
     }
 });
 
-// Team feedback 9 (4 Dec 2026), Q9-3: a Sales Order row with Deliver as Qty
-// off takes the section weight; the weight can't be typed. Same rule as
-// weight_follows_pieces() in finish_work_order.py.
-// Live release hold (MAD-188 / 198, madhav/release_holds.py HOLD_WEIGHT_LOCK):
-// the weight can be typed, as before.
-const FWO_WEIGHT_LOCK_HELD = true;
-
-function fwo_weight_follows_pieces(row) {
-    if (FWO_WEIGHT_LOCK_HELD) return false;
+// Team feedback 12 (10 Dec 2026), MAD-188 / MAD-198: Actual Ready Qty is the
+// actual (scale) weight on every row and can be typed again (team feedback 9,
+// Q9-3 had locked it to the section weight). Fetch fills a Sales Order row
+// with Deliver as Qty off with the section weight as a starting value.
+function fwo_prefills_section_weight(row) {
     return !!(row && row.sales_order && !cint(row.deliver_as_qty) && !cint(row.make_it_unplanned));
 }
 
@@ -543,20 +537,17 @@ function check_weight_variance(frm, cdt, cdn) {
 
     if (!grid_row || !grid_row.row) return;
 
-    if (calculated > max_allowed || calculated < min_allowed) {
-        $(grid_row.on_grid_fields[0].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[1].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[2].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[3].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[4].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[5].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[6].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[7].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.on_grid_fields[8].$input).css({ "background-color": "#fff0f0" });
-        $(grid_row.row).css({ "background-color": "#fff0f0" });
-    } else {
-        $(grid_row.row).css({ "background-color": "", "border-left": "" });
-    }
+    // fb12 fixes2: the grid shows only as many columns as fit (and the user
+    // can change them), so on_grid_fields may hold fewer than 9 fields, or
+    // fields with no $input yet. Colour only those that exist; reading
+    // on_grid_fields[n].$input of a missing column threw a JS error.
+    let colour = (calculated > max_allowed || calculated < min_allowed) ? "#fff0f0" : "";
+    (grid_row.on_grid_fields || []).forEach((field) => {
+        if (field && field.$input) {
+            $(field.$input).css({ "background-color": colour });
+        }
+    });
+    $(grid_row.row).css({ "background-color": colour, "border-left": "" });
 }
 
 function set_warehouse_filter(frm, child_table, warehouse) {
@@ -661,4 +652,34 @@ function set_empty_filters(frm) {
     frm.set_query('sales_order', () => ({ filters: { name: ['in', ['']] } }));
     frm.set_query('wo_number',   () => ({ filters: { name: ['in', ['']] } }));
     frm.set_query('customer',    () => ({ filters: { name: ['in', ['']] } }));
+}
+// Team feedback 12, MAD-208: "Correction should be allowed upto 72 hours to
+// change quantity, pieces, length, batch." Correct cancels this order's own
+// entries and opens an amended copy to correct and submit again.
+function add_correct_button(frm) {
+    if (frm.doc.docstatus !== 1 || frm.is_new()) return;
+    const method = "madhav.madhav.doctype.finish_work_order.correction";
+    frappe.call({
+        method: `${method}.get_correction_status`,
+        args: { name: frm.doc.name },
+        callback(r) {
+            const s = r.message || {};
+            if (!s.allowed || frm.doc.docstatus !== 1) return;
+            const left = s.hours_left == null ? "" : __(" ({0} h left)", [s.hours_left]);
+            frm.add_custom_button(__("Correct") + left, () => {
+                frappe.confirm(
+                    __("Correct {0}? Its stock entries and reservations are cancelled, and an amended copy opens. Correct quantity, pieces, length or batch there and submit it to book the production again.", [frm.doc.name]),
+                    () => frappe.call({
+                        method: `${method}.correct_finish_work_order`,
+                        args: { name: frm.doc.name },
+                        freeze: true,
+                        freeze_message: __("Cancelling and making the amended copy..."),
+                        callback(res) {
+                            if (res.message) frappe.set_route("Form", "Finish Work Order", res.message);
+                        },
+                    })
+                );
+            });
+        },
+    });
 }

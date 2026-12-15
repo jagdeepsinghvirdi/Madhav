@@ -18,7 +18,9 @@ warehouse for made items and its trading QI warehouse) with stock above 0.
      that sent the stock (MAD-147), or the order line itself;
   3. the order the batch was made for (its Manufacture entry's Work Order or
      Finish Work Order line, as in Stock Report-Sales), or the order on the
-     Purchase Receipt line that brought it in.
+     Purchase Receipt line that brought it in. A Closed order counts here too
+     (team feedback 12, PDF 3: MUBT-14461 of MU-SO26-00427, closed after its
+     steel went to QC, showed no order or customer); Order Status says so.
   Blank when none of them names an order.
 """
 
@@ -233,7 +235,7 @@ def order_details(orders, lines, item_by_order):
 	heads = {
 		o.name: o for o in frappe.get_all(
 			"Sales Order", filters={"name": ["in", list(orders)]},
-			fields=["name", "customer", "customer_name", "po_no"],
+			fields=["name", "customer", "customer_name", "po_no", "status"],
 		)
 	} if orders else {}
 	line_rows = {
@@ -267,7 +269,7 @@ def get_data(filters, today=None):
 	for r in open_reservations(batches):
 		if r.warehouse in warehouses:
 			reservations.setdefault((r.batch_no, r.warehouse), []).append(r)
-	made_for = made_for_orders(batches)
+	made_for = made_for_orders(batches, include_closed=True)
 	bought_for = purchase_receipt_orders(batches)
 	batch_info = {
 		b.name: b for b in frappe.get_all(
@@ -311,7 +313,7 @@ def get_data(filters, today=None):
 		head = heads.get(r.sales_order) or frappe._dict()
 		line = line_rows.get(r.so_detail) or guessed.get((r.sales_order, r.item_code)) or frappe._dict()
 		r.update(customer=head.customer, customer_name=head.customer_name, po_no=head.po_no,
-			line=cint(line.idx) or None)
+			order_status=head.status, line=cint(line.idx) or None)
 		if filters.get("customer") and r.customer != filters.customer:
 			continue
 		if filters.get("sales_order") and filters.sales_order not in [r.sales_order] + (
@@ -335,6 +337,7 @@ def get_columns():
 		{"label": _("Qty (MT)"), "fieldname": "qty", "fieldtype": "Float", "precision": 3, "width": 95},
 		{"label": _("Sales Order"), "fieldname": "sales_order", "fieldtype": "Link", "options": "Sales Order",
 			"width": 130},
+		{"label": _("Order Status"), "fieldname": "order_status", "fieldtype": "Data", "width": 95},
 		{"label": _("Customer"), "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 100},
 		{"label": _("Customer Name"), "fieldname": "customer_name", "fieldtype": "Data", "width": 200},
 		{"label": _("Line"), "fieldname": "line", "fieldtype": "Int", "width": 55, "disable_total": 1},

@@ -18,10 +18,13 @@ frappe.query_reports["PO Sheet"] = {
             "default": "Manufacturing",
         },
         {
+            // Team feedback 12 (10 Dec 2026, MAD-202): several orders, as Party Name and Item.
             fieldname: "sales_order",
             label: __("Sales Order"),
-            fieldtype: "Link",
-            options: "Sales Order"
+            fieldtype: "MultiSelectList",
+            get_data: function(txt) {
+                return frappe.db.get_link_options("Sales Order", txt);
+            }
         },
 
         {
@@ -55,9 +58,13 @@ frappe.query_reports["PO Sheet"] = {
         },
         
         {
+            // Team feedback 13 (14 Dec 2026, MAD-202): several PO numbers, as Sales Order.
             fieldname: "po_no",
             label: __("PO No"),
-            fieldtype: "Data"
+            fieldtype: "MultiSelectList",
+            get_data: function(txt) {
+                return frappe.xcall("madhav.madhav.report.po_sheet.po_sheet.po_number_options", { txt: txt });
+            }
         },
         {
             "fieldname": "show_batch_wise",

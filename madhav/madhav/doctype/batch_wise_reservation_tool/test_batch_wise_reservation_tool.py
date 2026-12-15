@@ -217,7 +217,12 @@ class TestPiecesGiveQty(FrappeTestCase):
 
 def free_batch_for_open_line(min_pieces=3):
 	"""An open order line and a free batch of its item with at least
-	``min_pieces`` pieces that the line's allowance can take whole."""
+	``min_pieces`` pieces that the line's allowance can take whole.
+
+	Not a line whose batches go to Quality Inspection first (MAD-134): the
+	tool holds those in QC without a reservation."""
+	from madhav.madhav.utils.qc_line import needs_qc_route
+
 	lines = frappe.db.sql(
 		"""select soi.parent so, soi.name line, soi.item_code, soi.qty
 		from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
@@ -231,16 +236,13 @@ def free_batch_for_open_line(min_pieces=3):
 	for line in lines:
 		allowance = None
 		for wh in FG_WAREHOUSES:
+			if needs_qc_route(line.line, wh, line.so):
+				continue
 			key = (line.item_code, wh)
 			if key not in batches:
 				batches[key] = bwrt.fetch_available_batches(line.item_code, wh)
 			for b in batches[key]:
 				if cint(b["pieces"]) < min_pieces:
-					continue
-				# Team feedback 11, 1.3: an F/L / T/L line takes only its range.
-				from madhav.madhav.utils.assorted_length import batch_refusal
-
-				if batch_refusal(line.line, batch_no=b["batch"], length=b["length"]):
 					continue
 				if allowance is None:
 					allowance = bwrt.get_so_line_allowance(line.so, line.line)

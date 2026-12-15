@@ -167,7 +167,7 @@ class TestOnRealStock(FrappeTestCase):
 		r = rows[0]
 		from madhav.madhav.report.stock_report_sales.stock_report_sales import made_for_orders
 
-		self.assertEqual(r.sales_order, made_for_orders([r.batch_no])[r.batch_no][0])
+		self.assertEqual(r.sales_order, made_for_orders([r.batch_no], include_closed=True)[r.batch_no][0])
 		filtered = qpc.execute({"sales_order": r.sales_order, "customer": r.customer, "item_code": r.item_code})[1]
 		self.assertIn(r.batch_no, [x.batch_no for x in filtered])
 		self.assertTrue(all(x.customer == r.customer and x.item_code == r.item_code for x in filtered))
@@ -239,3 +239,67 @@ class TestOnRealStock(FrappeTestCase):
 			(pt.to_sales_order, qpc.FROM_QC_MOVE, se, nowdate(), 0, "0-7 days"))
 		self.assertAlmostEqual(r.qty, flt(c.q, 3), places=3)
 		self.assertNotIn(c.batch_no, [x.batch_no for x in qpc.execute({"min_days": 1})[1]])
+
+
+class TestClosedOrder(FrappeTestCase):
+	"""Team feedback 12, PDF 3 (MAD-026): MUBT-14461 (FG000862, 0.240 t) waits in
+	QC since 29 Oct. Its Manufacture entry MUST26-08676 is for Work Order
+	MFG-WO-2026-04490 of MU-SO26-00427, which was closed later. The report left
+	closed orders out, so the row showed no order and no customer."""
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def made_for_rows(self):
+		rows = [r for r in qpc.execute({})[1] if r.order_source == qpc.FROM_BATCH]
+		if not rows:
+			self.skipTest("no batch in QC made for an order")
+		return rows
+
+	def test_made_for_orders_keeps_a_closed_order_only_when_asked(self):
+		from madhav.madhav.report.stock_report_sales.stock_report_sales import made_for_orders
+
+		r = self.made_for_rows()[0]
+		frappe.db.set_value("Sales Order", r.sales_order, "status", "Closed", update_modified=False)
+		self.assertNotIn(r.batch_no, made_for_orders([r.batch_no]))  # Stock Report-Sales: unchanged
+		self.assertEqual(made_for_orders([r.batch_no], include_closed=True)[r.batch_no][0], r.sales_order)
+
+	def test_batch_of_an_order_closed_later_keeps_its_order_and_customer(self):
+		r = next((x for x in self.made_for_rows() if x.order_status != "Closed"), None)
+		if not r:
+			self.skipTest("no batch in QC made for an open order")
+		frappe.db.set_value("Sales Order", r.sales_order, "status", "Closed", update_modified=False)
+		row = next(x for x in qpc.execute({})[1] if x.batch_no == r.batch_no and x.warehouse == r.warehouse)
+		self.assertEqual(
+			(row.sales_order, row.so_detail, row.customer, row.customer_name, row.line, row.order_source, row.order_status),
+			(r.sales_order, r.so_detail, r.customer, r.customer_name, r.line, qpc.FROM_BATCH, "Closed"))
+		self.assertIn(r.batch_no, [x.batch_no for x in qpc.execute({"customer": r.customer})[1]])
+
+	def test_work_order_gives_the_order_and_line_when_nothing_else_does(self):
+		"""Every batch in QC whose Manufacture entry's Work Order names an order shows that order
+		and the Work Order's line (MUBT-14461 -> MU-SO26-00427 on 9 Dec data)."""
+		rows = qpc.execute({})[1]
+		made = frappe.db.sql(
+			"""select b.name as batch_no, wo.sales_order, wo.sales_order_item
+			from `tabBatch` b
+			join `tabStock Entry` se on se.name = b.reference_name and b.reference_doctype = 'Stock Entry'
+			join `tabWork Order` wo on wo.name = se.work_order
+			join `tabSales Order` so on so.name = wo.sales_order and so.docstatus = 1
+			where b.name in %s""", (tuple({r.batch_no for r in rows}) or ("",),), as_dict=True)
+		made = {m.batch_no: m for m in made}
+		checked = 0
+		for r in rows:
+			m = made.get(r.batch_no)
+			if not m or r.order_source != qpc.FROM_BATCH and r.sales_order:
+				continue
+			checked += 1
+			self.assertEqual((r.sales_order, r.so_detail), (m.sales_order, m.sales_order_item), r.batch_no)
+			self.assertTrue(r.customer, r.batch_no)
+			if r.so_detail:
+				self.assertEqual(r.line, cint(frappe.db.get_value("Sales Order Item", r.so_detail, "idx")))
+		if not checked:
+			self.skipTest("no batch in QC made by a Work Order")
+		if frappe.db.exists("Batch", "MUBT-14461") and any(r.batch_no == "MUBT-14461" for r in rows):
+			r = next(r for r in rows if r.batch_no == "MUBT-14461")
+			self.assertEqual(r.sales_order, "MU-SO26-00427")
+			self.assertTrue(r.customer_name)

@@ -739,13 +739,72 @@ def is_rejected_warehouse(warehouse):
     return frappe.db.get_value("Warehouse", warehouse, "is_rejected_warehouse") or False
 
 
+def order_names(value):
+    """The Sales Order filter as a list of order names.
+
+    The PO Sheet and SO Consolidated Status pick several orders (team feedback
+    12, 10 Dec 2026, MAD-202: "on the same pattern as ... multiple parties
+    selection and multiple item selection"); FG Pending To Roll and saved
+    links still send one name.
+    """
+    if not value:
+        return []
+    if isinstance(value, str):
+        value = value.strip()
+        if not value.startswith("["):
+            return [value]
+        value = frappe.parse_json(value)
+    return [v for v in value if v]
+
+
+def po_numbers(value):
+    """The PO No filter: a list of PO numbers from the multi-select, or typed text.
+
+    The PO Sheet and SO Consolidated Status pick several PO numbers (team feedback
+    13, 14 Dec 2026, MAD-202: multi-select on PO Number, like Sales Order). FG
+    Pending To Roll and saved links still send text, matched as before (contains).
+    Returns (list, None) or (None, text).
+    """
+    if not value:
+        return None, None
+    if isinstance(value, str):
+        text = value.strip()
+        if not text.startswith("["):
+            return None, text
+        value = frappe.parse_json(text)
+    values = [v for v in value if v]
+    return (values or None), None
+
+
+@frappe.whitelist()
+def po_number_options(txt=None):
+    """PO numbers of orders that are not cancelled, for the PO No multi-select."""
+    txt = (txt or "").strip()
+    rows = frappe.get_all(
+        "Sales Order",
+        filters={"docstatus": ["!=", 2], "po_no": ["like", f"%{txt}%"] if txt else ["is", "set"]},
+        fields=["po_no", "customer_name"],
+        order_by="transaction_date desc",
+        limit_page_length=500,
+    )
+    seen, out = set(), []
+    for r in rows:
+        if r.po_no and r.po_no not in seen:
+            seen.add(r.po_no)
+            out.append({"value": r.po_no, "description": r.customer_name or ""})
+        if len(out) >= 50:
+            break
+    return out
+
+
 def get_data(filters):
     filters = filters or {}
 
     so_filters = {}
 
-    if filters.get("sales_order"):
-        so_filters["name"] = filters.get("sales_order")
+    orders = order_names(filters.get("sales_order"))
+    if orders:
+        so_filters["name"] = ["in", orders]
 
     if filters.get("from_date") and filters.get("to_date"):
         so_filters["delivery_date"] = [
@@ -763,8 +822,11 @@ def get_data(filters):
             customers = frappe.parse_json(customers)
         so_filters["customer"] = ["in", customers]
 
-    if filters.get("po_no"):
-        so_filters["po_no"] = ["like", f"%{filters.get('po_no')}%"]
+    po_list, po_text = po_numbers(filters.get("po_no"))
+    if po_list:
+        so_filters["po_no"] = ["in", po_list]
+    elif po_text:
+        so_filters["po_no"] = ["like", f"%{po_text}%"]
 
     # Cancelled orders never count (team feedback, 2 Dec 2026: 79 cancelled
     # orders showed their lines, reservations and pending production). Drafts
@@ -1315,26 +1377,34 @@ def written_off_rows(pwo_rows, pwo_batch_map, bulk, party_given=()):
     order's: like stock given away, it comes off Ready and RFD, and Pending To
     Ready asks for it again. Pieces: the batch's share of the Finish row's
     pieces (the issue entries carry no pieces). Never more than the batch made,
-    less what a Party Transfer already gave away."""
+    less what a Party Transfer already gave away.
+
+    Ready is the actual weight (team feedback 12, MAD-187) while the issue
+    took the weight in stock, which on older Deliver-as-Qty-off rows was the
+    section weight: the issued share of what was posted is given away at the
+    actual weight (MU-SO26-00379: all 29.777 t issued, nothing left Ready)."""
     made = {}
     for pwo in pwo_rows or []:
         batch = pwo_batch_map.get(pwo.name)
         if batch:
-            pcs, qty = made.get(batch, (0, 0))
-            made[batch] = (pcs + flt(pwo.ready_pieces), qty + flt(pwo.ready_qty))
+            pcs, qty, posted = made.get(batch, (0, 0, 0))
+            posted_qty = bulk.posted_qty(pwo) if hasattr(bulk, "posted_qty") else flt(pwo.ready_qty)
+            made[batch] = (pcs + flt(pwo.ready_pieces), qty + flt(pwo.ready_qty), posted + posted_qty)
     given_before = {}
     for g in party_given or ():
         if g.batch_no:
             given_before[g.batch_no] = given_before.get(g.batch_no, 0) + flt(g.transfer_qty)
     rows = []
-    for batch, (pcs, qty) in made.items():
-        issued = min(flt(bulk.written_off(batch)), max(0, qty - given_before.get(batch, 0)))
-        if issued <= 0.0005 or qty <= 0:
+    for batch, (pcs, qty, posted) in made.items():
+        posted = posted or qty
+        issued = min(flt(bulk.written_off(batch)), max(0, posted - given_before.get(batch, 0)))
+        if issued <= 0.0005 or qty <= 0 or posted <= 0:
             continue
+        share = issued / posted
         rows.append(frappe._dict(
             batch_no=batch,
-            transfer_qty=issued,
-            transfer_pieces=min(pcs, round(pcs * issued / qty)),
+            transfer_qty=flt(qty * share, 6),
+            transfer_pieces=min(pcs, round(pcs * share)),
             source="Material Issue",
         ))
     return rows
