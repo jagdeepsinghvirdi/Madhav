@@ -112,6 +112,8 @@ class TestLinkPastInvoices(FrappeTestCase):
 			and account = %s and is_cancelled = 0""", (dn.name, lpi.COGS))[0][0])
 		self.assertGreater(cogs, 0)
 		self.assertAlmostEqual(b["cost"], cogs, places=0)
+		# the invoice row points at its note (the invoice's Connections show it)
+		self.assertEqual(frappe.db.get_value("Sales Invoice Item", {"parent": inv}, "delivery_note"), dn.name)
 
 	def test_running_again_links_nothing_more(self):
 		inv = _direct_invoice(1)

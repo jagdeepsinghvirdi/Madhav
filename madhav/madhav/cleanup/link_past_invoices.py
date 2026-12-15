@@ -252,11 +252,16 @@ def link_invoice(invoice, rows):
 	dn.set_posting_time = 1
 	dn.posting_date = nowdate()
 	dn.posting_time = nowtime()
-	dn.remarks = (f"Linked to {invoice} (invoiced without a Delivery Note): the cost of the steel it sold, "
-		"booked on the clean-up date (Harsh, 16 Dec 2026).")
 	dn.flags.ignore_permissions = True
 	dn.insert(ignore_permissions=True)
 	dn.submit()
+	# The invoice shows its note (Connections, and the row's Delivery Note) only through its own row fields.
+	for d in dn.items:
+		if d.si_detail and not frappe.db.get_value("Sales Invoice Item", d.si_detail, "delivery_note"):
+			frappe.db.set_value("Sales Invoice Item", d.si_detail, {"delivery_note": dn.name, "dn_detail": d.name},
+				update_modified=False)
+	dn.add_comment("Comment", f"Linked to {invoice}, which was invoiced without a Delivery Note: this note books "
+		"the cost of the steel it sold, on the clean-up date (Harsh, 16 Dec 2026).")
 	return dn, allocs
 
 
