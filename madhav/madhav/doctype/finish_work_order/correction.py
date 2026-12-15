@@ -407,6 +407,15 @@ def check_correction_allowed(doc, now=None):
 		return
 	check_correction_window(doc, now=now)
 	reasons = correction_blockers(doc)
+	if reasons and not correction_plan(doc).blockers:
+		# Only the QC step (or a draft Delivery Note) holds the batches: Correct takes those back
+		# first, plain Cancel does not (MAD-208 wording, 15 Dec 2026).
+		frappe.throw(
+			_("{0} can't be cancelled directly, because its batches have gone on:").format(doc.name)
+			+ "<br>" + "<br>".join(reasons)
+			+ "<br>" + _("Use <b>Correct</b> instead: it takes back the QC step first, then cancels it and opens a copy to fix."),
+			title=_("Use Correct"),
+		)
 	if reasons:
 		frappe.throw(
 			_("{0} can't be corrected or cancelled because the stock it made has been used:").format(doc.name)
