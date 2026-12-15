@@ -22,7 +22,9 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, flt, formatdate, get_link_to_form, getdate, nowdate
 
-SCRAP_ITEM_GROUPS = ("SCRAP",)
+# By-products (Melting Scrap, Zinc Ash, Zinc Dross, Wastage) are sold like scrap: with Update Stock
+# from the unit's scrap warehouse (team feedback 14, 15 Dec 2026).
+SCRAP_ITEM_GROUPS = ("SCRAP", "BY PRODUCT")
 
 
 def _scrap_items(item_codes):
@@ -72,7 +74,7 @@ def scrap_takes_stock(doc, method=None):
 	if other and not doc.get("update_stock"):
 		frappe.throw(
 			_(
-				"Scrap ({0}) must be invoiced on its own invoice, which takes it out of stock. "
+				"Scrap and by-products ({0}) must be invoiced on their own invoice, which takes them out of stock. "
 				"Please move {1} to another invoice."
 			).format(
 				", ".join(sorted({d.item_code for d in scrap_rows})),
@@ -358,7 +360,7 @@ def delivery_note_first(doc, method=None):
 			"From {0} every sales invoice is made from a Delivery Note. These rows have no "
 			"Delivery Note:<ul>{1}</ul>Make the Delivery Note first, then the invoice from it: "
 			"open the Delivery Note, then <b>Create &gt; Sales Invoice</b>. "
-			"Scrap is sold with <b>Update Stock</b> ticked."
+			"Scrap and by-products are sold with <b>Update Stock</b> ticked."
 		).format(formatdate(delivery_note_first_from()), listed),
 		title=_("Delivery Note first"),
 	)

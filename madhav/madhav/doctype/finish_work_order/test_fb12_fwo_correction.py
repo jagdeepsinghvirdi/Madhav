@@ -32,11 +32,29 @@ def _doc(name="FWO-1", **kw):
 
 
 class TestWindow(FrappeTestCase):
-	def check(self, hours, blockers=()):
+	def check(self, hours, blockers=(), correct_blockers=None):
+		"""correct_blockers: what Correct itself can't take back (default: the same as plain Cancel)."""
 		doc = _doc()
+		plan = frappe._dict(blockers=list(blockers if correct_blockers is None else correct_blockers))
 		with patch(f"{MOD}.submitted_at", return_value=add_to_date(NOW, hours=-hours)), \
-			patch(f"{MOD}.correction_blockers", return_value=list(blockers)):
+			patch(f"{MOD}.correction_blockers", return_value=list(blockers)), \
+			patch(f"{MOD}.correction_plan", return_value=plan):
 			c.check_correction_allowed(doc, now=NOW)
+
+	def test_cancel_after_qc_points_to_correct(self):
+		# MAD-208 wording (15 Dec 2026): the batch only went on to QC, which Correct takes back.
+		with self.assertRaises(frappe.ValidationError) as e:
+			self.check(1, ["Row 1: batch B1 has moved on: Stock Entry STE-1."], correct_blockers=[])
+		msg = str(e.exception)
+		self.assertIn("Correct", msg)
+		self.assertIn("STE-1", msg)
+		self.assertNotIn("can't be corrected", msg)
+
+	def test_cancel_after_delivery_still_says_it_cannot_be_corrected(self):
+		with self.assertRaises(frappe.ValidationError) as e:
+			self.check(1, ["Row 1: batch B1 has moved on: Delivery Note DN-1."],
+				correct_blockers=["Row 1: batch B1 is on submitted Delivery Note DN-1."])
+		self.assertIn("can't be corrected or cancelled", str(e.exception))
 
 	def test_71_hours_is_allowed(self):
 		self.check(71)
