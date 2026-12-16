@@ -4,12 +4,14 @@
 Causes found, and what each step does:
 1. A Stock Entry row without an expense account (MUST26-00441, Material Receipt of FGG00001): the row gets the
    company's Stock Adjustment account, which its accounts entry already uses.
-2. Two invoices to Unit 1 still flagged "internal customer" (MU/G3/26-27/0041 and its fellow credit note
-   CNS/26-27/00003, 21 Apr), from a time the customer was flagged; it no longer is, and every other sale to our own
-   units is booked as a normal sale. As internal transfers their revaluation fails (no unit warehouse on the credit
-   note) or, for 0041, would put the 1.55 t into Unit 1 a second time (Unit 1 received it on its own Purchase Receipt
-   MUPR26-00223). The flag (and 0041's unit warehouse) is cleared on these failed ones only, so they book as normal
-   sales: the cost leaves Stock In Hand to Cost of Goods Sold, and the credit note brings it back.
+2. One shipment of 1.55 t of RM000420 from Unit 3 to Unit 1 (April) is on four documents: Delivery Note DCA/26-27/0790
+   took it out of STORE-U3; invoice MU/G3/26-27/0037 (internal, no stock) was credited back by CNS/26-27/00003, which
+   brought it back into STORE-U3 with no unit warehouse on its row (its revaluation fails on that); MU/G3/26-27/0041
+   invoiced it again as an internal transfer to Raw Material U1; and Unit 1 received it on its own Purchase Receipt
+   MUPR26-00223. The credit note's row gets Raw Material U1 as its unit warehouse and 0041's cost rate, so it takes
+   back from Unit 1, at the same cost, what 0041 puts there: Unit 3 is down 1.55 t once and Unit 1 up 1.55 t once,
+   and both documents' stock and accounts agree. Both stay internal, so sales and the customer's balance do not
+   change.
 3. Sales invoices with Update Stock switched on after submit: they claim to move stock but have no stock records and
    no cost (11 invoices, mostly June). Update Stock goes back off, and each is linked to the steel it sold the same way
    as the 16 Dec clean-up (link_past_invoices): a Delivery Note made from it, dated the run day, from the oldest free
@@ -84,18 +86,24 @@ def fill_stock_entry_expense():
 	return [[r.parent, r.idx] for r in rows]
 
 
-def normalise_internal_invoices():
-	"""Failed revaluations of Sales Invoices still flagged internal while their customer no longer is: clear the flag
-	and the rows' unit warehouse, so the invoice books as the normal sale (or return) every other unit sale is."""
-	names = sorted({r.voucher_no for r in failed() if r.voucher_type == "Sales Invoice"})
+# credit note: (unit warehouse it takes the stock back from, the invoice that put the same stock there)
+INTERNAL_RETURN = {"CNS/26-27/00003": ("Raw Material U1 - MUPL", "MU/G3/26-27/0041")}
+
+
+def fill_internal_return_warehouse():
+	"""Step 2: the internal credit note's unit warehouse, and the cost rate of the invoice whose stock it takes back."""
 	out = []
-	for n in names:
-		si = frappe.db.get_value("Sales Invoice", n, ["is_internal_customer", "customer"], as_dict=True)
-		if not si or not si.is_internal_customer or frappe.db.get_value("Customer", si.customer, "is_internal_customer"):
+	for inv, (wh, source) in INTERNAL_RETURN.items():
+		if not frappe.db.exists("Sales Invoice", {"name": inv, "docstatus": 1, "is_internal_customer": 1}):
 			continue
-		frappe.db.set_value("Sales Invoice", n, "is_internal_customer", 0, update_modified=False)
-		frappe.db.sql("update `tabSales Invoice Item` set target_warehouse = null where parent = %s", n)
-		out.append(n)
+		qty, value = frappe.db.sql("""select sum(actual_qty), sum(stock_value_difference) from `tabStock Ledger Entry`
+			where voucher_type = 'Sales Invoice' and voucher_no = %s and is_cancelled = 0 and actual_qty < 0""", source)[0]
+		rate = round(float(value) / float(qty), 6) if qty else None
+		frappe.db.sql("""update `tabSales Invoice Item` set target_warehouse = %s where parent = %s
+			and ifnull(target_warehouse, '') = ''""", (wh, inv))
+		if rate:
+			frappe.db.sql("update `tabSales Invoice Item` set incoming_rate = %s where parent = %s", (rate, inv))
+		out.append([inv, wh, rate])
 	return out
 
 
@@ -175,7 +183,7 @@ def run(commit=True):
 	save_state(state)
 	try:
 		state["1 stock entry expense"] = fill_stock_entry_expense()
-		state["2 internal invoices"] = normalise_internal_invoices()
+		state["2 internal return warehouse"] = fill_internal_return_warehouse()
 		if commit:
 			frappe.db.commit()
 		state["3 invoices without stock"] = link_unstocked_invoices(state, commit)

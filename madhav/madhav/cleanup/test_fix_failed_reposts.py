@@ -95,24 +95,26 @@ class TestFixFailedReposts(FrappeTestCase):
 			self.assertTrue(ffr.needs_no_recreate(r))
 			self.assertFalse(ffr.needs_no_recreate(frappe._dict(r, voucher_type="Stock Entry")))
 
-	def test_stale_internal_flag_is_cleared_only_on_invoices_with_a_failed_revaluation(self):
-		failed_inv, other_inv = _direct_invoice(1.0), _direct_invoice(1.0)
-		for n in (failed_inv, other_inv):
-			frappe.db.set_value("Sales Invoice", n, "is_internal_customer", 1)
-			frappe.db.sql("update `tabSales Invoice Item` set target_warehouse = 'Finished Goods - MUPL' where parent = %s", n)
-		_failed_riv("Sales Invoice", failed_inv)
-		self.assertEqual(ffr.normalise_internal_invoices(), [failed_inv])
-		self.assertEqual(frappe.db.get_value("Sales Invoice", failed_inv, "is_internal_customer"), 0)
-		self.assertIsNone(frappe.db.get_value("Sales Invoice Item", {"parent": failed_inv}, "target_warehouse"))
-		self.assertEqual(frappe.db.get_value("Sales Invoice", other_inv, "is_internal_customer"), 1)
-
-	def test_internal_flag_stays_when_the_customer_is_still_internal(self):
+	def test_internal_credit_note_gets_the_unit_warehouse_and_stays_internal(self):
 		inv = _direct_invoice(1.0)
 		frappe.db.set_value("Sales Invoice", inv, "is_internal_customer", 1)
-		_failed_riv("Sales Invoice", inv)
-		frappe.db.set_value("Customer", CUSTOMER, "is_internal_customer", 1)
-		self.assertEqual(ffr.normalise_internal_invoices(), [])
+		source = frappe.db.get_value("Stock Ledger Entry", {"voucher_type": "Sales Invoice", "is_cancelled": 0,
+			"actual_qty": ["<", 0], "stock_value_difference": ["<", 0]}, "voucher_no")
+		qty, value = frappe.db.sql("""select sum(actual_qty), sum(stock_value_difference) from `tabStock Ledger Entry`
+			where voucher_no = %s and is_cancelled = 0 and actual_qty < 0""", source)[0]
+		with patch.dict(ffr.INTERNAL_RETURN, {inv: ("Raw Material U1 - MUPL", source)}, clear=True):
+			out = ffr.fill_internal_return_warehouse()
+		self.assertEqual(out[0][:2], [inv, "Raw Material U1 - MUPL"])
+		row = frappe.db.get_value("Sales Invoice Item", {"parent": inv}, ["target_warehouse", "incoming_rate"], as_dict=True)
+		self.assertEqual(row.target_warehouse, "Raw Material U1 - MUPL")
+		self.assertAlmostEqual(row.incoming_rate, float(value) / float(qty), places=2)  # the source invoice's cost
 		self.assertEqual(frappe.db.get_value("Sales Invoice", inv, "is_internal_customer"), 1)
+
+	def test_a_credit_note_no_longer_internal_is_left_alone(self):
+		inv = _direct_invoice(1.0)
+		with patch.dict(ffr.INTERNAL_RETURN, {inv: ("Raw Material U1 - MUPL", "x")}, clear=True):
+			self.assertEqual(ffr.fill_internal_return_warehouse(), [])
+		self.assertFalse(frappe.db.get_value("Sales Invoice Item", {"parent": inv}, "target_warehouse"))
 
 	def test_cancelled_failed_revaluations_are_marked_cancelled(self):
 		riv = _failed_riv("Sales Invoice", _direct_invoice(1.0), docstatus=2)
