@@ -1219,3 +1219,23 @@ frappe.ui.form.on("Sales Order Item", {
         }
     },
 });
+
+// Team item 7 (16 Dec 2026): the item rows' Blanket Order drop-down shows each order's
+// rate, end date and customer. ERPNext sets its own query in its setup, which runs after
+// this file's setup, so ours is set on onload.
+frappe.ui.form.on("Sales Order", {
+    onload(frm) {
+        frm.set_query("blanket_order", "items", function (doc, cdt, cdn) {
+            const row = locals[cdt][cdn];
+            return {
+                query: "madhav.madhav.utils.blanket_order.blanket_order_query",
+                filters: {
+                    blanket_order_type: "Selling",
+                    party: doc.customer,
+                    company: doc.company,
+                    item: row.item_code,
+                },
+            };
+        });
+    },
+});
