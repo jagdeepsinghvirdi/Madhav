@@ -181,7 +181,9 @@ class TestPlan(FrappeTestCase):
 # ── Real data (each test rolls back) ────────────────────────────────────────
 
 
-def open_qc_work_order(exclude=(), sales_order=None):
+def open_qc_work_order(exclude=(), sales_order=None, nothing_reserved=False):
+	"""``nothing_reserved``: the order has no stock reserved yet, so a note
+	made from its reserved stock holds only what the test produces."""
 	rows = frappe.db.sql(
 		"""select wo.name, wo.production_item, wo.fg_warehouse, wo.sales_order, wo.sales_order_item,
 			wo.qty, wo.produced_qty, wo.pending_pcs, wo.length, wo.variation_allowed, wo.item_name,
@@ -197,8 +199,11 @@ def open_qc_work_order(exclude=(), sales_order=None):
 			and wo.fg_warehouse = soi.warehouse and i.has_batch_no = 1
 			and wo.qty - wo.produced_qty > 2 and wo.pending_pcs > 10 and i.weight_per_meter > 0
 			and (%(so)s is null or wo.sales_order = %(so)s)
+			and (%(alone)s = 0 or not exists (select 1 from `tabStock Reservation Entry` sre
+				where sre.voucher_type = 'Sales Order' and sre.voucher_no = wo.sales_order
+					and sre.docstatus = 1 and sre.status not in ('Cancelled', 'Delivered')))
 		order by wo.creation desc limit 60""",
-		{"so": sales_order},
+		{"so": sales_order, "alone": cint(nothing_reserved)},
 		as_dict=True,
 	)
 	for wo in rows:
@@ -218,9 +223,9 @@ def open_qc_work_order(exclude=(), sales_order=None):
 	return None, None
 
 
-def qc_fwo(test, pieces=10, exclude=(), sales_order=None):
+def qc_fwo(test, pieces=10, exclude=(), sales_order=None, nothing_reserved=False):
 	"""A Finish Work Order on a QC line, submitted: its batch is in Quality Inspection."""
-	wo, rm = open_qc_work_order(exclude, sales_order)
+	wo, rm = open_qc_work_order(exclude, sales_order, nothing_reserved)
 	if not wo:
 		test.skipTest("no open Work Order on a QC line with raw material")
 	qty = flt(pieces * flt(wo.length) * flt(wo.weight_per_meter) / 1000 * 1.02, 3)
@@ -381,7 +386,9 @@ class TestCorrectAfterQC(FrappeTestCase):
 		self.assertAlmostEqual(balance(batch), 0, places=6)
 
 	def test_draft_note_rows_removed_and_named(self):
-		wo, fwo, batch = qc_fwo(self)
+		# An order with nothing reserved yet (on the 16 Dec copy the newest
+		# order picked had 42 other reserved rows, so its note held 43).
+		wo, fwo, batch = qc_fwo(self, nothing_reserved=True)
 		qc_transfer([batch])
 		dn, ours = draft_note(wo, batch)
 		if not ours:

@@ -88,14 +88,43 @@ class TestReserveOnDeliveredLine(FrappeTestCase):
 		frappe.db.rollback()
 
 	def _case(self):
+		# The item must also be free in the warehouse as a whole (ERPNext's own
+		# figure, the third ceiling of get_reservation_ceiling): on the 16 Dec
+		# copy MUBT-13768 is free by batch, but a stale reservation on a batch
+		# that has left the warehouse (MAT-SRE-2026-03746, MUBT-14991) takes
+		# all of FG002776 in Finished Goods RD.
+		from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+			get_available_qty_to_reserve,
+		)
+
+		item_free = {}
 		for line in delivered_lines():
 			allowance = bwrt.get_so_line_allowance(line.so, line.line)
 			if allowance <= 0:
 				continue
 			for wh in FG_WAREHOUSES:
 				for b in bwrt.fetch_available_batches(line.item_code, wh):
-					if 0 < flt(b["available_qty"]) <= allowance and cint(b["pieces"]) > 0:
+					if not (0 < flt(b["available_qty"]) <= allowance and cint(b["pieces"]) > 0):
+						continue
+					key = (line.item_code, wh)
+					if key not in item_free:
+						item_free[key] = flt(get_available_qty_to_reserve(line.item_code, wh))
+					if flt(b["available_qty"], 3) <= item_free[key] + 0.0005:
 						return line, wh, b, allowance
+		# None on the 16 Dec copy: the free stock left in the finished-goods
+		# warehouses is not of an item a delivered line ordered. Then an open
+		# line with a free batch is marked delivered in full (rolled back in
+		# tearDown), as a dispatch would leave it.
+		# The order's 20 % must be able to take the batch; the line's allowance
+		# is then not checked here, so a tool that refuses a delivered line
+		# fails the test instead of skipping it.
+		case = free_batch_for_open_line(min_pieces=1)
+		if case and flt(case[2]["available_qty"]) <= bwrt.get_remaining_tolerance_qty(case[0].so):
+			line, wh, b = case
+			frappe.db.set_value("Sales Order Item", line.line, "delivered_qty", line.qty, update_modified=False)
+			line = frappe._dict(line, delivered_qty=line.qty)
+			self.assertIn(line.line, [d.line for d in delivered_lines()])
+			return line, wh, b, bwrt.get_so_line_allowance(line.so, line.line)
 		self.skipTest("no free batch for a fully delivered open line on this site")
 
 	def _tool(self, line, wh):
@@ -223,16 +252,26 @@ def free_batch_for_open_line(min_pieces=3):
 	tool holds those in QC without a reservation."""
 	from madhav.madhav.utils.qc_line import needs_qc_route
 
+	from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import (
+		get_available_qty_to_reserve,
+	)
+
+	# Lines of items with free stock in a finished-goods warehouse. It was the
+	# newest 300 open lines; on the 16 Dec copy none of those has free stock,
+	# so the search starts from the stock.
 	lines = frappe.db.sql(
-		"""select soi.parent so, soi.name line, soi.item_code, soi.qty
+		"""select distinct soi.parent so, soi.name line, soi.item_code, soi.qty, soi.idx
 		from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
-		where so.docstatus = 1 and so.company = %s
+		join `tabBin` bin on bin.item_code = soi.item_code and bin.warehouse in %(wh)s
+			and bin.actual_qty - bin.reserved_stock > 0.001
+		where so.docstatus = 1 and so.company = %(company)s
 			and so.status not in ('Closed', 'Completed', 'On Hold') and so.per_delivered < 99.99
 			and soi.stock_qty > soi.delivered_qty * ifnull(soi.conversion_factor, 1)
-		order by so.name desc limit 300""",
-		COMPANY, as_dict=True,
+		order by so.name desc, soi.idx limit 300""",
+		{"company": COMPANY, "wh": FG_WAREHOUSES}, as_dict=True,
 	)
 	batches = {}
+	item_free = {}
 	for line in lines:
 		allowance = None
 		for wh in FG_WAREHOUSES:
@@ -246,7 +285,12 @@ def free_batch_for_open_line(min_pieces=3):
 					continue
 				if allowance is None:
 					allowance = bwrt.get_so_line_allowance(line.so, line.line)
-				if 0 < flt(b["available_qty"]) <= allowance:
+				if not 0 < flt(b["available_qty"]) <= allowance:
+					continue
+				# Free in the warehouse as a whole too (ERPNext's own figure).
+				if key not in item_free:
+					item_free[key] = flt(get_available_qty_to_reserve(line.item_code, wh))
+				if flt(b["available_qty"], 3) <= item_free[key] + 0.0005:
 					return line, wh, b
 	return None
 

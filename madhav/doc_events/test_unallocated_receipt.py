@@ -9,7 +9,9 @@ STP00012 had 10 outstanding invoices up to that day (₹30.7 lakh, two of them �
 customers had nothing outstanding.
 
 On Submit a warning (not a refusal); the form asks first (public/js/payment_entry.js).
-Real data from the 12 Dec copy of live; every test rolls back.
+Real data from the copy of live; every test rolls back. The customer's outstanding
+invoices change as live goes on (16 Dec copy: 9 left), so the expected counts and names are
+read from the data at run time.
 """
 
 import frappe
@@ -57,11 +59,41 @@ def _draft_copy(name, **kw):
 	return doc
 
 
+def _outstanding_before(doc):
+	"""The customer's invoices posted on or before the receipt with more than ₹1 outstanding,
+	newest first: read straight from the table, not through the code under test."""
+	return frappe.db.sql(
+		"""select name, outstanding_amount from `tabSales Invoice`
+		where docstatus = 1 and company = %s and customer = %s and posting_date <= %s
+			and outstanding_amount > 1
+		order by posting_date desc, name desc""",
+		(doc.company, doc.party, doc.posting_date),
+		as_dict=True,
+	)
+
+
 class TestUnallocatedReceipt(FrappeTestCase):
 	def setUp(self):
 		for name in (REAL, ADVANCE):
 			if not frappe.db.exists("Payment Entry", name):
 				self.skipTest(f"{name} not on this site")
+		self.outstanding = _outstanding_before(frappe.get_doc("Payment Entry", REAL))
+		if len(self.outstanding) < 2:
+			self.skipTest(f"STP00012 has {len(self.outstanding)} outstanding invoice(s) up to {REAL}; need 2 or more")
+
+	def assertListsInvoices(self, msg, invoices):
+		"""The count, the first five newest first, then "and N more"."""
+		self.assertIn(f"{len(invoices)} outstanding invoice", msg)
+		shown = [inv.name for inv in invoices[:5]]
+		for name in shown:
+			self.assertIn(name, msg)
+		self.assertEqual([msg.index(n) for n in shown], sorted(msg.index(n) for n in shown))  # newest first
+		for inv in invoices[5:]:
+			self.assertNotIn(f">{inv.name}<", msg)
+		if len(invoices) > 5:
+			self.assertIn(f"and {len(invoices) - 5} more", msg)
+		else:
+			self.assertNotIn(" more</li>", msg)
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -76,10 +108,7 @@ class TestUnallocatedReceipt(FrappeTestCase):
 		self.assertIsNotNone(msg)
 		self.assertIn("STP00012", msg)
 		self.assertIn("5,69,430", msg)
-		self.assertIn("10 outstanding invoice", msg)
-		self.assertIn("MU/RM/26-27/4175", msg)  # newest first
-		self.assertIn("MU/RM/26-27/4086", msg)
-		self.assertIn("and 5 more", msg)
+		self.assertListsInvoices(msg, self.outstanding)
 		self.assertIn("Payment Reconciliation", msg)
 		self.assertIn("advance", msg)
 
@@ -143,7 +172,8 @@ class TestUnallocatedReceipt(FrappeTestCase):
 		})
 		doc.unallocated_amount = flt(doc.paid_amount) - flt(inv.outstanding_amount)
 		msg = pe_rules.unallocated_receipt_message(doc)
-		self.assertIn("9 outstanding invoice", msg)
+		self.assertEqual(inv.name, self.outstanding[0].name)
+		self.assertListsInvoices(msg, self.outstanding[1:])
 		self.assertNotIn(inv.name, msg)
 
 	def test_one_rupee_left_does_not_warn(self):

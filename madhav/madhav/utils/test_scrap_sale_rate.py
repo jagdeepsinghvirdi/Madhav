@@ -265,8 +265,41 @@ def _expected_sale_rate(item, posting_date):
 	return flt(rows[0][0]) if rows and rows[0][0] else None
 
 
+def _can_post_again(se):
+	"""A copy posted at the entry's own time takes its raw-material batches a second time: each
+	batch must hold that much more at every point from then on, or the copy is refused as a
+	negative batch. (Since the 16 Dec clean-ups the newest entries' batches are used up, e.g.
+	MUBT-14757 of MUST26-11389.) Its Work Order must also have room for the copy's output
+	(MFG-WO-2026-05276 is done: 17.06 made of 17)."""
+	if se.work_order:
+		wo = frappe.db.get_value("Work Order", se.work_order, ["qty", "produced_qty"], as_dict=True)
+		pct = flt(frappe.db.get_single_value("Manufacturing Settings", "overproduction_percentage_for_work_order"))
+		if not wo or flt(wo.produced_qty) + flt(se.fg_completed_qty) > flt(wo.qty) * (1 + pct / 100) + 1e-6:
+			return False
+	ts = frappe.db.get_value("Stock Ledger Entry", {"voucher_no": se.name, "is_cancelled": 0}, "min(posting_datetime)")
+	for d in se.items:
+		if not (d.s_warehouse and d.serial_and_batch_bundle):
+			continue
+		for e in frappe.get_all("Serial and Batch Entry", {"parent": d.serial_and_batch_bundle}, ["batch_no", "qty"]):
+			running, low = 0.0, None
+			for r in frappe.db.sql(
+				"""select sbe.qty, sle.posting_datetime from `tabStock Ledger Entry` sle
+				join `tabSerial and Batch Entry` sbe on sbe.parent = sle.serial_and_batch_bundle
+				where sbe.batch_no = %s and sle.warehouse = %s and sle.is_cancelled = 0
+				order by sle.posting_datetime, sle.creation""",
+				(e.batch_no, d.s_warehouse), as_dict=True,
+			):
+				running += flt(r.qty)
+				if r.posting_datetime >= ts:
+					low = running if low is None else min(low, running)
+			if low is None or low < abs(flt(e.qty)) - 1e-6:
+				return False
+	return True
+
+
 def _source_entry(scrap_items, max_scrap_rows=None):
-	"""Latest submitted Manufacture entry of the company with exactly these scrap items."""
+	"""Latest submitted Manufacture entry of the company with exactly these scrap items, whose
+	raw-material batches can be taken again."""
 	names = frappe.db.sql_list(
 		"""select se.name from `tabStock Entry` se
 		where se.purpose = 'Manufacture' and se.docstatus = 1 and se.company = %s
@@ -276,7 +309,9 @@ def _source_entry(scrap_items, max_scrap_rows=None):
 	for name in names:
 		items = sorted(frappe.get_all("Stock Entry Detail", {"parent": name, "is_scrap_item": 1}, pluck="item_code"))
 		if items == sorted(scrap_items):
-			return frappe.get_doc("Stock Entry", name)
+			se = frappe.get_doc("Stock Entry", name)
+			if _can_post_again(se):
+				return se
 	return None
 
 
@@ -328,6 +363,13 @@ class TestOnLocalData(unittest.TestCase):
 
 	def tearDown(self):
 		frappe.db.rollback(save_point="scrap_sale_rate")
+		# ERPNext's per-request caches (get_serial_from_sabb, is_repack_entry, ...) are keyed by
+		# names the rollback hands out again (MUST26-11466, SABB-...): a web request starts
+		# with them empty, so the next test does too. Without this, a copy posted after
+		# test_cancel_and_amend took its raw material at 0.
+		cache = getattr(frappe.local, "request_cache", None)
+		if cache is not None:
+			cache.clear()
 		frappe.flags.mute_messages = self._mute
 		frappe.local.message_log = self._log
 
@@ -356,7 +398,8 @@ class TestOnLocalData(unittest.TestCase):
 		# the finished good is lower than the inputs by the scrap value
 		self.assertAlmostEqual(sle[fg_row.item_code].stock_value_difference, rm_value - flt(scrap_row.transfer_qty * rate, 2), places=2)
 		# the same copy today (setting off): scrap at the finished good's rate, as posted
-		self.assertAlmostEqual(_row(src, SCRAP).basic_rate, next(d for d in src.items if d.is_finished_item).basic_rate, places=4)
+		# (2 places: the two rates are rounded separately, MUST26-11437 46165.907095 / 46165.906950)
+		self.assertAlmostEqual(_row(src, SCRAP).basic_rate, next(d for d in src.items if d.is_finished_item).basic_rate, places=2)
 		self.assertEqual(frappe.local.message_log, [])
 
 	def test_real_entry_with_a_scrap_not_sold_last_month(self):
@@ -392,8 +435,10 @@ class TestOnLocalData(unittest.TestCase):
 			self.skipTest("no Manufacture entry with one FG cutting scrap row")
 		se = self._post(_copy(src), start=add_days(src.posting_date, 1))
 		self.assertAlmostEqual(_row(se, SCRAP).basic_rate, _row(src, SCRAP).basic_rate, places=4)
+		# 2 places: the finished good's rate is worked out again (a rupee rate per tonne;
+		# 46165.907095 against 46165.906950 posted on MUST26-11437)
 		self.assertAlmostEqual(next(d for d in se.items if d.is_finished_item).basic_rate,
-			next(d for d in src.items if d.is_finished_item).basic_rate, places=4)
+			next(d for d in src.items if d.is_finished_item).basic_rate, places=2)
 		_balanced(self, se)
 
 	def test_cancel_and_amend(self):
@@ -402,6 +447,9 @@ class TestOnLocalData(unittest.TestCase):
 		if not rate:
 			self.skipTest("no fitting entry")
 		se = self._post(_copy(src))
+		# Cancel clears the rows' batch; the amendment takes the same batches again (as _copy
+		# does), not a batch ERPNext would pick at that back date and a later entry used up.
+		used = {d.idx: d.batch_no for d in se.items if not d.is_finished_item}
 		with _settings(start=getdate(se.posting_date)):
 			se.cancel()
 		self.assertEqual(frappe.get_all("Stock Ledger Entry", {"voucher_no": se.name, "is_cancelled": 0}), [])
@@ -414,6 +462,8 @@ class TestOnLocalData(unittest.TestCase):
 			d.use_serial_batch_fields = 1
 			if d.is_finished_item:
 				d.batch_no = None
+			else:
+				d.batch_no = used.get(d.idx)
 		self._post(amended, start=getdate(se.posting_date))
 		self.assertAlmostEqual(_row(amended, SCRAP).basic_rate, rate, places=4)
 		_balanced(self, amended)
