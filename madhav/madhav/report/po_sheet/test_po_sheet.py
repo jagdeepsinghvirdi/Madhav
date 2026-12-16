@@ -648,22 +648,45 @@ class TestFb7ClearanceEveryWarehouse(FrappeTestCase):
 		self.assertEqual(remaining, {"A": 3, "B": 0, "C": 5})
 
 	def test_real_line_mu_so26_00322(self):
-		# Production copy: 80.091 reserved in Finished Goods, 39.12 in Finished Goods RD.
-		if not frappe.db.exists("Sales Order Item", "1u8sf3645r"):
-			self.skipTest("MU-SO26-00322 line not on this site")
-		rows = po_sheet.get_data(frappe._dict(sales_order="MU-SO26-00322", type=""))
-		item, length = frappe.db.get_value("Sales Order Item", "1u8sf3645r", ["item_code", "length_size"])
+		# Written on MU-SO26-00322 (80.091 reserved from its own production in
+		# Finished Goods, 39.12 by the tool in Finished Goods RD). Its own
+		# reservations were cancelled by 16 Dec, so a line of the same shape is
+		# picked at run time: an open order line reserved both by the tool /
+		# Party Transfer / Stock Upload and by its own production, the only line
+		# of its item and length in the order.
+		tool_types = ("Batch Wise Reservation Tool", "Party Transfer", "Stock Upload")
+		found = frappe.db.sql(
+			"""select sre.voucher_no so, sre.voucher_detail_no line
+			from `tabStock Reservation Entry` sre
+			join `tabSales Order` so on so.name = sre.voucher_no
+			join `tabSales Order Item` soi on soi.name = sre.voucher_detail_no
+			where sre.voucher_type = 'Sales Order' and sre.docstatus = 1 and so.docstatus = 1
+				and so.status not in ('Closed', 'Completed')
+				and not exists (select 1 from `tabSales Order Item` o where o.parent = soi.parent
+					and o.name != soi.name and o.item_code = soi.item_code
+					and ifnull(o.length_size, '') = ifnull(soi.length_size, ''))
+			group by sre.voucher_no, sre.voucher_detail_no
+			having sum(if(sre.from_voucher_type in %(t)s, sre.reserved_qty, 0)) > 0
+				and sum(if(ifnull(sre.from_voucher_type, '') not in %(t)s, sre.reserved_qty, 0)) > 0
+			order by sum(if(ifnull(sre.from_voucher_type, '') not in %(t)s, sre.reserved_qty, 0)) desc
+			limit 1""",
+			{"t": tool_types}, as_dict=True,
+		)
+		if not found:
+			self.skipTest("no open order line reserved both by the tool and by its own production")
+		so, line = found[0].so, found[0].line
+		rows = po_sheet.get_data(frappe._dict(sales_order=so, type=""))
+		item, length = frappe.db.get_value("Sales Order Item", line, ["item_code", "length_size"])
 		same = [r for r in rows if r["item_code"] == item and r["length"] == length]
 		self.assertEqual(len(same), 1)  # the only line of this item and length
 		row = same[0]
-		# Feedback 7, Q5: Reserved is the tool / Party Transfer part (39.12, in
-		# Finished Goods RD); the rest is the line's own production, in Ready.
-		sres = po_sheet.get_line_reservations("MU-SO26-00322", "1u8sf3645r", ["reserved_qty", "from_voucher_type"])
-		tool = sum(r.reserved_qty for r in sres if r.from_voucher_type in (
-			"Batch Wise Reservation Tool", "Party Transfer", "Stock Upload"))
-		self.assertGreater(sum(r.reserved_qty for r in sres), 80.091)
-		self.assertAlmostEqual(row["reserved_weight"], tool, 6)
+		# Feedback 7, Q5: Reserved is the tool / Party Transfer part; the rest
+		# is the line's own production, in Ready.
+		sres = po_sheet.get_line_reservations(so, line, ["reserved_qty", "from_voucher_type"])
+		tool = sum(r.reserved_qty for r in sres if r.from_voucher_type in tool_types)
 		self.assertGreater(tool, 0)
+		self.assertGreater(sum(r.reserved_qty for r in sres), tool)  # its own production is reserved too
+		self.assertAlmostEqual(row["reserved_weight"], tool, 6)
 		self.assertAlmostEqual(row["clearence"], row["ready_weight"] + tool - row["after_clr_rejected"], 6)
 
 
