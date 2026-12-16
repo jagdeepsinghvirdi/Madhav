@@ -12,7 +12,7 @@
  "name": "Party Transfer",
  "naming_rule": "By \"Naming Series\" field",
  "owner": "Administrator",
- "modified": "2026-11-13 10:00:00.000000",
+ "modified": "2026-12-15 19:00:00.000000",
  "modified_by": "Administrator",
  "description": "Move reserved finished goods from one customer's order to another. The stock stays where it is; only the reservation moves. The giving order's quantity becomes available for a new Production Plan.",
  "field_order": [
@@ -68,7 +68,7 @@
    "fieldname": "to_line",
    "fieldtype": "Autocomplete",
    "label": "To Order Line",
-   "description": "Type the item code or line number to find the line that needs the stock."
+   "description": "Type the item code, the item name (size) or the line number to find the line that needs the stock."
   },
   {
    "fieldname": "to_sales_order_item",

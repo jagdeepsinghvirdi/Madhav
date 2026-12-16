@@ -1036,7 +1036,36 @@ def get_order_lines(sales_order):
 			"conversion_factor", "stock_reserved_qty", "length_size", "pieces"],
 		order_by="idx asc",
 	)
+	for l in lines:
+		l["label"] = order_line_label(l)
 	return {"company": frappe.db.get_value("Sales Order", sales_order, "company"), "lines": lines}
+
+
+ITEM_NAME_CHARS = 40  # the label is stored in a Select (max 140 chars)
+
+
+def order_line_label(l):
+	"""Text of one line in the To Order Line picker: line, item code and item name (team feedback 14,
+	15 Dec), pending, reserved and length. Kept under 140 characters by shortening the item name."""
+	pending = max(0, flt(l.get("stock_qty")) - flt(l.get("delivered_qty")) * (flt(l.get("conversion_factor")) or 1))
+	name = (l.get("item_name") or "").strip()
+	if name and name != l.get("item_code"):
+		if len(name) > ITEM_NAME_CHARS:
+			name = name[: ITEM_NAME_CHARS - 1].rstrip() + "…"
+		item = f"{l.get('item_code')} {name}"
+	else:
+		item = l.get("item_code") or ""
+	label = _("#{0} {1} | pending {2} | reserved {3}").format(
+		l.get("idx"), item, _num(pending), _num(l.get("stock_reserved_qty"))
+	)
+	if l.get("length_size"):
+		label += _(" | len {0}").format(_num(l.get("length_size")))
+	return label[:140]
+
+
+def _num(v):
+	"""3 decimals without trailing zeros, as the picker showed them (2.912, 0, 8.25)."""
+	return ("%.3f" % flt(v, 3)).rstrip("0").rstrip(".")
 
 
 def length_fits(sales_order_item, length, batch_no=None):
