@@ -60,10 +60,13 @@ doctype_js = {
     "Purchase Receipt": "public/js/purchase_receipt.js",
     "Stock Reservation Entry": "public/js/stock_reservation_entry.js",
     "Payment Entry": "public/js/payment_entry.js",
+    # Team item 8 (16 Dec 2026): Status > Hold / Close / Re-open
+    "Blanket Order": "public/js/blanket_order.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
     "Work Order" : "public/js_list/work_order_list.js",
+    "Blanket Order": "public/js_list/blanket_order_list.js",
     # "Purchase Order" : "public/js/purchase_order_list.js"
 }
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
@@ -248,7 +251,9 @@ doc_events = {
         "before_save": [
             "madhav.doc_events.purchase_order.validate_limit_on_save"],
         "validate": [
-            "madhav.doc_events.purchase_order.validate"
+            "madhav.doc_events.purchase_order.validate",
+            # Team item 8 (16 Dec 2026): no On Hold / Closed Blanket Order on a new order
+            "madhav.madhav.utils.blanket_order.validate_order_blanket_orders",
             ],
         "on_submit": [
             "madhav.doc_events.purchase_order.on_submit"
@@ -264,7 +269,11 @@ doc_events = {
     "Sales Order":{
         "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne",
         # Team feedback 7, Q5: QC is per line; the header sets every line.
-        "validate":"madhav.madhav.utils.qc_line.apply_header_to_lines",
+        "validate": [
+            "madhav.madhav.utils.qc_line.apply_header_to_lines",
+            # Team item 8 (16 Dec 2026): no On Hold / Closed Blanket Order on a new order
+            "madhav.madhav.utils.blanket_order.validate_order_blanket_orders",
+        ],
         # Audit 8 Dec (MAD-172): PO number and delivery dates follow the order.
         "on_update_after_submit":"madhav.madhav.utils.order_reference_sync.on_update_after_submit",
     },

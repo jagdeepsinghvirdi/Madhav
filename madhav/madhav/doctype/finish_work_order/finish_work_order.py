@@ -1889,39 +1889,11 @@ class FinishWorkOrder(Document):
                         
                         break  # Stop after finding the finished item
 
-                # Stamp Length / Section Weight onto Batch — auto-created
-                # batches otherwise stay at 0 and Stock Transfer Fetch
-                # Details shows blank Length / Section Weight.
+                # Stamp Length / Section Weight / Assorted Length (T/L, F/L) onto
+                # the Batch — auto-created batches otherwise stay blank and Stock
+                # Transfer Fetch Details shows blank Length / Section Weight.
                 if fg_batch_no:
-                    batch_updates = {}
-                    if flt(pwo.length_size):
-                        batch_updates["average_length"] = flt(pwo.length_size)
-                    sw = flt(getattr(pwo, "calculated_section_weight", 0)) or flt(
-                        pwo.standard_weight
-                    )
-                    if sw:
-                        batch_updates["section_weight"] = sw
-                    if batch_updates:
-                        # Only fill blanks — never wipe an existing Length Size.
-                        cur = frappe.db.get_value(
-                            "Batch",
-                            fg_batch_no,
-                            ["average_length", "section_weight"],
-                            as_dict=True,
-                        ) or {}
-                        final = {}
-                        if batch_updates.get("average_length") and not flt(
-                            cur.get("average_length")
-                        ):
-                            final["average_length"] = batch_updates["average_length"]
-                        if batch_updates.get("section_weight") and not flt(
-                            cur.get("section_weight")
-                        ):
-                            final["section_weight"] = batch_updates["section_weight"]
-                        if final:
-                            frappe.db.set_value(
-                                "Batch", fg_batch_no, final, update_modified=False
-                            )
+                    stamp_fg_batch(fg_batch_no, pwo)
 
                 # ==============================
                 # QUEUE STOCK RESERVATION DATA
@@ -2002,6 +1974,38 @@ class FinishWorkOrder(Document):
                 length=data.get("length"),
                 any_length=data.get("any_length"),
             )
+
+
+def stamp_fg_batch(batch_no, pwo):
+    """Fill the finished batch's Length Size, Section Weight and Assorted Length (T/L, F/L)
+    from the Finish Work Order row. Only blanks are filled: a value already on the batch is
+    never wiped. Returns the values written.
+
+    Team item 12 (16 Dec 2026): F/L was never copied, so a batch made by an F/L row showed
+    no Assorted Length."""
+    wanted = {}
+    if flt(pwo.get("length_size")):
+        wanted["average_length"] = flt(pwo.get("length_size"))
+    sw = flt(pwo.get("calculated_section_weight")) or flt(pwo.get("standard_weight"))
+    if sw:
+        wanted["section_weight"] = sw
+    assorted = (pwo.get("assorted_length") or "").strip()
+    if assorted and frappe.db.has_column("Batch", "assorted_length"):
+        wanted["assorted_length"] = assorted
+    if not wanted:
+        return {}
+
+    cur = frappe.db.get_value("Batch", batch_no, list(wanted), as_dict=True) or {}
+    final = {}
+    for field, value in wanted.items():
+        if field == "assorted_length":
+            if not (cur.get(field) or "").strip():
+                final[field] = value
+        elif not flt(cur.get(field)):
+            final[field] = value
+    if final:
+        frappe.db.set_value("Batch", batch_no, final, update_modified=False)
+    return final
 
 
 def _sanitize_fwo_manufacture_stock_entry(se, work_order):

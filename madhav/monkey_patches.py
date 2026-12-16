@@ -73,4 +73,11 @@ def apply(*args, **kwargs):
 
 	bo.validate_against_blanket_order = validate_against_blanket_order
 
+	# Team item 11 (16 Dec 2026): the hidden header MR follows the rows, so a removed
+	# row of a cancelled Material Request no longer blocks the save.
+	from erpnext.buying.doctype.purchase_order.purchase_order import PurchaseOrder
+	from madhav.madhav.monkey_patch.purchase_order import _validate_links as po_validate_links
+
+	PurchaseOrder._validate_links = po_validate_links
+
 	_applied = True
