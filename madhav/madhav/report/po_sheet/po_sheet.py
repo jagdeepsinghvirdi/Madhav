@@ -964,12 +964,13 @@ def _build_rows(sales_orders, filters, bulk):
                 # accept it, to a rejected warehouse reject it. Made straight
                 # into a good warehouse counts as accepted.
                 own_sources = bulk.stock_entries(all_wo_names) if all_wo_names else []
+                production_qc = production_qc_warehouses(bulk)
                 st_accepted, own_rejected, st_rejected_late = transfer_split(
-                    bulk.transfers(soi.item_code, own_sources), bulk.qc_warehouses, bulk.rejected_warehouses
+                    bulk.transfers(soi.item_code, own_sources), production_qc, bulk.rejected_warehouses
                 )
                 made_outside_qc = ZERO
                 for pwo in matching_pwo_rows:
-                    if pwo.target_warehouse not in bulk.qc_warehouses and not made_into_rejected(
+                    if pwo.target_warehouse not in production_qc and not made_into_rejected(
                         pwo, bulk.rejected_warehouses
                     ):
                         made_outside_qc = made_outside_qc + PcQty(pwo.ready_pieces, pwo.ready_qty)
@@ -1021,8 +1022,7 @@ def _build_rows(sales_orders, filters, bulk):
                             current_warehouses.add(pwo.target_warehouse)
                         continue
 
-                    sle_entries = bulk.sle_by_batch(soi.item_code, batch_no)
-                    wh_qty_map = get_warehouse_qty_map_from_sle(sle_entries)
+                    wh_qty_map = batch_warehouse_qty(bulk, soi.item_code, batch_no)
                     current_whs = sorted(wh_qty_map.keys())
 
                     if current_whs:
@@ -1039,7 +1039,9 @@ def _build_rows(sales_orders, filters, bulk):
             # TRADING ITEMS
             # ===================================
             else:
-                pr_items = bulk.pr_items(so.name, soi.name)
+                # Extra stock received into For Mill (EXTRA) is not the line's
+                # (team feedback 16, item 10), as bars made there (1df7ad6).
+                pr_items = [pr for pr in bulk.pr_items(so.name, soi.name) if not received_into_for_mill(pr, bulk)]
 
                 ready_pc = sum(flt(pr.pieces) for pr in pr_items)
                 ready_weight = sum(flt(pr.qty) for pr in pr_items)
@@ -1066,8 +1068,7 @@ def _build_rows(sales_orders, filters, bulk):
                         continue
 
                     # Get qty currently sitting in EACH warehouse for this batch
-                    sle_entries = bulk.sle_by_batch(soi.item_code, batch_no)
-                    wh_qty_map = get_warehouse_qty_map_from_sle(sle_entries)
+                    wh_qty_map = batch_warehouse_qty(bulk, soi.item_code, batch_no)
                     current_whs = sorted(wh_qty_map.keys())
 
                     if current_whs:
@@ -1141,8 +1142,7 @@ def _build_rows(sales_orders, filters, bulk):
                     if not batch:
                         continue
 
-                    sle_entries = bulk.sle_by_batch(soi.item_code, batch)
-                    current_whs = get_current_warehouses_from_sle(sle_entries)
+                    current_whs = sorted(batch_warehouse_qty(bulk, soi.item_code, batch))
 
                     if current_whs:
                         current_warehouses.update(current_whs)
@@ -1275,6 +1275,33 @@ def made_into_for_mill(pwo, bulk):
     )
 
 
+def received_into_for_mill(pr, bulk):
+    """A Purchase Receipt row received into For Mill (EXTRA): extra stock, not the order's.
+
+    Team feedback 16 (16 Dec 2026), item 10: "In Trading, extra stock is added
+    as one manual line in the Purchase Receipt and it should not reflect in the
+    PO Sheet." Left out of both views, as bars made into For Mill (EXTRA)."""
+    return bool(pr.get("warehouse")) and pr.get("warehouse") in (getattr(bulk, "for_mill_warehouses", None) or ())
+
+
+def production_qc_warehouses(bulk):
+    """Where the line's own production waits for QC: Quality Inspection, and
+    Restraight / Rework / Bubbling (team feedback 16, item 13: bars the Finish
+    Work Order made into Restraight showed as QC Accepted before inspection)."""
+    return set(bulk.qc_warehouses) | set(getattr(bulk, "awaiting_qc_warehouses", None) or ())
+
+
+def batch_warehouse_qty(bulk, item_code, batch_no):
+    """{warehouse: qty} the batch holds now (team feedback 16, MAD-226: the
+    Warehouse column listed every warehouse the batch had passed through while
+    the item had stock there). Stand-ins for the bulk loader without the
+    batch's own balance give it from their ledger rows, as before."""
+    own = getattr(bulk, "batch_warehouse_qty", None)
+    if own:
+        return own(item_code, batch_no)
+    return get_warehouse_qty_map_from_sle(bulk.sle_by_batch(item_code, batch_no))
+
+
 def new_batch_part(batch_no, new_length=""):
     """One batch row of an order line, before the line's reservations, dispatch and so on are added."""
     return frappe._dict(
@@ -1290,6 +1317,7 @@ def production_batch_parts(pwo_rows, pwo_batch_map, pwo_length_map, pwo_warehous
     (less what the mill made straight into a rejected warehouse), QC Rejected,
     and what QC accepted. A row without a batch is a part of its own."""
     parts = {}
+    production_qc = production_qc_warehouses(bulk)
     for pwo in pwo_rows:
         if made_into_for_mill(pwo, bulk):
             continue
@@ -1300,9 +1328,9 @@ def production_batch_parts(pwo_rows, pwo_batch_map, pwo_length_map, pwo_warehous
             made_rejected, ready = ready, ZERO
         accepted, rejected, rejected_late = transfer_split(
             bulk.transfers(item_code, [pwo.stock_entry_reference] if pwo.stock_entry_reference else []),
-            bulk.qc_warehouses, bulk.rejected_warehouses,
+            production_qc, bulk.rejected_warehouses,
         )
-        if pwo.target_warehouse not in bulk.qc_warehouses:
+        if pwo.target_warehouse not in production_qc:
             accepted = accepted + ready
         part.ready = part.ready + ready
         part.made_rejected = part.made_rejected + made_rejected
@@ -1370,7 +1398,7 @@ def batch_rows_of_line(line_row, parts, soi, bulk, line_qc, so_figure, dispatche
         if (batch and batch not in parts and is_reserved_source(r.get("from_voucher_type"))
                 and r.get("warehouse") not in bulk.rejected_warehouses):
             part = parts[batch] = new_batch_part(batch, bulk.batch_length(batch))
-            part.warehouses.update(get_current_warehouses_from_sle(bulk.sle_by_batch(soi.item_code, batch))
+            part.warehouses.update(sorted(batch_warehouse_qty(bulk, soi.item_code, batch))
                 or ([r.warehouse] if r.get("warehouse") else []))
     if not parts:
         return [line_row]
@@ -1454,7 +1482,42 @@ def batch_rows_of_line(line_row, parts, soi, bulk, line_qc, so_figure, dispatche
         for field in LINE_ONLY_FIELDS:
             row[field] = line.get(field) if first else None
         out.append(row)
-    return out
+    return without_empty_batch_rows(out)
+
+
+# What a batch row shows of its batch (team feedback 13 layout, MAD-201).
+BATCH_FIGURE_FIELDS = (
+    "ready_pc", "ready_weight", "reserved_pc", "reserved_weight", "qc_accepted_pc", "clearence",
+    "qc_rejected_pc", "after_clr_rejected", "under_inspection_pc", "pending_clr",
+    "dispatch_pcs", "dispatch_weight", "rfd_pc", "rfd",
+)
+
+
+def batch_row_is_empty(row):
+    """Nothing of the batch on the row: no Ready, Reserved, QC Accepted / Rejected,
+    Under Inspection, Dispatch or RFD (pieces or qty)."""
+    return all(abs(flt(row.get(field))) < 0.0005 for field in BATCH_FIGURE_FIELDS)
+
+
+def without_empty_batch_rows(rows):
+    """A line's batch rows less the ones that carry nothing.
+
+    Team feedback 16 (16 Dec 2026), MAD-201: "Batch number is visible although
+    we don't have any ready qty/pcs and reserved qty/pcs" (STP00264: batches in
+    Quality Inspection and Finished Goods with every figure 0, e.g. bars made for
+    the line and then issued out or given to another order). The line's own
+    figures (SO, Pending To Ready, SO Balance) move to the first row left. A
+    line whose every batch row is empty is one row without a batch, as a line
+    that has none."""
+    kept = [r for r in rows if not batch_row_is_empty(r)]
+    if len(kept) == len(rows):
+        return rows
+    first = rows[0]
+    if not kept:
+        return [dict(first, batch_no="", new_length="", warehouse="")]
+    if kept[0] is not first:
+        kept[0] = dict(kept[0], **{field: first.get(field) for field in LINE_ONLY_FIELDS})
+    return kept
 
 
 def split_dispatch_by_batch(dispatched, by_batch, row_batches):
