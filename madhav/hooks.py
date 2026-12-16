@@ -205,6 +205,8 @@ doc_events = {
             "madhav.madhav.utils.repack_batches.validate_repack_reserved_stock",
             # MAD-134: stock held in QC for an order line leaves QC only by Stock Transfer
             "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
+            # MAD-219: plates between Unit 3 and Unit 2 move by Material Transfer, not Receipt
+            "madhav.doc_events.unit_receipt_guard.refuse_unit_material_receipt",
         ],
         "validate": "madhav.doc_events.stock_entry.validate",
         "before_cancel": "madhav.doc_events.stock_entry.cancel_linked_psles",
@@ -281,8 +283,13 @@ doc_events = {
             "madhav.doc_events.sales_invoice.scrap_takes_stock",
         ],
         "validate": [
+            # Audit 12 Dec (gap 1): no direct invoice while a Delivery Note waits to be billed.
+            "madhav.doc_events.sales_invoice.refuse_direct_invoice_when_note_waits",
             # Audit 12 Dec (gap 7): a stock credit note keeps the link to its invoice.
             "madhav.doc_events.sales_invoice.credit_note_needs_its_invoice",
+            # MAD-216 / MAD-158: from "Delivery Note first from" (Selling Settings), stock items
+            # are invoiced only from a Delivery Note.
+            "madhav.doc_events.sales_invoice.delivery_note_first",
         ],
     },
     "Delivery Note": {
@@ -330,7 +337,11 @@ doc_events = {
         "validate": "madhav.doc_events.customer.refuse_duplicate_gstin",
     },
     "Payment Entry": {
-        "validate": "madhav.doc_events.payment_entry.validate_cash_limit",
+        "validate": [
+            "madhav.doc_events.payment_entry.validate_cash_limit",
+            # MAD-160 / MAD-217: a receipt whose Paid Amount includes the deductions.
+            "madhav.doc_events.payment_entry.refuse_deductions_left_unallocated",
+        ],
         "on_submit": [
             "madhav.doc_events.payment_entry.validate_cash_limit",
             # Audit 12 Dec (gap 4, MAD-160): money left unallocated while invoices are outstanding.
