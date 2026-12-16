@@ -43,7 +43,7 @@ def blanket_order_query(doctype, txt, searchfield, start, page_len, filters):
 		["docstatus", "=", 1],
 		["blanket_order_type", "=", bo_type],
 		["name", "like", f"%{txt}%"],
-	]
+	] + open_filter()
 	if filters.get("party"):
 		bo_filters.append([party_field, "=", filters.party])
 	if filters.get("company"):
@@ -86,3 +86,94 @@ def blanket_order_query(doctype, txt, searchfield, start, page_len, filters):
 		)
 		for o in orders
 	]
+
+
+# ── Hold / Close (team item 8, 16 Dec 2026) ──────────────────────────────────
+# "There is no option to close or hold a submitted Blanket Order (only Create and Cancel
+# are available)." ERPNext 15's Blanket Order has no status. Madhav keeps one in the
+# custom field madhav_status (Open / On Hold / Closed): set from the form's Status menu,
+# recorded in the document's version history (who and when). An order On Hold or Closed is
+# left out of the Blanket Order drop-downs and of Get Items From, cannot be turned into a
+# new order, and a Purchase or Sales Order that names it is refused on Save and Submit until
+# it is re-opened. Orders already submitted against it are left as they are.
+
+STATUS_FIELD = "madhav_status"
+OPEN = "Open"
+STOPPED_STATUSES = ("On Hold", "Closed")
+STATUSES = (OPEN,) + STOPPED_STATUSES
+
+
+def has_status_field():
+	return frappe.get_meta("Blanket Order").has_field(STATUS_FIELD)
+
+
+def blanket_order_status(name):
+	"""Open, On Hold or Closed (blank is Open)."""
+	if not name or not has_status_field():
+		return OPEN
+	return frappe.db.get_value("Blanket Order", name, STATUS_FIELD) or OPEN
+
+
+def open_filter():
+	"""get_list filter keeping On Hold / Closed orders out (none before the field exists)."""
+	if not has_status_field():
+		return []
+	return [[STATUS_FIELD, "not in", list(STOPPED_STATUSES)]]  # Frappe reads blank as not in
+
+
+@frappe.whitelist()
+def set_blanket_order_status(name, status):
+	"""Hold, close or re-open a submitted Blanket Order. Saved as an update after submit, so
+	the version history shows who changed it and when."""
+	if status not in STATUSES:
+		frappe.throw(_("Status must be one of {0}").format(", ".join(STATUSES)))
+	if not has_status_field():
+		frappe.throw(_("Blanket Order has no Status field on this site yet (run the update)."))
+	doc = frappe.get_doc("Blanket Order", name)
+	doc.check_permission("write")
+	if doc.docstatus != 1:
+		frappe.throw(_("Only a submitted Blanket Order can be put On Hold, Closed or re-opened."))
+	if (doc.get(STATUS_FIELD) or OPEN) == status:
+		return status
+	doc.set(STATUS_FIELD, status)
+	doc.save(ignore_version=False)  # always keep the version (who and when)
+	return status
+
+
+def refuse_stopped_blanket_order(name, against=None):
+	"""Throw if the Blanket Order is On Hold or Closed."""
+	status = blanket_order_status(name)
+	if status in STOPPED_STATUSES:
+		frappe.throw(
+			_("Blanket Order {0} is {1}. Re-open it first (Blanket Order > Status > Re-open){2}.").format(
+				frappe.bold(name), _(status), (" " + _("to use it on {0}").format(against)) if against else ""
+			),
+			title=_("Blanket Order {0}").format(_(status)),
+		)
+
+
+def validate_order_blanket_orders(doc, method=None):
+	"""Purchase Order / Sales Order validate: no On Hold or Closed Blanket Order on Save or
+	Submit. Update after submit (e.g. a changed delivery date) is left alone."""
+	if doc.get("_action") == "update_after_submit" or not has_status_field():
+		return
+	names = []
+	if doc.get("blanket_order"):
+		names.append(doc.blanket_order)
+	for row in doc.get("items") or []:
+		if row.get("blanket_order") and row.blanket_order not in names:
+			names.append(row.blanket_order)
+	if not names:
+		return
+	stopped = frappe.get_all(
+		"Blanket Order",
+		filters={"name": ["in", names], STATUS_FIELD: ["in", list(STOPPED_STATUSES)]},
+		fields=["name", STATUS_FIELD + " as status"],
+	)
+	if stopped:
+		frappe.throw(
+			_("This {0} uses Blanket Order {1}. Re-open it first (Blanket Order > Status > Re-open), or remove it from the order.").format(
+				_(doc.doctype), ", ".join(f"{frappe.bold(s.name)} ({_(s.status)})" for s in stopped)
+			),
+			title=_("Blanket Order on hold or closed"),
+		)
