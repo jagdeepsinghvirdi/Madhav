@@ -212,13 +212,21 @@ class PoSheetBulk:
 		# Finish Work Order rows (Pending Work Orders) of the order, directly or as the old order.
 		self._pwo = defaultdict(list)
 		seen = defaultdict(set)
-		for r in _get_all("Pending Work Orders", None, so_names,
+		pwo_all = _get_all("Pending Work Orders", None, so_names,
 				{"docstatus": 1, "item": ["in", list(items) or [""]]},
 				["name", "ready_pieces", "ready_qty", "sales_order", "item", "item_name", "length_size",
 					"pieces", "qty", "target_warehouse", "stock_entry_reference", "work_order", "variation",
 					"old_sales_order", "calculated_qty", "deliver_as_qty", "make_it_unplanned", "old_work_order"],
 				order_by="`tabPending Work Orders`.`modified` DESC",
-				or_in_fields=["sales_order", "old_sales_order"]):
+				or_in_fields=["sales_order", "old_sales_order"])
+		# MAD-208 (team feedback 17): a rolled-back row made nothing that is
+		# still there; it is made again on a new Finish Work Order.
+		from madhav.madhav.doctype.finish_work_order.roll_back import roll_back_entries
+
+		self.rolled_back_entries = set(roll_back_entries([r.stock_entry_reference for r in pwo_all]))
+		for r in pwo_all:
+			if r.stock_entry_reference in self.rolled_back_entries:
+				continue
 			r.ready_qty = posted_ready_qty(r)
 			for so in {r.sales_order, r.old_sales_order}:
 				if so and r.name not in seen[(so, r.item)]:
@@ -236,6 +244,8 @@ class PoSheetBulk:
 		wo_names |= {r.work_order for r in pwo_rows if r.work_order}
 		self._stock_entries = defaultdict(list)
 		for r in _get_all("Stock Entry", "work_order", wo_names, {"docstatus": 1}, ["name", "work_order"]):
+			if r.name in self.rolled_back_entries:
+				continue  # its QC transfers no longer count for the line (MAD-208)
 			self._stock_entries[r.work_order].append(r.name)
 
 		# Rejected warehouses, and stock transferred there from each Stock Entry, per item.

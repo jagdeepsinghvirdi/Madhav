@@ -667,8 +667,85 @@ function add_correct_button(frm) {
             if (!s.allowed || frm.doc.docstatus !== 1) return;
             const left = s.hours_left == null ? "" : __(" ({0} h left)", [s.hours_left]);
             frm.add_custom_button(__("Correct") + left, () => correct_with_plan(frm, method));
+            frm.add_custom_button(__("Roll back rows"), () => roll_back_rows(frm));
         },
     });
+    show_rolled_back_rows(frm);
+}
+
+// MAD-208 (team feedback 17): "alternatively we can plan to roll back the
+// production entry to reduce the production of FG, Scrap and to reduce
+// consumption of RM connected with this Finish work order." Roll back takes
+// back the rows whose batch is not used; the others show why not.
+function roll_back_rows(frm) {
+    const method = "madhav.madhav.doctype.finish_work_order.roll_back";
+    frappe.call({
+        method: `${method}.get_roll_back_plan`,
+        args: { name: frm.doc.name },
+        freeze: true,
+        callback(r) {
+            const p = r.message || {};
+            const rows = p.rows || [];
+            const allowed = rows.filter((x) => x.allowed);
+            const refused = rows.filter((x) => !x.allowed);
+            const esc = frappe.utils.escape_html;
+            const label = (x) => __("Row {0}: {1}, batch {2}, {3} t, {4} pcs, in {5}",
+                [x.idx, esc(x.item_name || x.item_code || ""), esc(x.batch || ""), x.qty, x.pieces, esc(x.warehouse || "")]);
+            let html = "";
+            if (allowed.length) {
+                html += `<p>${__("Tick the rows to roll back. For each row the stock entry takes the batch out, takes out its scrap and gives back its raw material, at the same value. The Work Order is pending again: make a new Finish Work Order with the right figures.")}</p>`;
+                html += allowed.map((x) => `
+                    <div class="checkbox" style="margin-bottom: 8px">
+                        <label><input type="checkbox" class="roll-back-row" data-row="${esc(x.row)}">
+                        <b>${label(x)}</b></label>
+                        <ul class="text-muted small" style="margin: 2px 0 0 20px">${(x.effects || []).map((t) => `<li>${esc(t)}</li>`).join("")}</ul>
+                    </div>`).join("");
+            } else {
+                html += `<p>${__("No row of {0} can be rolled back.", [esc(frm.doc.name)])}</p>`;
+            }
+            if (refused.length) {
+                html += `<p style="margin-top: 12px"><b>${__("Not offered:")}</b></p><ul>`
+                    + refused.map((x) => (x.reasons || []).map((t) => `<li>${esc(t)}</li>`).join("")).join("")
+                    + "</ul>";
+            }
+            const d = new frappe.ui.Dialog({
+                title: __("Roll back rows of {0}", [frm.doc.name]),
+                size: "large",
+                fields: [{ fieldtype: "HTML", fieldname: "rows_html" }],
+                primary_action_label: allowed.length ? __("Roll back") : __("Close"),
+                primary_action() {
+                    if (!allowed.length) { d.hide(); return; }
+                    const picked = d.$wrapper.find("input.roll-back-row:checked").map((i, el) => $(el).attr("data-row")).get();
+                    if (!picked.length) {
+                        frappe.msgprint(__("Tick the rows to roll back."));
+                        return;
+                    }
+                    const idx = allowed.filter((x) => picked.includes(x.row)).map((x) => "#" + x.idx).join(", ");
+                    frappe.confirm(__("Roll back row {0} of {1}? A Disassemble stock entry is made for each row; cancel it to put the row back.", [idx, frm.doc.name]), () => {
+                        d.hide();
+                        frappe.call({
+                            method: `${method}.roll_back_rows`,
+                            args: { name: frm.doc.name, rows: picked, confirmed: p.signature || [] },
+                            freeze: true,
+                            freeze_message: __("Rolling back..."),
+                            callback() { frm.reload_doc(); },
+                        });
+                    });
+                },
+            });
+            d.fields_dict.rows_html.$wrapper.html(html);
+            d.show();
+        },
+    });
+}
+
+function show_rolled_back_rows(frm) {
+    const rolled = (frm.doc.pending_work_orders || []).filter((r) => r.rolled_back_by);
+    if (!rolled.length) return;
+    frm.dashboard.add_comment(
+        __("Rolled back: {0}. Cancel the stock entry to put a row back.",
+            [rolled.map((r) => __("row #{0} by {1}", [r.idx, r.rolled_back_by])).join(", ")]),
+        "orange", true);
 }
 
 // MAD-208 (15 Dec 2026): Correct also takes back the QC step. The confirm
@@ -687,7 +764,8 @@ function correct_with_plan(frm, method) {
                     title: __("Production already used"),
                     indicator: "red",
                     message: __("{0} can't be corrected because the stock it made has been used:", [frm.doc.name])
-                        + list(p.blockers) + __("Cancel or change those first."),
+                        + list(p.blockers) + __("Cancel or change those first.")
+                        + "<br>" + __("To fix only the rows whose stock is not used, use <b>Roll back rows</b>."),
                 });
                 return;
             }

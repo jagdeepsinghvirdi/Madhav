@@ -455,7 +455,7 @@ def restore_reservations_after_repack_cancel(doc, method=None):
 		_refresh(sre.name)
 
 
-def _recreate_from_snapshot(snap, doc):
+def _recreate_from_snapshot(snap, doc, entry_label=None):
 	sre = frappe.new_doc("Stock Reservation Entry")
 	for field in (
 		"item_code", "warehouse", "company", "stock_uom", "voucher_type", "voucher_no",
@@ -490,8 +490,8 @@ def _recreate_from_snapshot(snap, doc):
 	sre.insert(ignore_permissions=True)
 	sre.submit()
 	frappe.msgprint(
-		_("Reservation {0} for {1} was recreated as {2} after cancelling Repack {3}.").format(
-			snap.get("name"), snap.get("voucher_no"), sre.name, doc.name
+		_("Reservation {0} for {1} was recreated as {2} after cancelling {4} {3}.").format(
+			snap.get("name"), snap.get("voucher_no"), sre.name, doc.name, entry_label or _("Repack")
 		),
 		indicator="green",
 	)
