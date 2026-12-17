@@ -130,11 +130,24 @@ class OwnUnitsTestCase(FrappeTestCase):
 			self.skipTest("no Unit 3 invoice to Unit 1 / Rolling note to Unit-3 to copy")
 		self._workflow = patch.object(Document, "validate_workflow", lambda self: None)
 		self._workflow.start()
+		# ERPNext reads the arm's-length setting from the shared document cache; another process on
+		# the shared site can cache the committed value (off) while this test's set-up is
+		# uncommitted. Read it from this transaction instead.
+		_cached = frappe.get_cached_value
+
+		def _cached_value(doctype, name, *args, **kwargs):
+			if doctype == "Stock Settings" and args and args[0] == "allow_internal_transfer_at_arms_length_price":
+				return frappe.db.get_single_value("Stock Settings", args[0])
+			return _cached(doctype, name, *args, **kwargs)
+
+		self._settings = patch.object(frappe, "get_cached_value", _cached_value)
+		self._settings.start()
 		setup_patch.set_up(COMPANY)
 		_set_start(nowdate())
 
 	def tearDown(self):
 		self._workflow.stop()
+		self._settings.stop()
 		frappe.db.rollback()
 
 	# --- the team's two kinds of document --------------------------------
@@ -509,6 +522,9 @@ class TestPurchaseSide(OwnUnitsTestCase):
 			self.skipTest("no purchase from the unit to copy")
 		t = frappe.get_doc("Purchase Invoice", name[0][0])
 		pi = frappe.copy_doc(t)
+		pi.docstatus = 0  # a new draft, as typed
+		if pi.meta.has_field("workflow_state"):
+			pi.workflow_state = None
 		pi.supplier = supplier
 		pi.posting_date = nowdate()
 		pi.set_posting_time = 1
