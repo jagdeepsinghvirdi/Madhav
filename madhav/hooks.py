@@ -55,9 +55,10 @@ doctype_js = {
     "Quality Inspection": "public/js/quality_inspection.js",
     "Delivery Note": "public/js/delivery_note.js",
     "Purchase Order": "public/js/purchase_order.js",
-    "Purchase Invoice": "public/js/purchase_invoice.js",
+    # MAD-244: raw-material check (Verify button) on both
+    "Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/rm_verification.js"],
     "Journal Entry": "public/js/journal_entry.js",
-    "Purchase Receipt": "public/js/purchase_receipt.js",
+    "Purchase Receipt": ["public/js/purchase_receipt.js", "public/js/rm_verification.js"],
     "Stock Reservation Entry": "public/js/stock_reservation_entry.js",
     "Payment Entry": "public/js/payment_entry.js",
     # Team item 8 (16 Dec 2026): Status > Hold / Close / Re-open
@@ -246,6 +247,9 @@ doc_events = {
         # "madhav.madhav.override.purchase_invoice.before_save",
         "madhav.doc_events.purchase_invoice.validate_pr_rejected_qty_has_return",
     ],
+    # MAD-244: raw-material rows checked (Verify) before Submit, also a workflow Approve
+    "validate": "madhav.madhav.utils.rm_verification.validate",
+    "before_submit": "madhav.madhav.utils.rm_verification.before_submit",
     "on_submit": "madhav.doc_events.purchase_invoice.on_submit",
 },
     "Purchase Receipt": {
@@ -259,10 +263,14 @@ doc_events = {
             "madhav.doc_events.purchase_receipt.auto_calculation",
             "madhav.doc_events.purchase_receipt.prevent_edit_after_quality_inspection"
             ],
-        "validate":[ "madhav.doc_events.purchase_receipt.create_qi","madhav.doc_events.purchase_receipt.validate"],
+        "validate":[ "madhav.doc_events.purchase_receipt.create_qi","madhav.doc_events.purchase_receipt.validate",
+            # MAD-244: raw-material check needed / cleared when the rows change
+            "madhav.madhav.utils.rm_verification.validate"],
         "before_submit": [
+            # MAD-244: raw-material rows checked (Verify) before Submit
+            "madhav.madhav.utils.rm_verification.before_submit",
             "madhav.doc_events.purchase_receipt.validation_section_weight",
-            "madhav.doc_events.purchase_receipt.ensure_quality_inspections_submitted"
+            "madhav.doc_events.purchase_receipt.ensure_quality_inspections_submitted",
         ],
         "on_submit": ["madhav.doc_events.purchase_receipt.after_submit",
                     #   "madhav.doc_events.purchase_receipt.create_stock_reservation"
