@@ -233,6 +233,8 @@ doc_events = {
         ],
     },
     "Purchase Invoice": {
+    # MAD-229: from an own unit, from the start date: an internal transfer, not a purchase.
+    "before_validate": "madhav.madhav.utils.own_units.set_internal_transfer",
     "before_save": [
         # "madhav.doc_events.purchase_invoice.validate_limit_on_saved_before_submit",
         # "madhav.madhav.override.purchase_invoice.before_save",
@@ -248,6 +250,8 @@ doc_events = {
             "madhav.doc_events.purchase_receipt.validate_limit_on_save",
         ],  
         "before_validate": [
+            # MAD-229: from an own unit, from the start date: an internal transfer, not a purchase.
+            "madhav.madhav.utils.own_units.set_internal_transfer",
             "madhav.doc_events.purchase_receipt.auto_calculation",
             "madhav.doc_events.purchase_receipt.prevent_edit_after_quality_inspection"
             ],
@@ -301,6 +305,8 @@ doc_events = {
     "Sales Invoice": {
         # A partial return with Update Stock takes back its share of the pieces (team feedback 7, Q6)
         "before_validate": [
+            # MAD-229: to an own unit, from the start date: an internal transfer, not a sale.
+            "madhav.madhav.utils.own_units.set_internal_transfer",
             "madhav.madhav.override.sales_return.scale_invoice_return_pieces",
             # Team answer D2 (sheet 8, 5 Dec): scrap invoices take the scrap out of stock.
             "madhav.doc_events.sales_invoice.scrap_takes_stock",
@@ -317,7 +323,11 @@ doc_events = {
     },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
-        "before_validate":"madhav.doc_events.delivery_note.before_validate",
+        "before_validate": [
+            "madhav.doc_events.delivery_note.before_validate",
+            # MAD-229: to an own unit, from the start date: an internal transfer, not a sale.
+            "madhav.madhav.utils.own_units.set_internal_transfer",
+        ],
         "on_submit": [
             "madhav.doc_events.delivery_note.on_submit",
             # MAD-143: a delivery that completes the order closes its open Work Orders.
@@ -426,6 +436,8 @@ before_job = ["madhav.monkey_patches.apply"]
 # ------------------------------
 #
 override_whitelisted_methods = {
+    # MAD-229: Sales Invoice > Create > Internal Purchase Invoice between our own units
+    "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_inter_company_purchase_invoice": "madhav.madhav.utils.own_units.make_inter_company_purchase_invoice",
     "erpnext.manufacturing.doctype.work_order.work_order.make_stock_entry": "madhav.madhav.override.work_order.make_stock_entry",
     "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice": "madhav.madhav.override.purchase_invoice.custom_make_purchase_invoice",
     "erpnext.manufacturing.doctype.production_plan.production_plan.get_open_sales_orders":"madhav.madhav.override.production_plan.get_open_sales_orders",

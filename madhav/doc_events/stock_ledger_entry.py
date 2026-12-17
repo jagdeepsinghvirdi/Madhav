@@ -421,16 +421,25 @@ def get_piece_qty(sle_doc):
 def adjust_piece_qty_sign(sle_doc, piece_qty):
 	"""Make piece_qty negative for outgoing transactions."""
 	if sle_doc.voucher_type in ("Delivery Note", "Sales Invoice"):
-		# A sales return brings the pieces back in (team, 14 Nov 2026).
+		# A sales return brings the pieces back in (team, 14 Nov 2026), and so does the Target
+		# Warehouse of a transfer to our own unit (MAD-229): the pieces follow the stock.
 		if flt(sle_doc.actual_qty) > 0 and frappe.db.get_value(
-			sle_doc.voucher_type, sle_doc.voucher_no, "is_return"
-		):
+			sle_doc.voucher_type, sle_doc.voucher_no, ["is_return", "is_internal_customer"]
+		) != (0, 0):
 			return abs(piece_qty)
 		return -1 * abs(piece_qty)
 
 	if sle_doc.voucher_type == "Purchase Receipt" and frappe.db.get_value(
 		"Purchase Receipt", sle_doc.voucher_no, "is_return"
 	) == 1:
+		return -1 * abs(piece_qty)
+
+	# The From Warehouse of a receipt from our own unit gives the pieces up (MAD-229).
+	if (
+		sle_doc.voucher_type in ("Purchase Receipt", "Purchase Invoice")
+		and flt(sle_doc.actual_qty) < 0
+		and frappe.db.get_value(sle_doc.voucher_type, sle_doc.voucher_no, "is_internal_supplier")
+	):
 		return -1 * abs(piece_qty)
 
 	if sle_doc.voucher_type == "Stock Entry":

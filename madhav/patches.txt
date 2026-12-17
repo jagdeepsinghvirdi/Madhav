@@ -36,3 +36,4 @@ madhav.patches.v1_0.mad170_switch_off_general_ledger_madhav
 madhav.patches.v1_0.delivery_note_first_setting
 madhav.patches.v1_0.blanket_order_status
 madhav.patches.v1_0.mad228_link_warehouse_addresses
+madhav.patches.v1_0.mad229_own_units_internal
