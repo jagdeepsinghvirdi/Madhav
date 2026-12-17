@@ -30,11 +30,17 @@ def _settings(start=START, mapping=None):
 	return patch(f"{MOD}.get_settings", return_value=(start, mapping or {}))
 
 
+ROLLING, FABRICATION = "Rolling Division", "Fabrication/Galvanization"
+
+
 def _manufacture(scrap=((SCRAP, 0.14),), rm_qty=2.87, rm_rate=54046.83, fg_qty=2.669, posting_date="2026-12-11",
-	company=COMPANY, additional=0, purpose="Manufacture"):
+	company=COMPANY, additional=0, purpose="Manufacture", branch=None, header_branch=None):
+	"""``branch`` goes on every row (as the Finish Work Order posts it: rows only, header empty)."""
 	se = frappe.new_doc("Stock Entry")
 	se.update({"purpose": purpose, "stock_entry_type": purpose, "company": company, "posting_date": posting_date,
 		"posting_time": "10:00:00", "set_posting_time": 1})
+	if header_branch:
+		se.branch = header_branch
 	se.append("items", {"item_code": RM, "s_warehouse": RM_WH, "qty": rm_qty, "transfer_qty": rm_qty,
 		"conversion_factor": 1, "uom": "Tonne", "stock_uom": "Tonne", "basic_rate": rm_rate})
 	for item, qty in scrap:
@@ -42,6 +48,9 @@ def _manufacture(scrap=((SCRAP, 0.14),), rm_qty=2.87, rm_rate=54046.83, fg_qty=2
 			"conversion_factor": 1, "uom": "Tonne", "stock_uom": "Tonne", "is_scrap_item": 1})
 	se.append("items", {"item_code": FG, "t_warehouse": FG_WH, "qty": fg_qty, "transfer_qty": fg_qty,
 		"conversion_factor": 1, "uom": "Tonne", "stock_uom": "Tonne", "is_finished_item": 1})
+	if branch:
+		for d in se.items:
+			d.branch = branch
 	if additional:
 		account = frappe.db.get_value("Account", {"company": COMPANY, "is_group": 0, "root_type": "Expense"}, "name")
 		se.append("additional_costs", {"expense_account": account, "description": "Labour", "amount": additional,
@@ -247,6 +256,173 @@ class TestValuation(unittest.TestCase):
 		self.assertAlmostEqual(_row(se, FG).basic_rate, _row(today, FG).basic_rate, places=6)
 
 
+class TestBranch(unittest.TestCase):
+	"""MAD-220/223 (team 17 Dec): "it should check the rate of that particular branch"."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self._log = frappe.local.message_log
+		frappe.local.message_log = []
+		self._mute = frappe.flags.mute_messages
+		frappe.flags.mute_messages = False
+		frappe.flags.pop("madhav_scrap_sale_rate_messages", None)
+
+	def tearDown(self):
+		frappe.local.message_log = self._log
+		frappe.flags.mute_messages = self._mute
+
+	@staticmethod
+	def _by_branch(rates):
+		"""last_sale_rate stand-in: {branch or None: rate}; a branch missing from it has no sale."""
+		def fake(item, company, posting_date, branch=None):
+			if branch not in rates:
+				return None
+			return frappe._dict(rate=rates[branch], invoice=f"SINV-{branch or 'ALL'}",
+				posting_date=datetime.date(2026, 11, 28), item_code=item, branch=branch)
+		return fake
+
+	def test_rate_of_the_rows_branch(self):
+		with _settings(), patch(f"{MOD}.last_sale_rate", side_effect=self._by_branch(
+			{ROLLING: 35000.0, FABRICATION: 38000.0, None: 38000.0})) as sale:
+			se = _validate(_manufacture(branch=ROLLING))
+		self.assertEqual(_row(se, SCRAP).basic_rate, 35000.0)
+		sale.assert_called_once_with(SCRAP, COMPANY, "2026-12-11", branch=ROLLING)
+		self.assertAlmostEqual(se.total_incoming_value, se.total_outgoing_value, places=2)
+		self.assertEqual(frappe.local.message_log, [])
+
+	def test_header_branch_when_the_row_has_none(self):
+		with _settings(), patch(f"{MOD}.last_sale_rate", side_effect=self._by_branch(
+			{ROLLING: 35000.0, FABRICATION: 38000.0, None: 38000.0})):
+			se = _validate(_manufacture(header_branch=FABRICATION))
+		self.assertEqual(_row(se, SCRAP).basic_rate, 38000.0)
+
+	def test_row_branch_wins_over_the_header(self):
+		with _settings(), patch(f"{MOD}.last_sale_rate", side_effect=self._by_branch(
+			{ROLLING: 35000.0, FABRICATION: 38000.0, None: 38000.0})):
+			se = _validate(_manufacture(branch=ROLLING, header_branch=FABRICATION))
+		self.assertEqual(_row(se, SCRAP).basic_rate, 35000.0)
+
+	def test_branch_without_a_sale_falls_back_to_the_company_with_a_message(self):
+		with _settings(), patch(f"{MOD}.last_sale_rate", side_effect=self._by_branch(
+			{FABRICATION: 38000.0, None: 38239.09})) as sale:
+			se = _validate(_manufacture(branch=ROLLING))
+		self.assertEqual(_row(se, SCRAP).basic_rate, 38239.09)
+		self.assertEqual([c.kwargs.get("branch") for c in sale.call_args_list], [ROLLING, None])
+		self.assertEqual(len(frappe.local.message_log), 1)
+		msg = frappe.local.message_log[0]
+		self.assertIn(ROLLING, msg["message"])
+		self.assertIn("whole company", msg["message"])
+		self.assertIn("SINV-ALL", msg["message"])
+		self.assertIn("Nov 2026", msg["message"])
+		self.assertFalse(msg.get("raise_exception"))
+
+	def test_no_sale_anywhere_keeps_todays_rate(self):
+		with _settings(start=None):
+			today = _validate(_manufacture(branch=ROLLING))
+		frappe.local.message_log = []
+		with _settings(), patch(f"{MOD}.last_sale_rate", return_value=None):
+			se = _validate(_manufacture(branch=ROLLING))
+		self.assertAlmostEqual(_row(se, SCRAP).basic_rate, _row(today, SCRAP).basic_rate, places=6)
+		self.assertEqual(len(frappe.local.message_log), 1)
+		self.assertIn("usual rate", frappe.local.message_log[0]["message"])
+
+	def test_two_scrap_rows_two_branches(self):
+		with _settings(), patch(f"{MOD}.last_sale_rate", side_effect=self._by_branch(
+			{ROLLING: 35000.0, FABRICATION: 38000.0, None: 38000.0})):
+			se = _manufacture(scrap=((SCRAP, 0.14), (SCRAP2, 0.05)), branch=ROLLING)
+			_row(se, SCRAP2).branch = FABRICATION
+			_validate(se)
+		self.assertEqual(_row(se, SCRAP).basic_rate, 35000.0)
+		self.assertEqual(_row(se, SCRAP2).basic_rate, 38000.0)
+		self.assertAlmostEqual(se.total_incoming_value, se.total_outgoing_value, places=2)
+
+	def test_mapping_with_branch(self):
+		with _settings(mapping={SCRAP2: MELTING}), patch(f"{MOD}.last_sale_rate", side_effect=self._by_branch(
+			{ROLLING: 33000.0, None: 36000.0})) as sale:
+			se = _validate(_manufacture(scrap=((SCRAP2, 0.2),), branch=ROLLING))
+		sale.assert_called_once_with(MELTING, COMPANY, "2026-12-11", branch=ROLLING)
+		self.assertEqual(_row(se, SCRAP2).basic_rate, 33000.0)
+
+
+def _expected_branch_rate(item, posting_date, branch):
+	"""Independent of the code under test: last invoice of the previous month with a row of the
+	item in the branch (row branch, else invoice branch); those rows' base net / stock qty."""
+	first = getdate(posting_date).replace(day=1)
+	prev_last = add_days(first, -1)
+	inv = frappe.db.sql(
+		"""select si.name from `tabSales Invoice` si join `tabSales Invoice Item` i on i.parent = si.name
+		where si.docstatus = 1 and si.is_return = 0 and ifnull(si.is_debit_note, 0) = 0 and si.company = %(c)s
+			and i.item_code = %(item)s and i.stock_qty > 0 and i.base_net_amount > 0
+			and ifnull(i.branch, si.branch) = %(b)s and si.posting_date between %(f)s and %(t)s
+		order by si.posting_date desc, si.posting_time desc, si.creation desc limit 1""",
+		{"c": COMPANY, "item": item, "b": branch, "f": prev_last.replace(day=1), "t": prev_last},
+	)
+	if not inv:
+		return None, None
+	amount, qty = frappe.db.sql(
+		"""select sum(i.base_net_amount), sum(i.stock_qty) from `tabSales Invoice Item` i
+		join `tabSales Invoice` si on si.name = i.parent
+		where i.parent = %s and i.item_code = %s and i.stock_qty > 0 and i.base_net_amount > 0
+			and ifnull(i.branch, si.branch) = %s""",
+		(inv[0][0], item, branch),
+	)[0]
+	return flt(amount) / flt(qty), inv[0][0]
+
+
+class TestBranchOnLocalData(unittest.TestCase):
+	"""last_sale_rate on the local production copy: SC000002 was sold by both branches in Aug 2026
+	(Rolling 4 rows, Fabrication 27), at different rates."""
+
+	def _month_with_both(self):
+		row = frappe.db.sql(
+			"""select date_format(si.posting_date, '%%Y-%%m-01') m
+			from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+			where si.docstatus = 1 and si.is_return = 0 and si.company = %s and sii.item_code = %s
+				and sii.stock_qty > 0 and sii.base_net_amount > 0
+			group by 1 having count(distinct coalesce(sii.branch, si.branch)) > 1
+			order by 1 desc limit 1""",
+			(COMPANY, SCRAP),
+		)
+		if not row:
+			self.skipTest("no month where both branches sold SC000002")
+		return add_days(frappe.utils.add_months(getdate(row[0][0]), 1), 14)
+
+	def test_each_branch_its_own_rate(self):
+		posting = self._month_with_both()
+		rates = {}
+		for branch in (ROLLING, FABRICATION):
+			sale = ssr.last_sale_rate(SCRAP, COMPANY, posting, branch=branch)
+			expected, invoice = _expected_branch_rate(SCRAP, posting, branch)
+			self.assertTrue(sale)
+			self.assertEqual(sale.invoice, invoice)
+			self.assertAlmostEqual(sale.rate, expected, places=4)
+			self.assertEqual(sale.branch, branch)
+			rates[branch] = sale.rate
+		self.assertNotAlmostEqual(rates[ROLLING], rates[FABRICATION], places=0)
+		# without a branch: the whole company's last sale, as before
+		self.assertAlmostEqual(ssr.last_sale_rate(SCRAP, COMPANY, posting).rate, _expected_sale_rate(SCRAP, posting), places=4)
+
+	def test_branch_without_a_sale_falls_back(self):
+		# Rolling sold no SC000002 after Aug 2026; Fabrication sold it every month.
+		last_rolling = frappe.db.sql(
+			"""select max(si.posting_date) from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+			where si.docstatus = 1 and si.is_return = 0 and si.company = %s and sii.item_code = %s
+				and coalesce(sii.branch, si.branch) = %s""",
+			(COMPANY, SCRAP, ROLLING),
+		)[0][0]
+		if not last_rolling:
+			self.skipTest("Rolling never sold SC000002")
+		posting = add_days(frappe.utils.add_months(getdate(last_rolling).replace(day=1), 2), 9)
+		if not _expected_sale_rate(SCRAP, posting):
+			self.skipTest("no company sale in that month")
+		self.assertIsNone(ssr.last_sale_rate(SCRAP, COMPANY, posting, branch=ROLLING))
+		sale, fell_back = ssr.branch_sale_rate(SCRAP, COMPANY, posting, ROLLING)
+		self.assertTrue(fell_back)
+		self.assertAlmostEqual(sale.rate, _expected_sale_rate(SCRAP, posting), places=4)
+		sale, fell_back = ssr.branch_sale_rate(SCRAP, COMPANY, posting, FABRICATION)
+		self.assertFalse(fell_back)
+
+
 def _expected_sale_rate(item, posting_date):
 	"""Independent of the code under test: last invoice of the previous month, base net / stock qty."""
 	first = getdate(posting_date).replace(day=1)
@@ -387,6 +563,11 @@ class TestOnLocalData(unittest.TestCase):
 		rate = _expected_sale_rate(SCRAP, src.posting_date)
 		if not rate:
 			self.skipTest("no sale of the scrap in the month before the entry")
+		# MAD-220/223: the branch's own sale when there is one (live: Rolling sold no SC000002
+		# after Aug 2026, so a Rolling entry takes the company's, with a message)
+		branch = _row(src, SCRAP).branch or src.branch
+		branch_rate = branch and _expected_branch_rate(SCRAP, src.posting_date, branch)[0]
+		rate = branch_rate or rate
 		se = self._post(_copy(src))
 		_balanced(self, se)
 		sle = _sle(se.name)
@@ -400,7 +581,12 @@ class TestOnLocalData(unittest.TestCase):
 		# the same copy today (setting off): scrap at the finished good's rate, as posted
 		# (2 places: the two rates are rounded separately, MUST26-11437 46165.907095 / 46165.906950)
 		self.assertAlmostEqual(_row(src, SCRAP).basic_rate, next(d for d in src.items if d.is_finished_item).basic_rate, places=2)
-		self.assertEqual(frappe.local.message_log, [])
+		if branch and not branch_rate:
+			self.assertEqual(len(frappe.local.message_log), 1)
+			self.assertIn("whole company", frappe.local.message_log[0]["message"])
+			self.assertIn(branch, frappe.local.message_log[0]["message"])
+		else:
+			self.assertEqual(frappe.local.message_log, [])
 
 	def test_real_entry_with_a_scrap_not_sold_last_month(self):
 		"""MUST26-11162 kind: FG cutting scrap (sold in Nov) and RM cutting scrap (not sold in Nov)."""
@@ -415,16 +601,23 @@ class TestOnLocalData(unittest.TestCase):
 		_balanced(self, se)
 		old_rate = _row(src, SCRAP2).basic_rate
 		self.assertAlmostEqual(_row(se, SCRAP2).basic_rate, old_rate, places=4)  # today's rate
-		self.assertAlmostEqual(_row(se, SCRAP).basic_rate, _expected_sale_rate(SCRAP, src.posting_date), places=4)
+		branch = _row(src, SCRAP).branch or src.branch
+		branch_rate = branch and _expected_branch_rate(SCRAP, src.posting_date, branch)[0]
+		self.assertAlmostEqual(_row(se, SCRAP).basic_rate, branch_rate or _expected_sale_rate(SCRAP, src.posting_date), places=4)
 		self.assertTrue(shown)
-		self.assertIn(SCRAP2, " ".join(shown))
-		self.assertNotIn(SCRAP + "<", " ".join(shown))
+		kept = " ".join(t for t in shown if "usual rate" in t)
+		self.assertIn(SCRAP2, kept)
+		self.assertNotIn(SCRAP + "<", kept)
+		if branch and not branch_rate:
+			self.assertIn(SCRAP + "<", " ".join(t for t in shown if "whole company" in t))
 
 	def test_real_entry_mapped_to_melting_scrap(self):
 		src = _source_entry([SCRAP2, SCRAP])
 		rate = src and _expected_sale_rate(MELTING, src.posting_date)
 		if not rate:
 			self.skipTest("no fitting entry or no Melting Scrap sale")
+		branch = _row(src, SCRAP2).branch or src.branch
+		rate = (branch and _expected_branch_rate(MELTING, src.posting_date, branch)[0]) or rate
 		se = self._post(_copy(src), mapping={SCRAP2: MELTING})
 		_balanced(self, se)
 		self.assertAlmostEqual(_row(se, SCRAP2).basic_rate, rate, places=4)
@@ -446,6 +639,8 @@ class TestOnLocalData(unittest.TestCase):
 		rate = src and _expected_sale_rate(SCRAP, src.posting_date)
 		if not rate:
 			self.skipTest("no fitting entry")
+		branch = _row(src, SCRAP).branch or src.branch
+		rate = (branch and _expected_branch_rate(SCRAP, src.posting_date, branch)[0]) or rate
 		se = self._post(_copy(src))
 		# Cancel clears the rows' batch; the amendment takes the same batches again (as _copy
 		# does), not a batch ERPNext would pick at that back date and a later entry used up.

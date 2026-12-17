@@ -4,73 +4,80 @@ from frappe.utils import flt
 from erpnext.controllers.status_updater import OverAllowanceError
 
 def validate_limit_on_save(self, method):
-	"""
-	Ensure 'Limit Crossed' validation triggers on Save for Purchase Orders.
-	1) Try the standard StatusUpdater.validate_qty() if available.
-	2) Additionally enforce against Material Request balance (draft+submitted POs) to catch on save.
-	"""
+	"""Save of a Purchase Order: no Material Request row may be ordered beyond its qty, counting
+	every Purchase Order that is not cancelled (draft or submitted) and all rows of this order
+	(MAD-243, 17 Dec 2026: the message names the orders that hold it).
+
+	ERPNext checks only submitted orders, and only on Submit. The allowance is Stock Settings >
+	Over Transfer Allowance (``mr_qty_allowance``, as this check always used; 0 on live)."""
 	if hasattr(self, "validate_qty"):
-		try:
-			self.validate_qty()
-		except Exception:
-			# If standard path raises, rethrow; otherwise continue to our explicit check.
-			raise
+		self.validate_qty()
 
-	# Explicit MR-based check to ensure early error on Save
-	mr_qty_allowance = flt(frappe.db.get_single_value("Stock Settings", "mr_qty_allowance")) or 0.0
+	from madhav.madhav.override.material_request import on_purchase_orders, order_names
 
+	rows = {}
 	for d in self.get("items") or []:
-		mr_item = d.get("material_request_item")
-		if not mr_item:
-			continue
+		if d.get("material_request_item"):
+			rows.setdefault(d.material_request_item, []).append(d)
+	if not rows:
+		return
 
-		# Fetch MR stock_qty reference
-		mr_row = frappe.db.get_value(
+	mr_qty_allowance = flt(frappe.db.get_single_value("Stock Settings", "mr_qty_allowance")) or 0.0
+	requested = {
+		r.name: r
+		for r in frappe.get_all(
 			"Material Request Item",
-			mr_item,
-			["parent", "item_code", "stock_qty"],
-			as_dict=True,
+			{"name": ["in", list(rows)]},
+			["name", "parent", "item_code", "stock_qty", "stock_uom"],
 		)
-		if not mr_row:
+	}
+	held = on_purchase_orders(list(rows), exclude=self.name if not self.is_new() else None)
+
+	problems = []
+	for mr_item, lines in rows.items():
+		mr = requested.get(mr_item)
+		if not mr or flt(mr.stock_qty) <= 0:
 			continue
-
-		mr_stock_qty = flt(mr_row.get("stock_qty") or 0.0, d.precision("stock_qty"))
-		if mr_stock_qty <= 0:
+		precision = lines[0].precision("stock_qty") or 3
+		here = flt(sum(flt(d.get("stock_qty")) for d in lines), precision)
+		elsewhere = flt((held.get(mr_item) or {}).get("qty"), precision)
+		allowed = flt(flt(mr.stock_qty) * (100.0 + mr_qty_allowance) / 100.0, precision)
+		if flt(here + elsewhere, precision) <= allowed:
 			continue
-
-		# Sum already ordered qty across other POs (draft + submitted), exclude this row
-		already_ordered = frappe.db.sql(
-			"""
-			select coalesce(sum(poi.stock_qty), 0)
-			from `tabPurchase Order Item` poi
-			join `tabPurchase Order` po on po.name = poi.parent
-			where poi.material_request_item = %s
-			  and po.docstatus < 2
-			  and not (poi.parent = %s)
-			""",
-			(mr_item, self.name or ""),
-		)[0][0]
-
-		# Proposed total including current row's qty
-		proposed_total = flt(already_ordered) + flt(d.get("stock_qty") or 0.0)
-
-		# Allowed with tolerance
-		max_allowed = mr_stock_qty * (100.0 + mr_qty_allowance) / 100.0
-
-		if proposed_total > max_allowed + 1e-9:
-			reduce_by = proposed_total - max_allowed
-			msg = _(
-				"This document is over limit by {0} for item {1}. Are you making another {2} against the same {3}?"
-			).format(
-				frappe.bold(f"{flt(reduce_by, d.precision('stock_qty'))} Qty"),
-				frappe.bold(d.get("item_code")),
-				frappe.bold(_("Purchase Order")),
-				frappe.bold(_("Material Request")),
+		left = max(flt(allowed - elsewhere, precision), 0)
+		orders = (held.get(mr_item) or {}).get("orders") or []
+		problems.append(
+			_("Row {0} {1}: Material Request {2} asks for {3} {4}{5}; {6} is already on {7}, so this order can take {8} at most, not {9}.").format(
+				", ".join(str(d.idx) for d in lines),
+				frappe.bold(mr.item_code),
+				frappe.bold(mr.parent),
+				flt(mr.stock_qty),
+				mr.stock_uom or "",
+				_(" (with the {0}% allowance, {1})").format(mr_qty_allowance, allowed) if mr_qty_allowance else "",
+				elsewhere,
+				order_names(orders),
+				left,
+				here,
 			)
-			action_msg = _(
-				'To allow over ordering, update "Over Order Allowance" in Stock Settings or the Item.'
+			if orders
+			else _("Row {0} {1}: Material Request {2} asks for {3} {4}{5}; this order has {6}.").format(
+				", ".join(str(d.idx) for d in lines),
+				frappe.bold(mr.item_code),
+				frappe.bold(mr.parent),
+				flt(mr.stock_qty),
+				mr.stock_uom or "",
+				_(" (with the {0}% allowance, {1})").format(mr_qty_allowance, allowed) if mr_qty_allowance else "",
+				here,
 			)
-			frappe.throw(msg + "<br><br>" + action_msg, OverAllowanceError, title=_("Limit Crossed"))
+		)
+	if problems:
+		frappe.throw(
+			"<br>".join(problems)
+			+ "<br><br>"
+			+ _("Lower the qty, or take it off the other order first."),
+			OverAllowanceError,
+			title=_("More than the Material Request"),
+		)
 
 def round_off_stock_qty(doc, method=None):
 	"""Round stock_qty for rows where UOM is Kg and stock UOM is Nos."""
