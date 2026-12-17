@@ -439,6 +439,10 @@ override_whitelisted_methods = {
     # Sales Order Close tried again after a deadlock (8 Dec 2026 bulk closes)
     "erpnext.selling.doctype.sales_order.sales_order.update_status": "madhav.madhav.utils.close_sales_order.update_status",
     "erpnext.selling.doctype.sales_order.sales_order.close_or_unclose_sales_orders": "madhav.madhav.utils.close_sales_order.close_or_unclose_sales_orders",
+    # MAD-243 (17 Dec 2026): a Purchase Order from a Material Request takes only the qty not on
+    # another order (drafts included)
+    "erpnext.stock.doctype.material_request.material_request.make_purchase_order": "madhav.madhav.override.material_request.make_purchase_order",
+    "erpnext.stock.doctype.material_request.material_request.make_purchase_order_based_on_supplier": "madhav.madhav.override.material_request.make_purchase_order_based_on_supplier",
 }
 
 # after_migrate = [
