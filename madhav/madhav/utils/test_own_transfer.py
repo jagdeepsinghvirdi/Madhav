@@ -511,3 +511,86 @@ class TestEWaybillData(TransferCase):
 		self.assertEqual((data["fromGstin"], data["toGstin"]), (U3_GSTIN, U3_GSTIN))
 		self.assertEqual((data["fromPincode"], data["toPincode"]), (147301, 140406))
 		self.assertAlmostEqual(flt(data["totalValue"]), flt(se.total_outgoing_value), 2)
+
+
+class TestPlaceOfSupply(TransferCase):
+	"""Team feedback 17 (demo MUST26-11490): saved while the GST API was off, the
+	entry had no Place of Supply and its e-Waybill failed on
+	``place_of_supply.split``."""
+
+	def gst_api(self, on):
+		settings = frappe.get_cached_doc("GST Settings")
+		keep = {k: settings.get(k) for k in ("enable_api", "enable_e_waybill", "enable_e_waybill_for_sc", "sandbox_mode")}
+		settings.update({"enable_api": on, "enable_e_waybill": 1, "enable_e_waybill_for_sc": 1, "sandbox_mode": 0})
+		self.addCleanup(settings.update, keep)
+
+	def e_waybill_data(self, name):
+		from india_compliance.gst_india.utils import load_doc
+		from india_compliance.gst_india.utils.e_waybill import EWaybillData, update_transaction
+
+		self.gst_api(1)
+		se = load_doc("Stock Entry", name, "submit")
+		update_transaction(se, frappe._dict(sub_supply_type="For Own Use", vehicle_no="PB23M5540",
+			mode_of_transport="Road", distance=12, gst_vehicle_type="Regular"))
+		return EWaybillData(se).get_data()
+
+	def test_filled_with_the_api_off(self):
+		self.gst_api(0)
+		with self.as_clerk():
+			se = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": G5}])
+		self.assertEqual(se.place_of_supply, "03-Punjab")
+		self.assertEqual(frappe.db.get_value("Stock Entry", se.name, "place_of_supply"), "03-Punjab")
+
+	def test_e_waybill_builds_for_an_entry_saved_with_the_api_off(self):
+		self.gst_api(0)
+		with self.as_clerk():
+			se = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": G5}])
+		data = self.e_waybill_data(se.name)
+		self.assertEqual((data["fromGstin"], data["toGstin"]), (U3_GSTIN, U3_GSTIN))
+		self.assertEqual((data["fromStateCode"], data["actToStateCode"], data["docType"]), (3, 3, "CHL"))
+
+	def test_with_the_api_on_too(self):
+		self.gst_api(1)
+		with self.as_clerk():
+			se = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": G4}])
+		self.assertEqual(se.place_of_supply, "03-Punjab")
+
+	def test_same_place_needs_none(self):
+		self.gst_api(0)
+		se = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": JWO}],
+			submit=False)
+		self.assertFalse(se.place_of_supply)
+
+	def test_a_value_already_there_is_kept(self):
+		self.gst_api(0)
+		se = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": G5}],
+			submit=False, place_of_supply="04-Chandigarh")
+		self.assertEqual(se.place_of_supply, "04-Chandigarh")
+
+	def test_patch_fills_a_submitted_entry(self):
+		from madhav.patches.v1_0 import mad228_fill_place_of_supply as pos_patch
+
+		self.gst_api(0)
+		with self.as_clerk():
+			se = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": G5}])
+			other = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": G4}])
+		# as MUST26-11490 was saved before this fix
+		frappe.db.set_value("Stock Entry", se.name, "place_of_supply", None)
+		frappe.db.set_value("Stock Entry", other.name, {"place_of_supply": None, "ewaybill": "391000000001"})
+		with self.assertRaises(AttributeError):
+			self.e_waybill_data(se.name)
+		modified = frappe.db.get_value("Stock Entry", se.name, "modified")
+		pos_patch.execute()
+		pos_patch.execute()
+		self.assertEqual(frappe.db.get_value("Stock Entry", se.name, ["place_of_supply", "modified"]),
+			("03-Punjab", modified))
+		self.assertFalse(frappe.db.get_value("Stock Entry", other.name, "place_of_supply"))  # e-Waybill made: left alone
+		self.assertEqual(self.e_waybill_data(se.name)["fromStateCode"], 3)
+
+	def test_cancel_without_an_e_waybill(self):
+		self.gst_api(0)
+		with self.as_clerk():
+			se = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": G5}])
+		se.reload()
+		se.cancel()
+		self.assertEqual(se.docstatus, 2)
