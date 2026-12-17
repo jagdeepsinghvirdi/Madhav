@@ -11,9 +11,9 @@ makes that route safe; the TRF Delivery Note flow is left as it is.
 * **Place of business of a warehouse**: the Address linked to the warehouse,
   or to the nearest warehouse group above it (patch
   ``mad228_link_warehouse_addresses`` links Unit 3, Godown-4, Godown-5,
-  Unit 1 and Rolling Division). Its GSTIN is the warehouse's GSTIN. A
-  warehouse with no such address (Quality Inspection, For Mill, Unit 2 until
-  the team confirms its GSTIN, ...) has no known GSTIN and nothing here
+  Unit 1 and Rolling Division; ``mad228_link_unit_2_address`` links Unit 2).
+  Its GSTIN is the warehouse's GSTIN. A warehouse with no such address
+  (Quality Inspection, For Mill, ...) has no known GSTIN and nothing here
   applies to it.
 * **Addresses on the entry** (before_validate): source / target warehouse
   address (ERPNext's own fields, used by the challan print), and, when the
@@ -22,7 +22,9 @@ makes that route safe; the TRF Delivery Note flow is left as it is.
   notes today. Values a user typed are kept.
 * **Different GSTINs are refused** (before_submit): between two GSTINs the
   move is a supply and needs the Delivery Note and invoice. Finance Head may
-  go ahead, as with the app's other guards.
+  go ahead, as with the app's other guards. One exception: Unit 2 <-> Unit 3,
+  on one site (``SAME_SITE_GROUPS``), move like godowns: allowed, reservations
+  move, no Bill From / Bill To (no e-Waybill).
 * **Reservations move with the stock**: a Material Transfer that takes
   reserved steel of a Sales Order line (more than the batch's free stock)
   carries that reservation to the target warehouse, so the order can still
@@ -101,6 +103,35 @@ def same_gstin_places(source, target):
 	return None
 
 
+# Places on one site under two GSTINs, between which stock moves like between
+# godowns (Harsh, 18 Dec: "allow a material transfer between them ... just like
+# different godowns"). Unit 2 (03AACCM7698B1ZI) and Unit 3 (03AACCM7698B2ZH)
+# are at the same location; the team: no vehicle, "from GST point of view
+# movement of goods not exists". Only the places of these warehouse groups
+# (Unit 3's own address, not its godowns at other addresses).
+SAME_SITE_GROUPS = (("Unit 2 - MUPL", "Unit 3 - MUPL"),)
+
+
+def same_site(a, b):
+	"""True when places a and b are a SAME_SITE_GROUPS pair."""
+	if not (a and b) or a.address == b.address:
+		return False
+	pair = {a.address, b.address}
+	return any(pair == {warehouse_address(g1), warehouse_address(g2)} for g1, g2 in SAME_SITE_GROUPS)
+
+
+def own_places(source, target):
+	"""Both places when the move keeps the stock with Madhav: the same GSTIN,
+	or a same-site pair (Unit 2 <-> Unit 3)."""
+	places = same_gstin_places(source, target)
+	if places:
+		return places
+	a, b = place_of(source), place_of(target)
+	if same_site(a, b):
+		return a, b
+	return None
+
+
 def is_own_transfer(doc):
 	return doc.get("purpose") == PURPOSE and not cint(doc.get("is_return"))
 
@@ -127,7 +158,7 @@ def set_transfer_addresses(doc, method=None):
 	if not is_own_transfer(doc) or cint(doc.docstatus) == 2:
 		return
 	source, target = entry_warehouses(doc)
-	places = same_gstin_places(source, target) if source and target else None
+	places = own_places(source, target) if source and target else None
 	if not places:
 		return
 	src, tgt = places
@@ -143,8 +174,9 @@ def set_transfer_addresses(doc, method=None):
 				doc.set(display, get_address_display(address))
 
 	# The stock leaves one place for another: India Compliance's e-Waybill
-	# needs Bill From / Bill To (both carry the same GSTIN).
-	if src.address == tgt.address:
+	# needs Bill From / Bill To (both carry the same GSTIN). Not on one site
+	# (Unit 2 <-> Unit 3): no vehicle, no e-Waybill.
+	if src.address == tgt.address or same_site(src, tgt):
 		return
 	# Set after Frappe has fetched linked values, so the fields India
 	# Compliance fetches from the address are filled here too.
@@ -154,6 +186,26 @@ def set_transfer_addresses(doc, method=None):
 		doc.set(prefix + "_address", place.address)
 		doc.set(prefix + "_gstin", place.gstin)
 		doc.set(prefix + "_gst_category", frappe.db.get_value("Address", place.address, "gst_category"))
+	set_place_of_supply(doc)
+
+
+def set_place_of_supply(doc):
+	"""MAD-228 (team feedback 17): the e-Waybill reads Place of Supply.
+
+	India Compliance fills it on save only while its GST API is switched on;
+	an entry saved with the API off had none, and its e-Waybill failed
+	("'NoneType' object has no attribute 'split'"). Filled here the way India
+	Compliance does it for a Stock Entry: the state of Bill To's GSTIN
+	("03-Punjab"). A value already there is kept."""
+	if not doc.meta.has_field("place_of_supply") or doc.get("place_of_supply"):
+		return
+	if not (doc.get("bill_to_gstin") or doc.get("bill_from_gstin")):
+		return
+	from india_compliance.gst_india.utils import get_place_of_supply
+
+	place = get_place_of_supply(doc, "Stock Entry")
+	if place:
+		doc.place_of_supply = place
 
 
 # ----------------------------------------------------------------------
@@ -168,7 +220,7 @@ def cross_gstin_rows(doc):
 		if not s or not t:
 			continue
 		a, b = place_of(s), place_of(t)
-		if a and b and a.gstin and b.gstin and a.gstin != b.gstin:
+		if a and b and a.gstin and b.gstin and a.gstin != b.gstin and not same_site(a, b):
 			out.append((row, a, b))
 	return out
 
@@ -229,7 +281,7 @@ def reservation_rows(doc):
 			continue
 		if _is_qc_or_rejected(s) or _is_qc_or_rejected(t):
 			continue
-		if same_gstin_places(s, t):
+		if own_places(s, t):
 			out.append(row)
 	return out
 

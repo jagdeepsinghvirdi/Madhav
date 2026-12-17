@@ -21,6 +21,7 @@
   "uom",
   "section_break_ocoe",
   "qty",
+  "item_available_qty",
   "available_qty",
   "length",
   "column_break_bnic",
@@ -68,11 +69,22 @@
    "reqd": 1
   },
   {
+   "columns": 1,
+   "description": "Free stock of the item in the Source Warehouse (all its batches, less stock reserved for orders; with a Supplier, that supplier's batches). Filled when the item, warehouse or supplier is picked, and on Save. Display only.",
+   "fieldname": "item_available_qty",
+   "fieldtype": "Float",
+   "in_list_view": 1,
+   "label": "Available in Warehouse",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
+   "columns": 1,
    "description": "Batch stock in the Source Warehouse. Display only.",
    "fieldname": "available_qty",
    "fieldtype": "Float",
    "in_list_view": 1,
-   "label": "Available Qty",
+   "label": "Batch Available Qty",
    "no_copy": 1,
    "read_only": 1
   },
@@ -160,7 +172,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-08 12:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Madhav",
  "name": "Raw Material Items",

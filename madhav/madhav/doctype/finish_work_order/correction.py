@@ -143,10 +143,27 @@ def _draft_entries(batch_no):
 	return out
 
 
+def _rolled_back_reasons(doc):
+	"""MAD-208 (team feedback 17): rows taken back by Roll back rows. Correct and
+	Cancel would have to cancel their production entries, which the roll back
+	entry has already taken out."""
+	from madhav.madhav.doctype.finish_work_order.roll_back import rolled_back_rows
+
+	rolled = rolled_back_rows(doc)
+	reasons = [
+		_("Row {0} was rolled back by Stock Entry {1}: cancel {1} first, or roll back the other rows as well.").format(
+			row.idx, rolled[row.name])
+		for row in doc.get("pending_work_orders") or [] if row.name in rolled
+	]
+	return rolled, reasons
+
+
 def correction_blockers(doc):
 	"""Reasons the order's production can't be taken back (empty when it can)."""
-	reasons = []
+	rolled, reasons = _rolled_back_reasons(doc)
 	for row, item_code, warehouse, batch_no, se in produced_batches(doc):
+		if row.name in rolled:
+			continue
 		for m in _later_movements(batch_no, se):
 			reasons.append(_("Row {0}: batch {1} has moved on: {2} {3}.").format(
 				row.idx, batch_no, _(m.voucher_type), m.voucher_no))
@@ -228,9 +245,9 @@ def correction_plan(doc):
 	removed from the draft notes."""
 	from madhav.madhav.utils.qc_line import is_qc_warehouse
 
-	made = produced_batches(doc)
+	rolled, blockers = _rolled_back_reasons(doc)
+	made = [m for m in produced_batches(doc) if m[0].name not in rolled]
 	ours = {m[3] for m in made}
-	blockers = []
 	transfers = {}  # name -> {"batches": set()}
 	refused_transfers = set()
 

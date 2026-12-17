@@ -47,6 +47,7 @@
   "consumption",
   "scrap_qty",
   "stock_entry_reference",
+  "rolled_back_by",
   "section_break_ifob",
   "actual_weight",
   "actual_average_length",
@@ -325,6 +326,15 @@
    "read_only": 1
   },
   {
+   "description": "The Stock Entry (Disassemble) that rolled this row back (Roll back rows). Cancel it to put the row's production back.",
+   "fieldname": "rolled_back_by",
+   "fieldtype": "Data",
+   "is_virtual": 1,
+   "label": "Rolled back by",
+   "no_copy": 1,
+   "read_only": 1
+  },
+  {
    "default": "0",
    "fieldname": "quality_required",
    "fieldtype": "Check",
@@ -354,7 +364,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-12-11 12:00:00.000000",
+ "modified": "2026-12-18 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Madhav",
  "name": "Pending Work Orders",
