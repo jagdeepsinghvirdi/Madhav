@@ -189,6 +189,24 @@ class TestDeliveredForMillReservation(FrappeTestCase):
 		rows = rows_of(reserved_line_bulk(warehouse=FG), show_batch_wise=1)
 		self.assertEqual([r["batch_no"] for r in rows], ["R1"])
 
+	def test_delivered_from_another_warehouse_now_in_for_mill_has_no_row(self):
+		# Local browser check, 18 Dec: MU-SO26-00557 MUBT-15522, reserved from Finished Goods, delivered in
+		# full; the rest of the batch moved into For Mill when the order was closed.
+		bulk = reserved_line_bulk(warehouse=FG)
+		bulk._balance = {"R1": {FOR_MILL: 4.3, FG: 0.049}}
+		rows = rows_of(bulk, show_batch_wise=1)
+		self.assertEqual(len(rows), 1)
+		self.assertEqual(rows[0]["batch_no"], "")
+		self.assertNotIn("For Mill", rows[0]["warehouse"] or "")
+		self.assertEqual(pq(rows[0], "reserved_pc", "reserved_weight"), (2, 0.5))
+		self.assertEqual(pq(rows[0], "dispatch_pcs", "dispatch_weight"), (2, 0.5))
+
+	def test_still_to_deliver_now_in_for_mill_keeps_its_row(self):
+		bulk = reserved_line_bulk(warehouse=FG, delivered=0.2, dispatched=0.2)
+		bulk._balance = {"R1": {FOR_MILL: 0.3}}
+		rows = rows_of(bulk, status="To Deliver and Bill", show_batch_wise=1)
+		self.assertEqual([r["batch_no"] for r in rows], ["R1"])
+
 
 # ----------------------------------------------------------------------------
 # 3. Real data (16 Dec copy): the team's rows

@@ -1283,7 +1283,7 @@ def made_into_for_mill(pwo, bulk):
     )
 
 
-def delivered_from_for_mill(r, bulk):
+def delivered_from_for_mill(r, bulk, item_code=None, batch_no=None):
     """A reservation of For Mill (EXTRA) stock delivered in full (one row of reserved_batch_rows).
 
     Team feedback 17 (17 Dec 2026), MAD-226 / 239: Show Batch Wise filtered on
@@ -1291,11 +1291,23 @@ def delivered_from_for_mill(r, bulk):
     long ago (MU-SO26-00381 MUBT-12413, 29 Sep; MU-SO26-00435 MUBT-12048 ...),
     Reserved = Dispatch, RFD 0. Such a batch has no row of its own; its Reserved
     and Dispatch stay on the line (its first row). A For Mill reservation with
-    something still to deliver keeps its row."""
-    if r.get("warehouse") not in (getattr(bulk, "for_mill_warehouses", None) or ()):
-        return False
+    something still to deliver keeps its row.
+
+    The same when the reservation was of another warehouse but the batch's
+    stock now sits in For Mill (EXTRA): local browser check, 18 Dec, live copy,
+    MU-SO26-00557 MUBT-15522, reserved from Finished Goods and delivered in
+    full, the rest of the batch moved into For Mill when the order was closed
+    on 17 Dec; its row showed only For Mill extra stock, Reserved = Dispatch."""
+    for_mill = getattr(bulk, "for_mill_warehouses", None) or ()
     reserved = flt(r.get("sre_reserved_qty"))
-    return reserved > 0 and flt(r.get("sre_delivered_qty")) >= reserved - 0.0005
+    if not (reserved > 0 and flt(r.get("sre_delivered_qty")) >= reserved - 0.0005):
+        return False
+    if r.get("warehouse") in for_mill:
+        return True
+    if not (item_code and batch_no and for_mill):
+        return False
+    now = batch_warehouse_qty(bulk, item_code, batch_no) or {}
+    return any(wh in for_mill and flt(qty) > 0 for wh, qty in now.items())
 
 
 def received_into_for_mill(pr, bulk):
@@ -1421,7 +1433,7 @@ def batch_rows_of_line(line_row, parts, soi, bulk, line_qc, so_figure, dispatche
     for batch, r in reserved_rows:
         if (batch and batch not in parts and is_reserved_source(r.get("from_voucher_type"))
                 and r.get("warehouse") not in bulk.rejected_warehouses
-                and not delivered_from_for_mill(r, bulk)):
+                and not delivered_from_for_mill(r, bulk, soi.item_code, batch)):
             part = parts[batch] = new_batch_part(batch, bulk.batch_length(batch))
             part.warehouses.update(sorted(batch_warehouse_qty(bulk, soi.item_code, batch))
                 or ([r.warehouse] if r.get("warehouse") else []))
