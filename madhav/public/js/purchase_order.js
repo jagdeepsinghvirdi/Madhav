@@ -1,26 +1,14 @@
 frappe.ui.form.on("Purchase Order", {
     setup: function(frm) {
-
-        frm.set_query("blanket_order", function () {
-            return {
-                filters: {
-                    blanket_order_type: "Purchasing",
-                    supplier: frm.doc.supplier,
-                    docstatus: 1
-                }
-            };
-        });
+        madhav_set_blanket_order_queries(frm);
+    },
+    onload: function(frm) {
+        // ERPNext sets the item rows' query in its own setup, which runs after this
+        // file's setup: set ours again here.
+        madhav_set_blanket_order_queries(frm);
     },
     blanket_order: function(frm){
-        frm.set_query("blanket_order", function () {
-            return {
-                filters: {
-                    blanket_order_type: "Purchasing",
-                    supplier: frm.doc.supplier,
-                    docstatus: 1
-                }
-            };
-        });
+        madhav_set_blanket_order_queries(frm);
     },
     cost_center: function (frm) {
         update_taxes_fields(frm);
@@ -60,6 +48,33 @@ frappe.ui.form.on("Purchase Order", {
 }
 
 });
+// Team item 7 (16 Dec 2026): the trading team knows a Blanket Order by its rate, so both
+// drop-downs (the order's "Against Blanket Order" field and the item rows' Blanket Order)
+// show the rate, the end date and the supplier.
+function madhav_set_blanket_order_queries(frm) {
+    frm.set_query("blanket_order", function () {
+        return {
+            query: "madhav.madhav.utils.blanket_order.blanket_order_query",
+            filters: {
+                blanket_order_type: "Purchasing",
+                party: frm.doc.supplier,
+            },
+        };
+    });
+    frm.set_query("blanket_order", "items", function (doc, cdt, cdn) {
+        const row = locals[cdt][cdn];
+        return {
+            query: "madhav.madhav.utils.blanket_order.blanket_order_query",
+            filters: {
+                blanket_order_type: "Purchasing",
+                party: doc.supplier,
+                company: doc.company,
+                item: row.item_code,
+            },
+        };
+    });
+}
+
 function update_taxes_fields(frm) {
     if (!frm.doc.taxes) return;
 

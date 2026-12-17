@@ -320,17 +320,19 @@ def _reserved_now(line_name):
 	)[0][0])
 
 
-def open_order_line(min_open=2, skip=0, qc=False):
+def open_order_line(min_open=2, skip=0, qc=False, fixed_length=False):
 	"""An open order line (batch item that makes its batches, one line for its
 	item and length) with at least min_open t still to deliver and not reserved.
 
 	qc: a line with Quality Required (True) or without (False): an upload row
-	on a QC line goes to Quality Inspection (MAD-147, test_stock_upload_qc)."""
+	on a QC line goes to Quality Inspection (MAD-147, test_stock_upload_qc).
+	fixed_length: not an F/L or T/L line, whose Reserve takes nothing by itself
+	(MAD-181); the newest QC line on the 16 Dec copy is F/L."""
 	qc_filter = "and ifnull(soi.quality_required, 0) = %s" % (1 if qc else 0) \
 		if frappe.db.has_column("Sales Order Item", "quality_required") else ""
 	lines = frappe.db.sql(
 		f"""select soi.name, soi.parent so, soi.idx, soi.item_code, soi.length_size, soi.qty, soi.stock_qty,
-			soi.delivered_qty, soi.conversion_factor, so.customer
+			soi.delivered_qty, soi.conversion_factor, so.customer, soi.assorted_length
 		from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
 		join tabItem i on i.name = soi.item_code
 		where so.docstatus = 1 and so.status = 'To Deliver and Bill' and i.has_batch_no = 1
@@ -341,8 +343,12 @@ def open_order_line(min_open=2, skip=0, qc=False):
 		order by so.transaction_date desc, soi.idx""",
 		as_dict=True,
 	)
+	from madhav.madhav.utils.assorted_length import is_assorted
+
 	found = 0
 	for line in lines:
+		if fixed_length and is_assorted(line.assorted_length):
+			continue
 		line.open_qty = flt(_pending(line) - _reserved_now(line.name), 3)
 		if line.open_qty >= min_open:
 			if found == skip:

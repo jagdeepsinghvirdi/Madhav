@@ -60,10 +60,13 @@ doctype_js = {
     "Purchase Receipt": "public/js/purchase_receipt.js",
     "Stock Reservation Entry": "public/js/stock_reservation_entry.js",
     "Payment Entry": "public/js/payment_entry.js",
+    # Team item 8 (16 Dec 2026): Status > Hold / Close / Re-open
+    "Blanket Order": "public/js/blanket_order.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
     "Work Order" : "public/js_list/work_order_list.js",
+    "Blanket Order": "public/js_list/blanket_order_list.js",
     # "Purchase Order" : "public/js/purchase_order_list.js"
 }
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
@@ -195,8 +198,14 @@ doc_events = {
             "madhav.doc_events.stock_entry.auto_calculation",
             # MAD-050: Material Issue from For Mill fills free batches, oldest first
             "madhav.madhav.utils.material_issue_batches.fill_material_issue_batches",
+            # MAD-228: addresses of the places of business for the challan / e-Waybill
+            "madhav.madhav.utils.own_transfer.set_transfer_addresses",
         ],
-        "on_submit": "madhav.doc_events.stock_entry.after_submit",
+        "on_submit": [
+            "madhav.doc_events.stock_entry.after_submit",
+            # MAD-228: reserved stock stays reserved in the target warehouse
+            "madhav.madhav.utils.own_transfer.reserve_moved_stock",
+        ],
         "before_submit": [
             "madhav.doc_events.stock_entry.validation_section_weight",
             # Repack "Unreserve and use" (round 4)
@@ -207,12 +216,20 @@ doc_events = {
             "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
             # MAD-219: plates between Unit 3 and Unit 2 move by Material Transfer, not Receipt
             "madhav.doc_events.unit_receipt_guard.refuse_unit_material_receipt",
+            # MAD-228: a Material Transfer stays within one GSTIN (Finance Head may go ahead);
+            # then the reservations of what it moves leave the source warehouse
+            "madhav.madhav.utils.own_transfer.refuse_cross_gstin_transfer",
+            "madhav.madhav.utils.own_transfer.release_reservations_for_transfer",
         ],
         "validate": "madhav.doc_events.stock_entry.validate",
-        "before_cancel": "madhav.doc_events.stock_entry.cancel_linked_psles",
+        "before_cancel": [
+            "madhav.doc_events.stock_entry.cancel_linked_psles",
+            "madhav.madhav.utils.own_transfer.take_back_moved_reservations",  # MAD-228
+        ],
         "on_cancel": [
             "madhav.doc_events.stock_entry.on_cancel",
             "madhav.madhav.utils.repack_batches.restore_reservations_after_repack_cancel",
+            "madhav.madhav.utils.own_transfer.restore_reservations_after_transfer_cancel",  # MAD-228
         ],
     },
     "Purchase Invoice": {
@@ -248,7 +265,9 @@ doc_events = {
         "before_save": [
             "madhav.doc_events.purchase_order.validate_limit_on_save"],
         "validate": [
-            "madhav.doc_events.purchase_order.validate"
+            "madhav.doc_events.purchase_order.validate",
+            # Team item 8 (16 Dec 2026): no On Hold / Closed Blanket Order on a new order
+            "madhav.madhav.utils.blanket_order.validate_order_blanket_orders",
             ],
         "on_submit": [
             "madhav.doc_events.purchase_order.on_submit"
@@ -264,7 +283,11 @@ doc_events = {
     "Sales Order":{
         "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne",
         # Team feedback 7, Q5: QC is per line; the header sets every line.
-        "validate":"madhav.madhav.utils.qc_line.apply_header_to_lines",
+        "validate": [
+            "madhav.madhav.utils.qc_line.apply_header_to_lines",
+            # Team item 8 (16 Dec 2026): no On Hold / Closed Blanket Order on a new order
+            "madhav.madhav.utils.blanket_order.validate_order_blanket_orders",
+        ],
         # Audit 8 Dec (MAD-172): PO number and delivery dates follow the order.
         "on_update_after_submit":"madhav.madhav.utils.order_reference_sync.on_update_after_submit",
     },

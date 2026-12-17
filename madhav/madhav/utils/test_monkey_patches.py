@@ -5,6 +5,7 @@ from frappe.tests.utils import FrappeTestCase
 
 
 def _targets():
+	from erpnext.buying.doctype.purchase_order.purchase_order import PurchaseOrder
 	from erpnext.controllers import item_variant
 	from erpnext.controllers.selling_controller import SellingController
 	from erpnext.selling.doctype.sales_order.sales_order import SalesOrder
@@ -21,6 +22,7 @@ def _targets():
 		(sre, "get_sre_reserved_qty_for_items_and_warehouses", "madhav.madhav.monkey_patch.stock_reservation_entry"),
 		(SerialBatchCreation, "create_batch", "madhav.madhav.monkey_patch.serial_batch_bundle"),
 		(item_variant, "make_variant_item_code", "madhav.api"),
+		(PurchaseOrder, "_validate_links", "madhav.madhav.monkey_patch.purchase_order"),
 	]
 
 

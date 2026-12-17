@@ -146,8 +146,9 @@ class TestBatchWiseDispatch(FrappeTestCase):
 			self.assertEqual(_pq(rows[b], "dispatch_pcs", "dispatch_weight"), (0, 0))
 			self.assertGreater(rows[b]["rfd_pc"], 0)
 		self.assertTrue(all(r["rfd_pc"] >= 0 for r in rows.values()))
-		# The order's balance stays the line's.
-		self.assertTrue(all(r["balance_pcs"] == 4 for r in rows.values()))
+		# The order's balance stays the line's, on its first row only (team feedback 13, MAD-201).
+		first = fb7_rows(bulk, show_batch_wise=1)
+		self.assertEqual([r["balance_pcs"] for r in first], [4, None, None])
 
 	def test_dispatch_of_other_batches_goes_on_the_first_row(self):
 		bulk = self._bulk({"B-SE-P3": PcQty(1, 1.15), "OTHER": PcQty(1, 1.2)}, (2, 2.35))

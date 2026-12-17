@@ -177,14 +177,16 @@ class TestReturnOnRealData(FrappeTestCase):
 # ---------------------------------------------------------------------------
 class TestExportTotalRow(FrappeTestCase):
 	def _rows(self):
-		# Line L1 has two batch rows (its order figures repeat), line L2 one row.
+		# Line L1 has two batch rows, line L2 one row. Since team feedback 13
+		# (MAD-201) the order line's own figures (SO, Pending To Ready, SO
+		# Balance) are on its first batch row only; they used to repeat.
 		common = dict(length=12, rate=50, assorted_length="", sales_order=SO.name)
 		return [
 			dict(common, sales_order_item="L1", pcs=10, total_weight=5.0, ready_weight=3.0, pending_ready_weight=2.0,
 				dispatch_weight=1.0, balance_weight=4.0, rfd=2.0, clearence=3.0),
 			# Dispatch is per batch row since team feedback 10 (3.2): this batch sent nothing.
-			dict(common, sales_order_item="L1", pcs=10, total_weight=5.0, ready_weight=1.5, pending_ready_weight=3.5,
-				dispatch_weight=0, balance_weight=4.0, rfd=1.5, clearence=1.5),
+			dict(common, sales_order_item="L1", pcs=None, total_weight=None, ready_weight=1.5, pending_ready_weight=None,
+				dispatch_weight=0, balance_weight=None, rfd=1.5, clearence=1.5),
 			dict(common, sales_order_item="L2", pcs=4, total_weight=2.0, ready_weight=2.0, pending_ready_weight=0,
 				dispatch_weight=2.0, balance_weight=0, rfd=0, clearence=2.0),
 		]
@@ -204,10 +206,13 @@ class TestExportTotalRow(FrappeTestCase):
 		t = self._total(self._rows())
 		self.assertEqual((t["ready_weight"], t["clearence"]), (6.5, 6.5))
 
-	def test_no_total_for_length_rate_and_mixed_figures(self):
+	def test_no_total_for_length_and_rate(self):
 		t = self._total(self._rows())
-		for f in ("length", "assorted_length", "rate", "pending_ready_weight", "rfd"):
+		for f in ("length", "assorted_length", "rate"):
 			self.assertNotIn(f, t)
+		# Team feedback 13 (MAD-201): Pending To Ready is the line's, on its first
+		# row; RFD is each batch's: both add up now (they had no total before).
+		self.assertEqual((t["pending_ready_weight"], t["rfd"]), (2.0, 3.5))
 
 	def test_mixed_figures_total_with_one_row_per_line(self):
 		rows = [r for r in self._rows() if not (r["sales_order_item"] == "L1" and r["ready_weight"] == 1.5)]
@@ -244,14 +249,15 @@ class TestExportTotalRow(FrappeTestCase):
 		col = {label: i for i, label in enumerate(header)}
 		rows = po_sheet.get_data(frappe._dict(filters))
 		self.assertEqual(len(body), len(rows))
-		lines = {r["sales_order_item"]: r for r in rows}
+		lines = po_sheet.get_data(frappe._dict(filters, show_batch_wise=0))
 		self.assertGreater(len(rows), len(lines))  # a line has several batch rows
-		self.assertAlmostEqual(flt(total[col["SO Pcs"]]), sum(flt(r["pcs"]) for r in lines.values()), places=3)
-		self.assertAlmostEqual(flt(total[col["SO Qty"]]), sum(flt(r["total_weight"]) for r in lines.values()), places=3)
+		self.assertAlmostEqual(flt(total[col["SO Pcs"]]), sum(flt(r["pcs"]) for r in lines), places=3)
+		self.assertAlmostEqual(flt(total[col["SO Qty"]]), sum(flt(r["total_weight"]) for r in lines), places=3)
 		self.assertAlmostEqual(flt(total[col["Ready Qty"]]), sum(flt(r["ready_weight"]) for r in rows), places=3)
 		self.assertEqual(total[col["Rate"]], "")
 		self.assertEqual(total[col["SO Length (Mtr)"]], "")
-		self.assertEqual(total[col["RFD Qty"]], "")
+		# Team feedback 13 (MAD-201): RFD is per batch row and adds up.
+		self.assertAlmostEqual(flt(total[col["RFD Qty"]]), sum(flt(r["rfd"]) for r in rows), places=3)
 
 
 # ---------------------------------------------------------------------------

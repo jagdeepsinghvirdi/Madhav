@@ -24,6 +24,12 @@ def validate(doc, method):
         # Keep non-blocking if any upstream difference exists
         pass
 
+    # MAD-220: from the date in Manufacturing Settings, scrap on a Manufacture entry is valued
+    # at its sale rate and the finished good carries the rest (instead of the split by weight).
+    from madhav.madhav.utils.scrap_sale_rate import apply_scrap_sale_rate
+
+    apply_scrap_sale_rate(doc)
+
 def _get_row_quantity(row):
     """Return custom 'quantity' if present, else fall back to standard 'qty'."""
     return flt(getattr(row, "quantity", getattr(row, "qty", 0)))

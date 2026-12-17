@@ -46,9 +46,13 @@ class TestPoNumberOnFinishWorkOrders(FrappeTestCase):
 
 	def fwo_row(self):
 		row = frappe.db.sql(
+			# A row with an order (since 16 Dec the newest row has an empty
+			# sales_order, '' and not null) that is still a submitted order.
 			"""select p.name, p.parent, p.sales_order, p.po_no from `tabPending Work Orders` p
 			join `tabFinish Work Order` f on f.name = p.parent
-			where f.docstatus = 1 and p.sales_order is not null and p.parenttype = 'Finish Work Order'
+			join `tabSales Order` so on so.name = p.sales_order
+			where f.docstatus = 1 and ifnull(p.sales_order, '') != '' and p.parenttype = 'Finish Work Order'
+				and so.docstatus = 1
 			order by f.creation desc limit 1""",
 			as_dict=True,
 		)

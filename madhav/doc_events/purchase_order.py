@@ -116,10 +116,13 @@ import json
 
 @frappe.whitelist()
 def make_purchase_order_from_blanket(source_name, target_doc=None, args=None):
+    from madhav.madhav.utils.blanket_order import refuse_stopped_blanket_order
+
     if args is None:
         args = {}
     elif isinstance(args, str):
         args = json.loads(args)
+    refuse_stopped_blanket_order(source_name, _("a Purchase Order"))
 
     def set_missing_values(source, target):
         target.supplier = source.supplier
@@ -176,7 +179,13 @@ def make_purchase_order_from_blanket(source_name, target_doc=None, args=None):
 
 @frappe.whitelist()
 def get_blanket_order_items(doctype, txt, searchfield, start, page_len, filters):
+    from madhav.madhav.utils.blanket_order import has_status_field
+
     filters = frappe._dict(filters or {})
+    # Team item 8 (16 Dec 2026): On Hold / Closed Blanket Orders are not offered.
+    open_only = (
+        "AND IFNULL(bo.madhav_status, 'Open') NOT IN ('On Hold', 'Closed')" if has_status_field() else ""
+    )
 
     return frappe.db.sql("""
         SELECT
@@ -187,6 +196,7 @@ def get_blanket_order_items(doctype, txt, searchfield, start, page_len, filters)
         WHERE
             bo.docstatus = 1
             AND bo.blanket_order_type = 'Purchasing'
+            {open_only}
             AND (%(supplier)s IS NULL OR bo.supplier = %(supplier)s)
             AND (%(company)s IS NULL OR bo.company = %(company)s)
             AND bo.name LIKE %(txt)s
@@ -198,7 +208,7 @@ def get_blanket_order_items(doctype, txt, searchfield, start, page_len, filters)
             )
         ORDER BY bo.creation DESC
         LIMIT %(start)s, %(page_len)s
-    """, {
+    """.format(open_only=open_only), {
         "txt": f"%{txt}%",
         "supplier": filters.get("supplier"),
         "company": filters.get("company"),

@@ -31,6 +31,18 @@ def tearDownModule():
 	trp.tearDownModule()
 
 
+def shown_qty(msg, prefix=""):
+	"""The MT figure in the message after ``prefix``, as a number. The message uses Frappe's
+	Float format (precision 3), which drops a trailing zero (0.870 shows as "0.87"), so the
+	figure is compared as a number, not as text."""
+	import re
+
+	m = re.search(re.escape(prefix) + r"([\d,]+(?:\.\d+)?) MT, (\d+) pcs", msg)
+	if not m:
+		raise AssertionError(f"no '{prefix}<qty> MT, <n> pcs' in {msg!r}")
+	return flt(m.group(1).replace(",", "")), cint(m.group(2))
+
+
 def messages(title=TITLE):
 	out = []
 	for m in frappe.local.message_log or []:
@@ -63,7 +75,9 @@ class TestFromQualityInspection(BackToPlanCase):
 		qty = flt(st.transfer_item[0].qty, 3)
 		idx = frappe.db.get_value("Sales Order Item", c.line, "idx")
 		self.assertIn("will come back into the Production Plan", msgs[0])
-		self.assertIn(f"{c.so} line {idx} ({c.item_code}): {qty:.3f} MT, 3 pcs", msgs[0])
+		shown, pcs = shown_qty(msgs[0], f"{c.so} line {idx} ({c.item_code}): ")
+		self.assertAlmostEqual(shown, qty, 3)
+		self.assertEqual(pcs, 3)
 		self.assertEqual(self.offered(), (qty, 3))  # what the message says is what the plan offers
 
 	def test_reject_shows_only_the_back_to_plan_message(self):
@@ -93,7 +107,7 @@ class TestFromQualityInspection(BackToPlanCase):
 		self.send(c.so_warehouse, cint(c.pieces) - 3)
 		st, msgs = self.send(REJECTED, 3)
 		self.assertEqual(len(msgs), 1)
-		self.assertIn(f"{flt(st.transfer_item[0].qty, 3):.3f} MT, 3 pcs", msgs[0])
+		self.assertEqual(shown_qty(msgs[0]), (flt(st.transfer_item[0].qty, 3), 3))
 
 	def test_closed_order_says_nothing(self):
 		frappe.db.set_value("Sales Order", self.case.so, "status", "Closed", update_modified=False)
@@ -144,7 +158,7 @@ class TestFromFinishedGoods(BackToPlanCase):
 		st, msgs = self.send(REJECTED, 2)
 		self.assertEqual(len(msgs), 1)
 		qty = flt(st.transfer_item[0].qty, 3)
-		self.assertIn(f"{flt(self.offered()[0] - before[0], 3):.3f} MT", msgs[0])
+		self.assertAlmostEqual(shown_qty(msgs[0])[0], flt(self.offered()[0] - before[0], 3), 3)
 		self.assertAlmostEqual(self.offered()[0] - before[0], qty, 3)
 
 
@@ -171,7 +185,7 @@ class TestHeldInQcForTheLine(tql.QcCase):
 		msgs = messages()
 		if back > 0.0005:
 			self.assertEqual(len(msgs), 1)
-			self.assertIn(f"{back:.3f} MT", msgs[0])
+			self.assertAlmostEqual(shown_qty(msgs[0])[0], back, 3)
 		else:
 			self.assertEqual(msgs, [])
 

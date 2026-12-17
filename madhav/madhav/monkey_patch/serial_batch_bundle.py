@@ -21,6 +21,10 @@ def create_batch(self):
 			"manufacturing_date":self.get("posting_date"),
 			"reference_detail_no": self.voucher_detail_no
 		})
+		# Team item 12 (16 Dec 2026): the row's Assorted Length (T/L, F/L) goes on the
+		# batch too, like its Length Size. Batch.assorted_length is a site-level column.
+		if data.get("assorted_length") and frappe.db.has_column("Batch", "assorted_length"):
+			dct["assorted_length"] = data.get("assorted_length")
 		if self.voucher_type == "Purchase Receipt":
 			data = frappe.get_doc(self.voucher_type,self.voucher_no)
 		dct.update({
