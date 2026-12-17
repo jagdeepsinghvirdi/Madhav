@@ -447,10 +447,12 @@ class FinishWorkOrder(Document):
         self.set_default_cost_center()
         self.set_row_calculations()
         self.update_totals()
+        self.set_rm_available_qty()
         if silent:
             return
 
         self.fill_raw_material_batches()
+        self.set_rm_available_qty()
         self.check_raw_material_batches()
         # Row-level entry checks. The browser shows some of these as popups /
         # red rows only; enforce them here so Save lists them and Submit
@@ -460,6 +462,21 @@ class FinishWorkOrder(Document):
         # errors (RM pool, scrap, WH, dimensions) run on manual Save below —
         # not on Fetch auto-save, and not delayed until Approve.
         self.validate_stock_readiness()
+
+    def set_rm_available_qty(self):
+        """MAD-235: each raw-material row shows the item's free stock in its Source Warehouse
+        (Available in Warehouse), before and after a batch is picked."""
+        if self.docstatus == 2:
+            return
+        cache = {}
+        for row in self.raw_materials or []:
+            if not (row.item_code and row.source_warehouse):
+                row.item_available_qty = 0
+                continue
+            key = (row.item_code, row.source_warehouse, row.get("supplier") or None)
+            if key not in cache:
+                cache[key] = get_rm_available_qty(*key)
+            row.item_available_qty = cache[key]
 
     def check_raw_material_batches(self):
         for row in self.raw_materials:
@@ -2143,6 +2160,35 @@ def oldest_free_batches(item_code, warehouse, supplier=None):
             out.append(b)
     out.sort(key=fifo_sort_key)
     return out
+
+
+@frappe.whitelist()
+def rm_available_qty(item_code, warehouse, supplier=None):
+    """Browser call for the Raw Materials row (item, warehouse or supplier changed)."""
+    frappe.has_permission("Finish Work Order", "read", throw=True)
+    return get_rm_available_qty(item_code, warehouse, supplier)
+
+
+def get_rm_available_qty(item_code, warehouse, supplier=None):
+    """MAD-235 (team 17 Dec): the raw material's available qty in the Source Warehouse, shown as
+    soon as the item is picked, before a batch.
+
+    Free stock, the same figure Save's batch fill can take: for a batch item, the ledger stock of
+    its enabled batches less open Stock Reservations (``oldest_free_batches``; with a Supplier on
+    the row, that supplier's batches only); otherwise the Bin's actual qty less reserved stock.
+    Production cannot consume stock reserved for an order, so reserved stock is left out.
+    """
+    if not item_code or not warehouse:
+        return 0.0
+    precision = frappe.get_precision("Stock Entry Detail", "qty") or 3
+    if frappe.get_cached_value("Item", item_code, "has_batch_no"):
+        free = sum(flt(b.qty) for b in oldest_free_batches(item_code, warehouse, supplier or None))
+    else:
+        b = frappe.db.get_value(
+            "Bin", {"item_code": item_code, "warehouse": warehouse}, ["actual_qty", "reserved_stock"], as_dict=True
+        ) or {}
+        free = flt(b.get("actual_qty")) - flt(b.get("reserved_stock"))
+    return max(flt(free, precision), 0.0)
 
 
 def _warehouse_for_batch_stock(item_code, batch_no):
