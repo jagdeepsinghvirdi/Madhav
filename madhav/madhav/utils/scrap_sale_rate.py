@@ -12,6 +12,12 @@ scrap row at the rate of the last submitted Sales Invoice (not a return, not a d
 company in the previous calendar month for the item set in "Scrap Item Sale Rate From" (default:
 the scrap item itself): base net amount / stock qty, so per stock UOM in company currency.
 
+Branch (MAD-220/223, team 17 Dec: "it should check the rate of that particular branch"): the
+sale is looked up among the invoices of the scrap row's branch (the row's Branch, else the entry's;
+an invoice row's Branch, else its invoice's). When that branch has no such sale in the month, the
+whole company's last sale is used, with a message saying so. A row with no branch uses the whole
+company, as before.
+
 The finished good then takes ERPNext's own Manufacture rate: (raw material cost - scrap value) /
 finished qty, with the additional costs on it, so the entry's value in = value out. A scrap row
 with no such sale keeps today's rate, with a message naming the item. Nothing already posted is
@@ -52,16 +58,20 @@ def previous_month(posting_date):
 	return get_first_day(last_of_previous), getdate(last_of_previous)
 
 
-def last_sale_rate(item_code, company, posting_date):
+def last_sale_rate(item_code, company, posting_date, branch=None):
 	"""The rate (per stock UOM, base net) of the last submitted, non-return Sales Invoice of the
 	company in the calendar month before posting_date, for this item. None when there is none.
+
+	With a branch, only invoice rows of that branch count (the row's Branch, else the invoice's).
 
 	"Last" is the latest posting date and time (then creation). When that invoice has several rows
 	of the item, their amounts and quantities are added up.
 	"""
 	from_date, to_date = previous_month(posting_date)
+	branch_cond = " and coalesce(sii.branch, si.branch) = %(branch)s" if branch else ""
+	values = {"company": company, "from_date": from_date, "to_date": to_date, "item": item_code, "branch": branch}
 	invoice = frappe.db.sql(
-		"""
+		f"""
 		select si.name, si.posting_date
 		from `tabSales Invoice` si
 		where si.docstatus = 1 and si.is_return = 0 and ifnull(si.is_debit_note, 0) = 0
@@ -70,20 +80,23 @@ def last_sale_rate(item_code, company, posting_date):
 			and exists (
 				select 1 from `tabSales Invoice Item` sii
 				where sii.parent = si.name and sii.item_code = %(item)s
-					and sii.stock_qty > 0 and sii.base_net_amount > 0
+					and sii.stock_qty > 0 and sii.base_net_amount > 0{branch_cond}
 			)
 		order by si.posting_date desc, si.posting_time desc, si.creation desc
 		limit 1
 		""",
-		{"company": company, "from_date": from_date, "to_date": to_date, "item": item_code},
+		values,
 		as_dict=True,
 	)
 	if not invoice:
 		return None
+	values["invoice"] = invoice[0].name
 	amount, qty = frappe.db.sql(
-		"""select sum(base_net_amount), sum(stock_qty) from `tabSales Invoice Item`
-		where parent = %s and item_code = %s and stock_qty > 0 and base_net_amount > 0""",
-		(invoice[0].name, item_code),
+		f"""select sum(sii.base_net_amount), sum(sii.stock_qty)
+		from `tabSales Invoice Item` sii join `tabSales Invoice` si on si.name = sii.parent
+		where sii.parent = %(invoice)s and sii.item_code = %(item)s
+			and sii.stock_qty > 0 and sii.base_net_amount > 0{branch_cond}""",
+		values,
 	)[0]
 	if not flt(qty) or flt(amount) <= 0:
 		return None
@@ -92,7 +105,20 @@ def last_sale_rate(item_code, company, posting_date):
 		invoice=invoice[0].name,
 		posting_date=invoice[0].posting_date,
 		item_code=item_code,
+		branch=branch,
 	)
+
+
+def branch_sale_rate(item_code, company, posting_date, branch=None):
+	"""(sale, fell_back): the branch's last sale of the previous month; when the branch has none,
+	the whole company's (fell_back True). Without a branch, the whole company's."""
+	if branch:
+		sale = last_sale_rate(item_code, company, posting_date, branch=branch)
+		if sale:
+			return sale, False
+		sale = last_sale_rate(item_code, company, posting_date)
+		return sale, bool(sale)
+	return last_sale_rate(item_code, company, posting_date), False
 
 
 def applies(doc, start):
@@ -160,13 +186,18 @@ def apply_scrap_sale_rate(doc, method=None):
 
 
 def _apply(doc, scrap_rows, mapping):
-	sales, priced, missing = {}, [], []
+	sales, priced, missing, company_wide = {}, [], [], []
 	for d in scrap_rows:
 		price_item = mapping.get(d.item_code) or d.item_code
-		if price_item not in sales:
-			sales[price_item] = last_sale_rate(price_item, doc.company, doc.posting_date)
-		if sales[price_item]:
-			priced.append((d, sales[price_item]))
+		branch = d.get("branch") or doc.get("branch") or None
+		key = (price_item, branch)
+		if key not in sales:
+			sales[key] = branch_sale_rate(price_item, doc.company, doc.posting_date, branch)
+		sale, fell_back = sales[key]
+		if sale:
+			priced.append((d, sale))
+			if fell_back:
+				company_wide.append((d, price_item, branch, sale))
 		else:
 			missing.append((d, price_item))
 
@@ -188,9 +219,19 @@ def _apply(doc, scrap_rows, mapping):
 			)
 			return
 
+	from_date, _to = previous_month(doc.posting_date)
+	month = formatdate(from_date, "MMM yyyy")
+	if company_wide:
+		lines = [
+			_("Row {0} {1}: no sale of {2} by {3} in {4}; the whole company's last sale is used ({5})").format(
+				d.idx, frappe.bold(d.item_code), frappe.bold(p) if p != d.item_code else _("it"), frappe.bold(branch),
+				month, sale.invoice,
+			)
+			for d, p, branch, sale in company_wide
+		]
+		_message(doc, _("Scrap at the whole company's sale rate, not the branch's:") + "<br>" + "<br>".join(lines))
+
 	if missing:
-		from_date, _to = previous_month(doc.posting_date)
-		month = formatdate(from_date, "MMM yyyy")
 		lines = [
 			_("Row {0} {1}: no Sales Invoice of {2} in {3}").format(d.idx, frappe.bold(d.item_code), frappe.bold(p), month)
 			if p != d.item_code
