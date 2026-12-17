@@ -141,12 +141,20 @@ def keep_pending_only(doc, existing, source_name):
 		)
 		for _d, mr, h in removed
 	]
-	_note(
+	text = (
 		_("Only the qty of Material Request {0} not on another Purchase Order was taken:").format(frappe.bold(source_name))
 		+ "<br>" + "<br>".join(lines)
 	)
+	# Create > Purchase Order opens the new order, and Frappe closes the message
+	# dialog on that route change (local browser check, 18 Dec): the order also
+	# carries the text, and its form shows it at the top until it is saved.
+	doc.set_onload(ONLOAD_KEY, text)
+	_note(text)
 	doc.run_method("calculate_taxes_and_totals")
 	return doc
+
+
+ONLOAD_KEY = "madhav_mr_note"
 
 
 def _note(text):

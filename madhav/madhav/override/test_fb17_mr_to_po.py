@@ -123,6 +123,10 @@ class TestMapping(Base):
 		self.assertEqual(len(self.shown), 1)
 		self.assertIn(draft.name, self.shown[0])
 		self.assertIn("draft", self.shown[0])
+		# the new order carries the text too (its form shows it: the dialog closes on opening it)
+		po = override.make_purchase_order(self.mr)
+		self.assertIn(draft.name, po.get_onload().get(override.ONLOAD_KEY) or "")
+		self.assertIn("madhav_mr_note", po.as_dict().get("__onload") or {})
 		# the rows not on any order come in full
 		for name, r in self.all_rows.items():
 			if name not in (first, second):
