@@ -132,7 +132,8 @@ def _row_label(item_code, length):
 
 def notes_waiting_to_be_billed(doc):
 	"""Submitted Delivery Notes of the invoice's customer, not Closed and not fully billed,
-	posted within 7 days of the invoice, that have a row still unbilled for the same product line
+	posted within 7 days of the invoice (for the own-unit customer, MAD-229: notes of the invoice's
+	own GSTIN only), that have a row still unbilled for the same product line
 	as a direct row of this invoice (a row without a Delivery Note): same item and length, and the
 	same order line when both have one (see _same_product_line). Notes this invoice already bills
 	are left out. Returns [{name, posting_date, items, closed_orders}]; items are labels such as
@@ -153,6 +154,7 @@ def notes_waiting_to_be_billed(doc):
 		where dn.docstatus = 1 and dn.is_return = 0 and dn.status != 'Closed'
 			and dn.per_billed < 100
 			and dn.customer = %(customer)s and dn.company = %(company)s
+			and (%(own_gstin)s = '' or ifnull(dn.company_gstin, '') = %(own_gstin)s)
 			and dn.posting_date between %(from_date)s and %(to_date)s
 			and dni.item_code in %(items)s
 			and (dni.amount = 0 or dni.billed_amt < dni.amount - 0.01)
@@ -160,6 +162,8 @@ def notes_waiting_to_be_billed(doc):
 		{
 			"customer": doc.customer,
 			"company": doc.company,
+			# MAD-229: the own-unit customer is billed by every unit; only this unit's notes count.
+			"own_gstin": (doc.get("company_gstin") or "") if doc.get("is_internal_customer") else "",
 			"from_date": add_days(posting_date, -NOTE_WINDOW_DAYS),
 			"to_date": add_days(posting_date, NOTE_WINDOW_DAYS),
 			"items": tuple({d.item_code for d in direct}),
