@@ -154,6 +154,26 @@ def set_transfer_addresses(doc, method=None):
 		doc.set(prefix + "_address", place.address)
 		doc.set(prefix + "_gstin", place.gstin)
 		doc.set(prefix + "_gst_category", frappe.db.get_value("Address", place.address, "gst_category"))
+	set_place_of_supply(doc)
+
+
+def set_place_of_supply(doc):
+	"""MAD-228 (team feedback 17): the e-Waybill reads Place of Supply.
+
+	India Compliance fills it on save only while its GST API is switched on;
+	an entry saved with the API off had none, and its e-Waybill failed
+	("'NoneType' object has no attribute 'split'"). Filled here the way India
+	Compliance does it for a Stock Entry: the state of Bill To's GSTIN
+	("03-Punjab"). A value already there is kept."""
+	if not doc.meta.has_field("place_of_supply") or doc.get("place_of_supply"):
+		return
+	if not (doc.get("bill_to_gstin") or doc.get("bill_from_gstin")):
+		return
+	from india_compliance.gst_india.utils import get_place_of_supply
+
+	place = get_place_of_supply(doc, "Stock Entry")
+	if place:
+		doc.place_of_supply = place
 
 
 # ----------------------------------------------------------------------
