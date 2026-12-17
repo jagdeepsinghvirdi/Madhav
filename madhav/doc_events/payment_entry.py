@@ -187,6 +187,69 @@ def get_receipt_deduction_fix(doc):
 	return deductions_left_unallocated(doc)
 
 
+# ----------------------------------------------------------------------
+# The split of a receipt in its remarks (MAD-160 / MAD-217, team 17 Dec 2026)
+# ----------------------------------------------------------------------
+
+SPLIT_PREFIXES = ("Received in bank ", "Received in cash ")
+SPLIT_MARK = "; customer credited "
+
+
+def _deduction_label(account):
+	name = (account or "").lower()
+	if "tds" in name:
+		return _("TDS")
+	if "discount" in name:
+		return _("Discount")
+	return _("Deduction")
+
+
+def receipt_split_line(doc):
+	"""One line with the split of a customer receipt that has deductions, or None.
+
+	Demo MUBA-26-27-03274-1: "Received in bank ₹ 24,72,500.00; TDS ₹ 2,500.00 (TDS Receivable -
+	MUPL); Discount ₹ 25,000.00 (DISCOUNT (PAID) - MUPL); customer credited ₹ 25,00,000.00".
+	The General Ledger filtered by the customer shows only the customer's row (one credit of
+	the whole 25,00,000); with Show Remarks this line is on it. Company currency."""
+	if not _is_customer_receipt(doc):
+		return None
+	rows = [
+		d for d in doc.get("deductions") or []
+		if flt(d.get("amount")) and not d.get("is_exchange_gain_loss")
+	]
+	if not rows:
+		return None
+	currency = frappe.get_cached_value("Company", doc.get("company"), "default_currency") or "INR"
+	money = lambda amount: fmt_money(amount, currency=currency)  # noqa: E731
+	source_rate = flt(doc.get("source_exchange_rate")) or 1
+	target_rate = flt(doc.get("target_exchange_rate")) or 1
+	received = flt(doc.get("base_received_amount")) or flt(doc.get("received_amount")) * target_rate
+	paid = flt(doc.get("base_paid_amount")) or flt(doc.get("paid_amount")) * source_rate
+	is_cash = doc.get("paid_to") and frappe.get_cached_value("Account", doc.get("paid_to"), "account_type") == "Cash"
+	parts = [(_("Received in cash {0}") if is_cash else _("Received in bank {0}")).format(money(received))]
+	for d in rows:
+		parts.append("{0} {1} ({2})".format(_deduction_label(d.get("account")), money(d.get("amount")), d.get("account")))
+	credited = flt(paid + sum(flt(d.get("amount")) for d in rows), 2)
+	return "; ".join(parts) + SPLIT_MARK + money(credited)
+
+
+def _is_split_line(line):
+	return line.startswith(SPLIT_PREFIXES) and SPLIT_MARK in line
+
+
+def set_receipt_split_remark(doc, method=None):
+	"""Payment Entry validate, after ERPNext's own remarks: the split line goes first in the
+	Remarks, which every GL row of the receipt carries (General Ledger > Show Remarks). The
+	user's own remarks (Custom Remarks ticked) are kept under it. No amount or account changes."""
+	lines = [line for line in (doc.get("remarks") or "").split("\n") if not _is_split_line(line)]
+	split = receipt_split_line(doc)
+	if split:
+		lines.insert(0, split)
+	remarks = "\n".join(lines).strip("\n")
+	if remarks != (doc.get("remarks") or ""):
+		doc.remarks = remarks
+
+
 def unallocated_receipt_message(doc, submitted=False):
 	"""The warning text, or None: more than ₹1 of a customer receipt is unallocated while the
 	customer has an outstanding invoice posted on or before it. A real advance (nothing

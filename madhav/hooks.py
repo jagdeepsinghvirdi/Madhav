@@ -364,6 +364,8 @@ doc_events = {
             "madhav.doc_events.payment_entry.validate_cash_limit",
             # MAD-160 / MAD-217: a receipt whose Paid Amount includes the deductions.
             "madhav.doc_events.payment_entry.refuse_deductions_left_unallocated",
+            # MAD-160 / MAD-217 (17 Dec): the receipt's split (bank, TDS, discount) in its remarks.
+            "madhav.doc_events.payment_entry.set_receipt_split_remark",
         ],
         "on_submit": [
             "madhav.doc_events.payment_entry.validate_cash_limit",
