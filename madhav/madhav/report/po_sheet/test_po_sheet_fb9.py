@@ -90,7 +90,14 @@ class TestReadyQtyAsPosted(FrappeTestCase):
 		# QC Accepted stays what is in stock.
 		if not frappe.db.exists("Sales Order Item", "4396nfv7d8"):
 			self.skipTest("needs production data")
-		rows = _line(po_sheet.get_data({"sales_order": "MU-SO26-00498"}), "4396nfv7d8")
+		# The order closed on 8 Dec and MUBT-14841 moved into For Mill (EXTRA):
+		# since team feedback 17 it is off the line. Without that move, as here:
+		from unittest.mock import patch
+
+		from madhav.madhav.report.po_sheet import bulk as bulk_module
+
+		with patch.object(bulk_module, "moved_to_for_mill_qty", return_value={}):
+			rows = _line(po_sheet.get_data({"sales_order": "MU-SO26-00498"}), "4396nfv7d8")
 		self.assertEqual(len(rows), 1)
 		self.assertAlmostEqual(flt(rows[0]["ready_weight"]), 14.220, places=3)
 		self.assertAlmostEqual(flt(rows[0]["clearence"]), 14.150, places=2)

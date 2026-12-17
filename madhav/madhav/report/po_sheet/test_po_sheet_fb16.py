@@ -238,17 +238,15 @@ class TestBatchBalanceOnRealData(FrappeTestCase):
 		if not frappe.db.exists("Sales Order", "MU-SO26-00388"):
 			self.skipTest("MU-SO26-00388 not on this site")
 		rows = po_sheet.get_data(frappe._dict(sales_order="MU-SO26-00388", type="Manufacturing", show_batch_wise=1))
-		checked = 0
 		for r in rows:
+			self.assertNotIn("For Mill", r.get("warehouse") or "", r.get("batch_no"))
 			if not r.get("batch_no"):
 				continue
 			now = sorted(x.warehouse for x in get_batch_qty(batch_no=r["batch_no"]) if flt(x.qty, 6) > 0)
 			if now:
 				self.assertEqual(r["warehouse"], ", ".join(now), r["batch_no"])
-			else:
-				self.assertNotIn("For Mill", r["warehouse"], r["batch_no"])
-			checked += 1
-		self.assertGreater(checked, 5)
+		# Since team feedback 17 the bars moved into For Mill when the order
+		# closed are off its lines (test_po_sheet_fb17), so few or no batch rows are left.
 
 
 # ----------------------------------------------------------------------------
