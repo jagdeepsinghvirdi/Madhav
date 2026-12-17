@@ -205,6 +205,8 @@ doc_events = {
             "madhav.doc_events.stock_entry.after_submit",
             # MAD-228: reserved stock stays reserved in the target warehouse
             "madhav.madhav.utils.own_transfer.reserve_moved_stock",
+            # MAD-234: the Repack's new batch is reserved for the order line chosen
+            "madhav.madhav.utils.repack_reserve.reserve_repack_rows",
         ],
         "before_submit": [
             "madhav.doc_events.stock_entry.validation_section_weight",
@@ -221,10 +223,16 @@ doc_events = {
             "madhav.madhav.utils.own_transfer.refuse_cross_gstin_transfer",
             "madhav.madhav.utils.own_transfer.release_reservations_for_transfer",
         ],
-        "validate": "madhav.doc_events.stock_entry.validate",
+        "validate": [
+            "madhav.doc_events.stock_entry.validate",
+            # MAD-234: a Repack's finished row may be reserved for an order line
+            "madhav.madhav.utils.repack_reserve.validate_repack_reservations",
+        ],
         "before_cancel": [
             "madhav.doc_events.stock_entry.cancel_linked_psles",
             "madhav.madhav.utils.own_transfer.take_back_moved_reservations",  # MAD-228
+            # MAD-234: the Repack's reservations go before its stock does
+            "madhav.madhav.utils.repack_reserve.release_repack_reservations",
         ],
         "on_cancel": [
             "madhav.doc_events.stock_entry.on_cancel",

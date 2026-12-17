@@ -129,6 +129,17 @@ frappe.ui.form.on('Stock Entry', {
         });
     },
 
+    setup: function(frm) {
+        // MAD-234: a Repack's finished row can be reserved for an order line.
+        frm.set_query("custom_reserve_sales_order", "items", function(doc, cdt, cdn) {
+            const row = locals[cdt][cdn];
+            return {
+                query: "madhav.madhav.utils.repack_reserve.repack_order_query",
+                filters: { item_code: row.item_code }
+            };
+        });
+    },
+
     refresh: function(frm) {
         add_repack_suggest_button(frm);
     },
@@ -147,6 +158,10 @@ frappe.ui.form.on('Stock Entry', {
 
 frappe.ui.form.on('Stock Entry Detail', {
     item_code: function(frm, cdt, cdn) {
+        // MAD-234: the order line chosen was for the old item.
+        if (locals[cdt][cdn].custom_reserve_sales_order) {
+            frappe.model.set_value(cdt, cdn, "custom_reserve_sales_order", null);
+        }
         
         if (frm.doc.stock_entry_type === "Material Transfer for Manufacture" || frm.doc.stock_entry_type === "Material Transfer") {
             // Small delay to ensure item_code is properly set
@@ -186,6 +201,9 @@ frappe.ui.form.on('Stock Entry Detail', {
                 frappe.model.set_value(cdt, cdn, field, frm.doc[field]);
             }
         });
+    },
+    custom_reserve_sales_order: function(frm, cdt, cdn) {
+        choose_repack_order_line(frm, cdt, cdn);
     },
     batch_no: function(frm, cdt, cdn) {
         
@@ -566,6 +584,58 @@ function offer_unreserve_for_repack(frm, cdt, cdn, free_qty) {
             },
             secondary_action_label: flt(free_qty) > 0 ? __("Use free stock only") : __("Close"),
             secondary_action() {
+                d.hide();
+            },
+        });
+        d.show();
+    });
+}
+
+// ── Repack: reserve the new batch for an order line (MAD-234, team 17 Dec 2026) ──
+
+function choose_repack_order_line(frm, cdt, cdn) {
+    const row = locals[cdt][cdn];
+    const so = row.custom_reserve_sales_order;
+    frappe.model.set_value(cdt, cdn, "custom_reserve_so_detail", null);
+    frappe.model.set_value(cdt, cdn, "custom_reserve_line", null);
+    if (!so) return;
+    if (!row.item_code) {
+        frappe.msgprint(__("Row #{0}: set the item first.", [row.idx]));
+        frappe.model.set_value(cdt, cdn, "custom_reserve_sales_order", null);
+        return;
+    }
+    frappe.call({
+        method: "madhav.madhav.utils.repack_reserve.get_repack_order_lines",
+        args: { sales_order: so, item_code: row.item_code },
+    }).then((r) => {
+        const lines = r.message || [];
+        if (locals[cdt][cdn].custom_reserve_sales_order !== so) return;
+        const set_line = (line) => {
+            frappe.model.set_value(cdt, cdn, "custom_reserve_so_detail", line.sales_order_item);
+            frappe.model.set_value(cdt, cdn, "custom_reserve_line", line.label);
+        };
+        if (!lines.length) {
+            frappe.msgprint(__("Order {0} has no open line of {1}.", [so, row.item_code]));
+            frappe.model.set_value(cdt, cdn, "custom_reserve_sales_order", null);
+            return;
+        }
+        if (lines.length === 1) {
+            set_line(lines[0]);
+            return;
+        }
+        // Several lines of this item: the user picks; the row's length first.
+        const len = flt(row.average_length);
+        const same = lines.find((l) => len && Math.abs(flt(l.length) - len) <= 0.005);
+        const d = new frappe.ui.Dialog({
+            title: __("Which line of {0}?", [so]),
+            fields: [{
+                fieldname: "line", fieldtype: "Select", label: __("Order Line"), reqd: 1,
+                options: lines.map((l) => ({ value: l.sales_order_item, label: l.label })),
+                default: (same || lines[0]).sales_order_item,
+            }],
+            primary_action_label: __("Reserve for this line"),
+            primary_action(v) {
+                set_line(lines.find((l) => l.sales_order_item === v.line));
                 d.hide();
             },
         });
