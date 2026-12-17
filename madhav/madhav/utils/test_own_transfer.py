@@ -17,6 +17,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt
 
 from madhav.madhav.utils import own_transfer as ot
+from madhav.patches.v1_0 import mad228_link_unit_2_address as unit_2_patch
 from madhav.patches.v1_0 import mad228_link_warehouse_addresses as link_patch
 
 COMPANY = "MADHAV UDYOG PRIVATE LIMITED"
@@ -109,6 +110,7 @@ class TransferCase(FrappeTestCase):
 	def setUp(self):
 		_use_this_checkouts_hooks()
 		link_patch.execute()
+		unit_2_patch.execute()
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -135,7 +137,7 @@ class TestPlaceOfBusiness(TransferCase):
 		self.assertEqual(ot.place_of("Finished Goods RD - MUPL").gstin, U1_GSTIN)
 
 	def test_warehouses_outside_a_place_have_none(self):
-		for wh in ("Quality Inspection - MUPL", FOR_MILL, "Goods In Transit - MUPL", "RFG U2 - MUPL"):
+		for wh in ("Quality Inspection - MUPL", FOR_MILL, "Goods In Transit - MUPL"):
 			self.assertIsNone(ot.place_of(wh), wh)
 
 	def test_patch_runs_twice_without_doubling(self):
@@ -145,7 +147,6 @@ class TestPlaceOfBusiness(TransferCase):
 				frappe.db.count("Dynamic Link", {"parent": address, "link_doctype": "Warehouse", "link_name": warehouse}),
 				1,
 			)
-		self.assertFalse(frappe.db.exists("Dynamic Link", {"link_doctype": "Warehouse", "link_name": "Unit 2 - MUPL"}))
 
 
 class TestAddressesAndGstin(TransferCase):
@@ -419,6 +420,7 @@ class TestScope(FrappeTestCase):
 
 	def setUp(self):
 		link_patch.execute()
+		unit_2_patch.execute()
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -594,3 +596,69 @@ class TestPlaceOfSupply(TransferCase):
 		se.reload()
 		se.cancel()
 		self.assertEqual(se.docstatus, 2)
+
+
+RFG3, RM2, RFG2 = "RFG U3 - MUPL", "Raw Material U2 - MUPL", "RFG U2 - MUPL"
+U2_ADDRESS = "Madhav Udyog Pvt Ltd - Unit 2"
+
+
+class TestUnit2AndUnit3(TransferCase):
+	"""Harsh, 18 Dec: Unit 2 <-> Unit 3 "just like different godowns" (two GSTINs, one site)."""
+
+	def test_unit_2_has_its_place_and_gstin(self):
+		for wh in (RM2, RFG2, "STORE-U2 - MUPL"):
+			self.assertEqual(ot.place_of(wh), {"address": U2_ADDRESS, "gstin": U1_GSTIN}, wh)
+		unit_2_patch.execute()
+		self.assertEqual(frappe.db.count("Dynamic Link", {"parent": U2_ADDRESS, "link_doctype": "Warehouse",
+			"link_name": "Unit 2 - MUPL"}), 1)
+
+	def test_unit_3_to_unit_2_and_back_by_a_clerk(self):
+		with self.as_clerk():
+			there = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": RFG3, "t_warehouse": RM2}])
+			back = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": RFG2, "t_warehouse": FG3}])
+		for se in (there, back):
+			self.assertEqual(se.docstatus, 1)
+			# no vehicle, no e-Waybill
+			self.assertFalse(se.bill_from_address or se.bill_to_address or se.place_of_supply)
+			self.assertFalse(frappe.get_all("GL Entry", {"voucher_no": se.name, "is_cancelled": 0}))
+		self.assertEqual((there.source_warehouse_address, there.target_warehouse_address),
+			("MADHAV UDYOG PRIVATE LIMITED - Unit 3", U2_ADDRESS))
+
+	def test_unit_2_to_unit_3_godowns_stays_refused(self):
+		for target in (G5, G4):
+			with self.as_clerk(), self.assertRaises(frappe.ValidationError) as e:
+				stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": RFG2, "t_warehouse": target}])
+			self.assertIn(U3_GSTIN, str(e.exception))
+
+	def test_other_two_gstin_pairs_stay_refused(self):
+		with self.as_clerk(), self.assertRaises(frappe.ValidationError):
+			stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": FG3, "t_warehouse": FG1}])
+
+	def test_unit_2_and_unit_1_share_a_gstin(self):
+		with self.as_clerk():
+			se = stock_entry("Material Transfer", [{"item_code": GI_ITEM, "qty": 1, "s_warehouse": RFG2, "t_warehouse": FG1}],
+				submit=False)
+		self.assertEqual((se.bill_from_gstin, se.bill_to_gstin), (U1_GSTIN, U1_GSTIN))
+
+	def test_receipt_into_raw_material_u2_and_rfg_u3_still_refused(self):
+		from madhav.doc_events import unit_receipt_guard
+
+		for wh in (RM2, RFG3):
+			with patch.object(unit_receipt_guard.frappe, "get_roles", return_value=["Stock User"]), \
+				self.assertRaises(frappe.ValidationError) as e:
+				stock_entry("Material Receipt", [{"item_code": GI_ITEM, "qty": 1, "t_warehouse": wh, "basic_rate": 60000}])
+			self.assertIn("Material Transfer", str(e.exception))
+
+
+class TestUnit2ReservedStock(ReservedCase):
+	def test_reservation_moves_to_unit_2_and_back_on_cancel(self):
+		se = self.move(2, target=RM2)
+		self.assertReservation([(RM2, 2.0)])
+		self.assertEqual(frappe.db.get_value("Stock Reservation Entry", self.sre, "warehouse"), RM2)
+		se.reload()
+		se.cancel()
+		self.assertReservation([(FG3, 2.0)])
+
+	def test_part_moves_to_unit_2(self):
+		self.move(0.5, target=RM2)
+		self.assertReservation([(FG3, 1.5), (RM2, 0.5)])
