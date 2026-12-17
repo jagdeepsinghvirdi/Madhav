@@ -1023,12 +1023,17 @@ def _build_rows(sales_orders, filters, bulk):
                         continue
 
                     wh_qty_map = batch_warehouse_qty(bulk, soi.item_code, batch_no)
-                    current_whs = sorted(wh_qty_map.keys())
+                    # What of the line's own batch sits in For Mill (EXTRA) is
+                    # no longer the line's (team feedback 17): not listed.
+                    in_for_mill = {wh for wh in wh_qty_map if wh in (getattr(bulk, "for_mill_warehouses", None) or ())}
+                    current_whs = sorted(set(wh_qty_map) - in_for_mill)
 
                     if current_whs:
                         pwo_warehouse_map[pwo.name] = current_whs
                         pwo_warehouse_qty_map[pwo.name] = wh_qty_map
                         current_warehouses.update(current_whs)
+                    elif in_for_mill:
+                        pwo_warehouse_map[pwo.name] = []
                     elif pwo.target_warehouse:
                         pwo_warehouse_map[pwo.name] = [pwo.target_warehouse]
                         current_warehouses.add(pwo.target_warehouse)
@@ -1179,9 +1184,12 @@ def _build_rows(sales_orders, filters, bulk):
             hold_rejected = transfer_split(
                 bulk.hold_transfers(soi.name), bulk.qc_warehouses, bulk.rejected_warehouses
             )[1]
-            given_rows = list(bulk.given_away(soi.name)) + written_off_rows(
-                matching_pwo_rows, pwo_batch_map, bulk, bulk.given_away(soi.name)
-            ) if soi.is_manufacture else bulk.given_away(soi.name)
+            if soi.is_manufacture:
+                given_rows = list(bulk.given_away(soi.name))
+                given_rows += written_off_rows(matching_pwo_rows, pwo_batch_map, bulk, given_rows)
+                given_rows += moved_to_for_mill_rows(matching_pwo_rows, pwo_batch_map, bulk, given_rows)
+            else:
+                given_rows = bulk.given_away(soi.name)
             # Customer returns of the line (team feedback 7, Q6): not delivered,
             # and not ready to dispatch either (see qc_figures).
             returned = PcQty(*bulk.returned(soi.name))
@@ -1273,6 +1281,21 @@ def made_into_for_mill(pwo, bulk):
     return bool(pwo.get("target_warehouse")) and pwo.get("target_warehouse") in (
         getattr(bulk, "for_mill_warehouses", None) or ()
     )
+
+
+def delivered_from_for_mill(r, bulk):
+    """A reservation of For Mill (EXTRA) stock delivered in full (one row of reserved_batch_rows).
+
+    Team feedback 17 (17 Dec 2026), MAD-226 / 239: Show Batch Wise filtered on
+    "for" still listed batches reserved from For Mill to a line and delivered
+    long ago (MU-SO26-00381 MUBT-12413, 29 Sep; MU-SO26-00435 MUBT-12048 ...),
+    Reserved = Dispatch, RFD 0. Such a batch has no row of its own; its Reserved
+    and Dispatch stay on the line (its first row). A For Mill reservation with
+    something still to deliver keeps its row."""
+    if r.get("warehouse") not in (getattr(bulk, "for_mill_warehouses", None) or ()):
+        return False
+    reserved = flt(r.get("sre_reserved_qty"))
+    return reserved > 0 and flt(r.get("sre_delivered_qty")) >= reserved - 0.0005
 
 
 def received_into_for_mill(pr, bulk):
@@ -1368,6 +1391,7 @@ def reserved_batch_rows(rows, rejected_warehouses):
                 out.append((b.batch_no or "", frappe._dict(
                     reserved_qty=b.qty, pieces=b.pieces, warehouse=r.get("warehouse"),
                     from_voucher_type=r.get("from_voucher_type"),
+                    sre_reserved_qty=r.get("reserved_qty"), sre_delivered_qty=r.get("delivered_qty"),
                 )))
         else:
             out.append((r.get("batch_no") or "", r))
@@ -1396,7 +1420,8 @@ def batch_rows_of_line(line_row, parts, soi, bulk, line_qc, so_figure, dispatche
     reserved_rows = reserved_batch_rows(reservation_rows, bulk.rejected_warehouses)
     for batch, r in reserved_rows:
         if (batch and batch not in parts and is_reserved_source(r.get("from_voucher_type"))
-                and r.get("warehouse") not in bulk.rejected_warehouses):
+                and r.get("warehouse") not in bulk.rejected_warehouses
+                and not delivered_from_for_mill(r, bulk)):
             part = parts[batch] = new_batch_part(batch, bulk.batch_length(batch))
             part.warehouses.update(sorted(batch_warehouse_qty(bulk, soi.item_code, batch))
                 or ([r.warehouse] if r.get("warehouse") else []))
@@ -1582,6 +1607,47 @@ def written_off_rows(pwo_rows, pwo_batch_map, bulk, party_given=()):
             transfer_qty=flt(qty * share, 6),
             transfer_pieces=min(pcs, round(pcs * share)),
             source="Material Issue",
+        ))
+    return rows
+
+
+def moved_to_for_mill_rows(pwo_rows, pwo_batch_map, bulk, given_before=()):
+    """Own production moved into For Mill (EXTRA), as rows given away.
+
+    Team feedback 17 (17 Dec 2026), MAD-226 / 239: closing an order moves its
+    free bars into For Mill (EXTRA); the closed line still counted them as
+    Ready and RFD (MU-SO26-00416 MUBT-14477 2 bars, MU-SO26-00422 MUBT-14481
+    6 bars, moved on 8 Dec). Bars in For Mill are extra stock, not the
+    order's, however they got there (team feedback 13: "For mill warehouse
+    will not fetch in this"). As written_off_rows: off Ready and RFD; pieces
+    are the batch's share of its Finish rows' pieces; never more than the
+    batch made less what was given away or written off before."""
+    moved_of = getattr(bulk, "moved_to_for_mill", None)
+    if not moved_of:
+        return []
+    made = {}
+    for pwo in pwo_rows or []:
+        batch = pwo_batch_map.get(pwo.name)
+        if batch:
+            pcs, qty, posted = made.get(batch, (0, 0, 0))
+            posted_qty = bulk.posted_qty(pwo) if hasattr(bulk, "posted_qty") else flt(pwo.ready_qty)
+            made[batch] = (pcs + flt(pwo.ready_pieces), qty + flt(pwo.ready_qty), posted + posted_qty)
+    before = {}
+    for g in given_before or ():
+        if g.batch_no:
+            before[g.batch_no] = before.get(g.batch_no, 0) + flt(g.transfer_qty)
+    rows = []
+    for batch, (pcs, qty, posted) in made.items():
+        posted = posted or qty
+        moved = min(flt(moved_of(batch)), max(0, posted - before.get(batch, 0)))
+        if moved <= 0.0005 or qty <= 0 or posted <= 0:
+            continue
+        share = moved / posted
+        rows.append(frappe._dict(
+            batch_no=batch,
+            transfer_qty=flt(qty * share, 6),
+            transfer_pieces=min(pcs, round(pcs * share)),
+            source="For Mill (EXTRA)",
         ))
     return rows
 

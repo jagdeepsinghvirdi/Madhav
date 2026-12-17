@@ -87,6 +87,49 @@ def written_off_qty(batches):
 	return dict(out)
 
 
+def moved_to_for_mill_qty(batches, for_mill_warehouses):
+	"""{batch: weight moved into For Mill (EXTRA) by Material Transfer and still out of the order}.
+
+	Team feedback 17 (17 Dec 2026), MAD-226 / 239: closing an order moves its
+	free bars into For Mill (EXTRA) (``close_sales_order``, Material Transfer),
+	and the PO Sheet still counted them as Ready on the closed line
+	(MU-SO26-00416 MUBT-14477, MU-SO26-00422 MUBT-14481, moved on 8 Dec). Net
+	of Material Transfers out of For Mill again, and of Material Issues from
+	For Mill (those are written off already, see written_off_qty). A delivery,
+	Repack or reconciliation from For Mill does not bring the bar back."""
+	out = defaultdict(float)
+	batches = sorted(b for b in set(batches or ()) if b)
+	for_mill = tuple(for_mill_warehouses or ())
+	if not batches or not for_mill:
+		return {}
+	for part in _chunks(batches):
+		for r in frappe.db.sql(
+			"""select sbe.batch_no, sum(sbe.qty) as qty
+			from `tabStock Entry` se
+			join `tabSerial and Batch Bundle` sbb
+				on sbb.voucher_type = 'Stock Entry' and sbb.voucher_no = se.name
+				and sbb.docstatus = 1 and sbb.is_cancelled = 0
+			join `tabSerial and Batch Entry` sbe on sbe.parent = sbb.name
+			where se.docstatus = 1 and se.purpose in ('Material Transfer', 'Material Issue')
+				and sbe.batch_no in %(b)s and sbe.warehouse in %(fm)s
+			group by sbe.batch_no
+			union all
+			select sed.batch_no,
+				sum(case when sed.t_warehouse in %(fm)s then sed.transfer_qty else 0 end)
+				- sum(case when sed.s_warehouse in %(fm)s then sed.transfer_qty else 0 end) as qty
+			from `tabStock Entry` se
+			join `tabStock Entry Detail` sed on sed.parent = se.name
+			where se.docstatus = 1 and se.purpose in ('Material Transfer', 'Material Issue')
+				and sed.batch_no in %(b)s and ifnull(sed.serial_and_batch_bundle, '') = ''
+				and (sed.t_warehouse in %(fm)s or sed.s_warehouse in %(fm)s)
+			group by sed.batch_no""",
+			{"b": tuple(part), "fm": for_mill},
+			as_dict=True,
+		):
+			out[r.batch_no] += flt(r.qty)
+	return {b: flt(q, 6) for b, q in out.items() if flt(q, 6) > 0}
+
+
 # Team feedback 16 (16 Dec 2026), item 13: a Finish Work Order that makes bars
 # into Restraight, Rework or Bubbling leaves them waiting for QC; the PO Sheet
 # showed them as QC Accepted (MUBT-17558 in Restraight, 2 bars). They count as
@@ -305,6 +348,9 @@ class PoSheetBulk:
 		self._load_batch_ledger(batches, items)
 		self._batch_balance = batch_warehouse_balances(batches)
 		self._written_off = written_off_qty({r.batch_no for r in self._se_detail.values() if r.batch_no})
+		self._moved_to_for_mill = moved_to_for_mill_qty(
+			{r.batch_no for r in self._se_detail.values() if r.batch_no}, self.for_mill_warehouses
+		)
 
 		self._load_qc(so_names, line_names, wo_names, self._pr_items)
 
@@ -416,6 +462,10 @@ class PoSheetBulk:
 	def written_off(self, batch_no):
 		"""Weight of an own-production batch issued out by Material Issue."""
 		return self._written_off.get(batch_no, 0)
+
+	def moved_to_for_mill(self, batch_no):
+		"""Weight of an own-production batch moved into For Mill (EXTRA) (see moved_to_for_mill_qty)."""
+		return self._moved_to_for_mill.get(batch_no, 0)
 
 	def posted_qty(self, pwo):
 		"""Weight a Finish Work Order row put into stock (its manufacture
