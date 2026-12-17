@@ -328,11 +328,10 @@
   {
    "description": "The Stock Entry (Disassemble) that rolled this row back (Roll back rows). Cancel it to put the row's production back.",
    "fieldname": "rolled_back_by",
-   "fieldtype": "Link",
+   "fieldtype": "Data",
    "is_virtual": 1,
    "label": "Rolled back by",
    "no_copy": 1,
-   "options": "Stock Entry",
    "read_only": 1
   },
   {

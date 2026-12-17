@@ -346,3 +346,35 @@ class TestRates(FrappeTestCase):
 		self.assertTrue(all(d.set_basic_rate_manually for d in items[:2]))
 		# split by what each raw material row was worth
 		self.assertAlmostEqual(ins[0] / out, 200000.0 / 361836.78, places=4)
+
+
+class TestVirtualFieldIsNotALink(FrappeTestCase):
+	"""Found in the local browser check (18 Dec): "Rolled back by" was a virtual Link to Stock Entry.
+	Frappe's cancel check (check_if_doc_is_linked) looks up every Link field that points at the
+	doctype in the database, and a virtual field has no column, so cancelling ANY Stock Entry failed
+	with "Unknown column 'tabPending Work Orders.rolled_back_by'"."""
+
+	def test_rolled_back_by_is_not_a_link_field(self):
+		import json, os
+		path = os.path.join(os.path.dirname(__file__), "..", "pending_work_orders", "pending_work_orders.json")
+		fields = {f["fieldname"]: f for f in json.load(open(path))["fields"]}
+		f = fields["rolled_back_by"]
+		self.assertTrue(f.get("is_virtual"))
+		self.assertNotIn(f["fieldtype"], ("Link", "Dynamic Link"))
+
+	def test_no_virtual_link_field_points_at_stock_entry(self):
+		"""Any virtual Link to Stock Entry in the app's doctypes breaks Stock Entry cancel."""
+		import glob, json, os
+		root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+		bad = []
+		for path in glob.glob(os.path.join(root, "**", "*.json"), recursive=True):
+			try:
+				d = json.load(open(path))
+			except Exception:
+				continue
+			if not isinstance(d, dict) or d.get("doctype") != "DocType":
+				continue
+			for f in d.get("fields", []):
+				if f.get("is_virtual") and f.get("fieldtype") == "Link":
+					bad.append(f"{d.get('name')}.{f.get('fieldname')}")
+		self.assertEqual(bad, [])
