@@ -1,5 +1,5 @@
 import frappe
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 
 def create_piece_stock_ledger_entry(sle_doc, method):
@@ -423,9 +423,13 @@ def adjust_piece_qty_sign(sle_doc, piece_qty):
 	if sle_doc.voucher_type in ("Delivery Note", "Sales Invoice"):
 		# A sales return brings the pieces back in (team, 14 Nov 2026), and so does the Target
 		# Warehouse of a transfer to our own unit (MAD-229): the pieces follow the stock.
-		if flt(sle_doc.actual_qty) > 0 and frappe.db.get_value(
-			sle_doc.voucher_type, sle_doc.voucher_no, ["is_return", "is_internal_customer"]
-		) != (0, 0):
+		if flt(sle_doc.actual_qty) > 0 and any(
+			cint(v)
+			for v in frappe.db.get_value(
+				sle_doc.voucher_type, sle_doc.voucher_no, ["is_return", "is_internal_customer"]
+			)
+			or ()
+		):
 			return abs(piece_qty)
 		return -1 * abs(piece_qty)
 
