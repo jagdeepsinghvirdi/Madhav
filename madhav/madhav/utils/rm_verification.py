@@ -10,12 +10,15 @@ verification step by Tilak Ji prior to finalizing these entries."
   included). Default (patch ``mad244_raw_material_check``): RAW MATERIAL and its RM groups
   (billets/blooms, angles, beams, channels, flats, pipes, plates, rounds, structure); not
   zinc, MIG wire or HDG nut bolts.
-* **When**: Buying Settings > "Raw material check from" (posting date). Empty = off.
-* **Who**: users with the role ``Raw Material Verifier`` see a **Verify** button on a saved
-  draft that needs the check. Verify records who and when (``madhav_rm_verified_by`` /
-  ``madhav_rm_verified_on``) and a comment listing the rows. It writes the two fields
-  directly, so the verifier needs only read access and the Purchase Invoice Workflow's
-  "allow edit" roles do not matter.
+* **When**: as soon as deployed (Harsh, 18 Dec: "no start date"). Buying Settings >
+  "Raw material check on" (ticked by the patch) switches it off and on.
+* **Who**: any user who can open the draft may click **Verify** (Harsh, 18 Dec: everyone is
+  allowed, Tilak ji does it in practice). Verify records who and when
+  (``madhav_rm_verified_by`` / ``madhav_rm_verified_on``) and a comment listing the rows. It
+  writes the fields directly, so read access is enough and the Purchase Invoice Workflow's
+  "allow edit" roles do not matter. The role ``Raw Material Verifier`` does not restrict
+  anything: its users (Tilak ji) are named in the Submit message, and it gives read access to
+  Purchase Receipts and Invoices.
 * **Editing after the check**: the item codes of the raw-material rows are kept with the
   check (``madhav_rm_verified_rows``). Changing an item code, or adding or removing a
   raw-material row, clears the check on Save. Quantity changes do not: QC changes the
@@ -23,23 +26,21 @@ verification step by Tilak Ji prior to finalizing these entries."
 * **Submit** (also a workflow transition that submits, e.g. "Approve" in the Purchase
   Invoice Workflow) is refused until the check is done.
 * **Not checked**: returns (debit notes), opening entries, internal-supplier receipts and
-  invoices (made from our own Delivery Note), documents posted before the start date,
-  submitted or cancelled documents, and Purchase Invoice rows made from a Purchase Receipt
-  row with the same item code when that Purchase Receipt was checked (or was posted before
-  the start date). A Purchase Invoice with Update Stock is a receipt itself, so its
-  raw-material rows are checked.
+  invoices (made from our own Delivery Note), submitted or cancelled documents, and Purchase
+  Invoice rows made from a verified Purchase Receipt row with the same item code. A Purchase
+  Invoice with Update Stock is a receipt itself, so its raw-material rows are checked.
 """
 
 import json
 
 import frappe
 from frappe import _
-from frappe.utils import get_fullname, getdate, nowdate, now_datetime
+from frappe.utils import cint, get_fullname, now_datetime
 
 ROLE = "Raw Material Verifier"
 DOCTYPES = ("Purchase Receipt", "Purchase Invoice")
 SETTINGS = "Buying Settings"
-FROM_FIELD = "madhav_rm_check_from"
+ON_FIELD = "madhav_rm_check_on"
 GROUPS_FIELD = "madhav_rm_check_item_groups"
 GROUP_DOCTYPE = "Raw Material Check Item Group"
 
@@ -67,16 +68,11 @@ DEFAULT_ITEM_GROUPS = (
 # ----------------------------------------------------------------------
 
 
-def check_from():
-	"""The posting date from which the check applies, or None (off)."""
-	if not frappe.get_meta(SETTINGS).has_field(FROM_FIELD):
-		return None
-	# Raw value: get_single_value casts an empty Date to 0001-01-01.
-	value = frappe.db.sql(
-		"select value from `tabSingles` where doctype = %s and field = %s", (SETTINGS, FROM_FIELD)
-	)
-	value = value[0][0] if value else None
-	return getdate(value) if value else None
+def check_on():
+	"""Whether the check is switched on (Buying Settings > Raw material check on)."""
+	if not frappe.get_meta(SETTINGS).has_field(ON_FIELD):
+		return False
+	return bool(cint(frappe.db.get_single_value(SETTINGS, ON_FIELD)))
 
 
 def check_item_groups():
@@ -97,12 +93,10 @@ def check_item_groups():
 # ----------------------------------------------------------------------
 
 
-def _applies(doc, start):
-	if doc.doctype not in DOCTYPES or not start:
+def _applies(doc):
+	if doc.doctype not in DOCTYPES or not check_on():
 		return False
-	if doc.get("is_return") or doc.get("is_opening") == "Yes" or doc.get("is_internal_supplier"):
-		return False
-	return getdate(doc.get("posting_date") or nowdate()) >= start
+	return not (doc.get("is_return") or doc.get("is_opening") == "Yes" or doc.get("is_internal_supplier"))
 
 
 def raw_material_rows(doc, groups=None):
@@ -122,20 +116,17 @@ def raw_material_rows(doc, groups=None):
 	return [d for d in rows if item_group.get(d.item_code) in groups]
 
 
-def _covered_by_receipt(row, start):
+def _covered_by_receipt(row):
 	"""A Purchase Invoice row made from a Purchase Receipt row with the same item code, when
-	that receipt was checked or was posted before the check started."""
+	that receipt was verified."""
 	if not (row.get("purchase_receipt") and row.get("pr_detail")):
 		return False
 	pr_item = frappe.db.get_value("Purchase Receipt Item", row.pr_detail, ["parent", "item_code"], as_dict=True)
 	if not pr_item or pr_item.parent != row.purchase_receipt or pr_item.item_code != row.item_code:
 		return False
-	pr = frappe.db.get_value(
-		"Purchase Receipt", row.purchase_receipt, ["docstatus", "posting_date"], as_dict=True
-	)
-	if not pr or pr.docstatus != 1:
+	if frappe.db.get_value("Purchase Receipt", row.purchase_receipt, "docstatus") != 1:
 		return False
-	return getdate(pr.posting_date) < start or receipt_checked(row.purchase_receipt)
+	return receipt_checked(row.purchase_receipt)
 
 
 def receipt_checked(purchase_receipt):
@@ -148,12 +139,11 @@ def receipt_checked(purchase_receipt):
 def check_state(doc):
 	"""(raw-material rows, rows that need the check). Both empty when the check is off or
 	does not apply to the document."""
-	start = check_from()
-	if not _applies(doc, start):
+	if not _applies(doc):
 		return [], []
 	rm_rows = raw_material_rows(doc)
 	if doc.doctype == "Purchase Invoice":
-		needed = [d for d in rm_rows if not _covered_by_receipt(d, start)]
+		needed = [d for d in rm_rows if not _covered_by_receipt(d)]
 	else:
 		needed = list(rm_rows)
 	return rm_rows, needed
@@ -199,7 +189,7 @@ def validate(doc, method=None):
 		doc.set(VERIFIED_ROWS, None)
 		if needed:
 			frappe.msgprint(
-				_("The raw-material rows changed after {0} checked them. The check is cleared: ask for it again.").format(
+				_("The raw-material rows changed after {0} verified them. The check is cleared: verify again.").format(
 					by
 				),
 				title=_("Raw material check"),
@@ -216,16 +206,18 @@ def before_submit(doc, method=None):
 	if not needed or is_verified(doc, rm_rows):
 		return
 	names = verifier_names()
-	who = ", ".join(names) if names else _("a user with the role {0}").format(frappe.bold(ROLE))
 	listed = "".join(
 		"<li>{0}</li>".format(_("Row {0}: {1} {2}").format(d.idx, frappe.bold(d.item_code), d.item_name or ""))
 		for d in needed
 	)
+	if names:
+		head = _("Raw material receipts must be verified ({0}) before Submit:").format(", ".join(names))
+	else:
+		head = _("Raw material receipts must be verified before Submit:")
 	frappe.throw(
-		_(
-			"Raw-material rows must be checked before Submit:<ul>{0}</ul>"
-			"Save the {1}, then ask {2} to open it and click <b>Verify</b>."
-		).format(listed, _(doc.doctype), who),
+		head
+		+ "<ul>{0}</ul>".format(listed)
+		+ _("Save the {0}, check the item codes, then click <b>Verify</b>.").format(_(doc.doctype)),
 		title=_("Raw material check"),
 	)
 
@@ -263,7 +255,6 @@ def rows_to_verify(doctype, name):
 	rm_rows, needed = check_state(doc)
 	needed_names = {d.name for d in needed}
 	return {
-		"can_verify": ROLE in frappe.get_roles(),
 		"verified": is_verified(doc, rm_rows),
 		"rows": [_row_dict(d, d.name in needed_names) for d in rm_rows],
 	}
@@ -271,10 +262,8 @@ def rows_to_verify(doctype, name):
 
 @frappe.whitelist()
 def verify(doctype, name):
-	"""Record that the raw-material rows of a saved draft were checked (role Raw Material
-	Verifier)."""
-	if ROLE not in frappe.get_roles():
-		frappe.throw(_("Only a user with the role {0} can verify.").format(frappe.bold(ROLE)), frappe.PermissionError)
+	"""Record that the raw-material rows of a saved draft were checked. Any user who can open
+	the draft may verify (Harsh, 18 Dec); who and when are recorded."""
 	doc = _get_draft(doctype, name)
 	if doc.docstatus != 0:
 		frappe.throw(_("Only a draft can be verified."))

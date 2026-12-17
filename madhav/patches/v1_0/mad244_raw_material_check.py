@@ -2,14 +2,14 @@
 checked by Tilak ji before Submit. See madhav/madhav/utils/rm_verification.py.
 
 Adds (kept in fixtures too):
-* Buying Settings: "Raw material check from" (empty = off) and "Raw material check item
-  groups" (filled with the default groups when empty);
+* Buying Settings: "Raw material check on" (ticked: on as soon as deployed, Harsh 18 Dec) and
+  "Raw material check item groups" (filled with the default groups when empty);
 * Purchase Receipt and Purchase Invoice: a "Raw material check" section with Verified by /
   Verified on (read only), and two hidden fields;
-* the role Raw Material Verifier, with read access to Purchase Receipt and Purchase Invoice,
-  given to tilak@madhavudyog.com when that user exists and is enabled.
-
-The check stays off until a date is set in Buying Settings."""
+* the role Raw Material Verifier, given to tilak@madhavudyog.com when that user exists and is
+  enabled. It restricts nothing (anyone may Verify): its users are named in the Submit
+  message, and it gives read access to Purchase Receipt and Purchase Invoice (Tilak ji has no
+  role that reads invoices on live)."""
 
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
@@ -38,7 +38,7 @@ def _document_fields(after):
 			"read_only": 1,
 			"no_copy": 1,
 			"allow_on_submit": 0,
-			"description": "MAD-244: raw-material rows checked (role Raw Material Verifier, Verify button).",
+			"description": "MAD-244: raw-material rows verified (Verify button).",
 			"module": "Madhav",
 		},
 		{
@@ -89,15 +89,16 @@ CUSTOM_FIELDS = {
 			"module": "Madhav",
 		},
 		{
-			"fieldname": rv.FROM_FIELD,
-			"label": "Raw material check from",
-			"fieldtype": "Date",
+			"fieldname": rv.ON_FIELD,
+			"label": "Raw material check on",
+			"fieldtype": "Check",
+			"default": "1",
 			"insert_after": "madhav_rm_check_section",
 			"description": (
-				"Madhav (MAD-244): from this posting date, a Purchase Receipt or Purchase Invoice "
-				"with an item of the groups below is submitted only after a user with the role "
-				"Raw Material Verifier has clicked Verify. Returns and invoices made from a "
-				"checked receipt are left alone. Empty = off."
+				"Madhav (MAD-244): a Purchase Receipt or Purchase Invoice with an item of the groups "
+				"below is submitted only after someone clicks Verify on it (Tilak Sharma checks the "
+				"item codes). Returns and invoices made from a verified receipt are left alone. "
+				"Untick to switch the check off."
 			),
 			"module": "Madhav",
 		},
@@ -106,7 +107,7 @@ CUSTOM_FIELDS = {
 			"label": "Raw material check item groups",
 			"fieldtype": "Table MultiSelect",
 			"options": rv.GROUP_DOCTYPE,
-			"insert_after": rv.FROM_FIELD,
+			"insert_after": rv.ON_FIELD,
 			"description": "Items whose Item Group is exactly one of these (sub-groups are not included).",
 			"module": "Madhav",
 		},
@@ -140,6 +141,11 @@ def ensure_default_groups():
 		frappe.get_doc({"doctype": rv.GROUP_DOCTYPE, "idx": idx, "item_group": group, **filters}).db_insert()
 
 
+def switch_on():
+	"""On as soon as deployed (Harsh, 18 Dec): tick "Raw material check on"."""
+	frappe.db.set_single_value(rv.SETTINGS, rv.ON_FIELD, 1)
+
+
 def ensure_verifier():
 	if frappe.db.get_value("User", VERIFIER_USER, "enabled"):
 		if not frappe.db.exists("Has Role", {"parent": VERIFIER_USER, "parenttype": "User", "role": rv.ROLE}):
@@ -153,3 +159,4 @@ def execute():
 	ensure_read_access()
 	ensure_default_groups()
 	ensure_verifier()
+	switch_on()

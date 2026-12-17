@@ -1,21 +1,16 @@
 // MAD-244 (team, 17 Dec 2026): raw-material rows of a Purchase Receipt / Purchase Invoice are
-// checked by a user with the role "Raw Material Verifier" (Tilak ji) before Submit.
+// verified before Submit. Anyone may click Verify (Harsh, 18 Dec); Tilak ji does it in practice.
 // Server side: madhav/madhav/utils/rm_verification.py
 (function () {
 	// Loaded with both forms: register the handlers once.
 	if (window.madhav_rm_verification_loaded) return;
 	window.madhav_rm_verification_loaded = true;
-	const ROLE = "Raw Material Verifier";
 	const METHOD = "madhav.madhav.utils.rm_verification.";
 
 	function setup(frm) {
 		if (frm.doc.docstatus !== 0 || frm.is_new() || !frm.doc.madhav_rm_check_needed) return;
 		if (frm.doc.madhav_rm_verified_by) return;
-		frm.set_intro(
-			__("Raw-material rows must be checked before Submit: a user with the role {0} opens this and clicks Verify.", [ROLE]),
-			"orange"
-		);
-		if (!frappe.user.has_role(ROLE)) return;
+		frm.set_intro(__("Raw material rows must be verified before Submit: check the item codes, then click Verify."), "orange");
 		frm.add_custom_button(__("Verify"), () => open_dialog(frm));
 	}
 
