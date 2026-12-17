@@ -65,6 +65,14 @@ class CustomStockEntry(_StockEntry):
             )
         return bool(changed)
 
+    def set_basic_rate(self, reset_outgoing_rate=True, raise_error_if_no_rate=True):
+        super().set_basic_rate(reset_outgoing_rate, raise_error_if_no_rate)
+        if self.purpose == "Disassemble" and self.get("source_stock_entry"):
+            # MAD-208 roll back of a Finish Work Order row: balanced, no profit and loss.
+            from madhav.madhav.doctype.finish_work_order.roll_back import set_roll_back_rates
+
+            set_roll_back_rates(self)
+
     def validate_finished_goods(self):
         # FWO posts mill Calculated Qty, which can exceed planned WO qty.
         # Expand the Work Order first so core "allowed quantity" matches.
