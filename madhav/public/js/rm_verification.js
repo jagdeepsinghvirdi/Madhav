@@ -10,7 +10,10 @@
 	function setup(frm) {
 		if (frm.doc.docstatus !== 0 || frm.is_new() || !frm.doc.madhav_rm_check_needed) return;
 		if (frm.doc.madhav_rm_verified_by) return;
-		frm.set_intro(__("Raw material rows must be verified before Submit: check the item codes, then click Verify."), "orange");
+		const note = __("Raw material rows must be verified before Submit: check the item codes, then click Verify.");
+		// Right after the first Save the form refreshes twice without clearing its notes: show it once.
+		const shown = $(frm.wrapper).find(".form-message").toArray().some((el) => el.innerText.includes(note));
+		if (!shown) frm.set_intro(note, "orange");
 		frm.add_custom_button(__("Verify"), () => open_dialog(frm));
 	}
 
