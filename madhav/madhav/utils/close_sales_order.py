@@ -42,15 +42,18 @@ def for_mill_warehouse(company):
 	)
 
 
-def _open_reservations(sales_order):
+def _open_reservations(sales_order, so_details=None):
+	filters = {
+		"voucher_type": "Sales Order",
+		"voucher_no": sales_order,
+		"docstatus": 1,
+		"status": ["not in", ["Delivered", "Cancelled"]],
+	}
+	if so_details:  # MAD-246: only these lines
+		filters["voucher_detail_no"] = ["in", list(so_details)]
 	return frappe.get_all(
 		"Stock Reservation Entry",
-		filters={
-			"voucher_type": "Sales Order",
-			"voucher_no": sales_order,
-			"docstatus": 1,
-			"status": ["not in", ["Delivered", "Cancelled"]],
-		},
+		filters=filters,
 		fields=["name", "item_code", "warehouse", "reserved_qty", "delivered_qty", "reservation_based_on"],
 		# Item and warehouse first: every Close then writes the stock balance (Bin) rows in the
 		# same order, so two people closing at once queue instead of deadlocking (8 Dec 2026).
@@ -80,12 +83,12 @@ def _live_batch_qty(item_code, warehouse, batch_no):
 	return flt(get_live_batch_qty(item_code, warehouse, batch_no))
 
 
-def plan_release(sales_order):
-	"""What closing would unreserve and move. Nothing is changed."""
+def plan_release(sales_order, so_details=None):
+	"""What closing would unreserve and move (``so_details``: only those lines). Nothing is changed."""
 	so = frappe.get_cached_doc("Sales Order", sales_order) if isinstance(sales_order, str) else sales_order
 	target = for_mill_warehouse(so.company)
 	reservations, moves, unreserve_only = [], {}, []
-	for sre in _open_reservations(so.name):
+	for sre in _open_reservations(so.name, so_details):
 		open_qty = flt(sre.reserved_qty) - flt(sre.delivered_qty)
 		if open_qty <= QTY_EPSILON:
 			continue
@@ -122,15 +125,18 @@ def plan_release(sales_order):
 	)
 
 
-def open_work_orders(sales_order):
-	"""Submitted Work Orders of the order that are not Completed / Closed."""
+def open_work_orders(sales_order, so_details=None):
+	"""Submitted Work Orders of the order (``so_details``: of those lines) that are not Completed / Closed."""
+	filters = {
+		"sales_order": sales_order,
+		"docstatus": 1,
+		"status": ["in", OPEN_WORK_ORDER_STATUSES],
+	}
+	if so_details:
+		filters["sales_order_item"] = ["in", list(so_details)]
 	rows = frappe.get_all(
 		"Work Order",
-		filters={
-			"sales_order": sales_order,
-			"docstatus": 1,
-			"status": ["in", OPEN_WORK_ORDER_STATUSES],
-		},
+		filters=filters,
 		fields=["name", "status", "production_item", "qty", "produced_qty", "production_plan"],
 		order_by="creation",
 	)
@@ -326,7 +332,7 @@ def _delivered_part(sre_name):
 	return keep
 
 
-def _move_to_for_mill(so, plan):
+def _move_to_for_mill(so, plan, remarks=None):
 	se = frappe.new_doc("Stock Entry")
 	se.stock_entry_type = "Material Transfer"
 	se.purpose = "Material Transfer"
@@ -337,7 +343,7 @@ def _move_to_for_mill(so, plan):
 	se.to_warehouse = plan.target
 	if se.meta.has_field("sales_order_no"):
 		se.sales_order_no = so.name
-	se.remarks = _("Reserved stock of Sales Order {0}, released when the order was closed.").format(so.name)
+	se.remarks = remarks or _("Reserved stock of Sales Order {0}, released when the order was closed.").format(so.name)
 	branch = so.get("branch")
 	cost_center = so.get("cost_center") or next(
 		(i.get("cost_center") for i in (so.get("items") or []) if i.get("cost_center")), None

@@ -176,7 +176,7 @@ def line_is_complete(row):
     Team (SO Itemized Status, 30 Nov 2026): the Complete filter shows lines
     with 0 balance pieces and qty.
     """
-    if row.get("so_status") in ("Completed", "Closed"):
+    if row.get("so_status") in ("Completed", "Closed") or cint(row.get("line_closed")):
         return True
     return flt(row.get("balance_pcs")) <= 0 and flt(row.get("balance_weight")) <= 0.0005
 
@@ -1221,6 +1221,8 @@ def _build_rows(sales_orders, filters, bulk):
                 "sales_order": so.name,
                 "sales_order_item": soi.name,
                 "so_status": so.status,
+                # MAD-246: closed by Close Lines; complete, nothing more to make.
+                "line_closed": cint(soi.get("madhav_line_closed")),
                 "so_date": so.transaction_date,
                 "item_name": soi.item_name,
                 "grade": grade,
@@ -1573,8 +1575,9 @@ def split_dispatch_by_batch(dispatched, by_batch, row_batches):
 
 def clear_pending_production_of_finished_order(row):
     """A Completed / Closed order needs no more production (team, Observation
-    7): Pending To Ready is 0. Ready, Dispatch and Balance are left as they are."""
-    if row.get("so_status") in ("Completed", "Closed"):
+    7): Pending To Ready is 0. Ready, Dispatch and Balance are left as they are. So does a line closed
+    by Close Lines (MAD-246)."""
+    if row.get("so_status") in ("Completed", "Closed") or cint(row.get("line_closed")):
         for field in ("pending_ready_pc", "pending_ready_weight", "after_mfg"):
             # A later batch row leaves the line's figures blank (team feedback 13, MAD-201).
             if row.get(field, 0) is not None:

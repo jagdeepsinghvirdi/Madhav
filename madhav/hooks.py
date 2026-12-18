@@ -320,6 +320,8 @@ doc_events = {
         "on_update_after_submit":"madhav.madhav.utils.order_reference_sync.on_update_after_submit",
     },
     "Stock Reservation Entry": {
+        # MAD-246: no new reservation for an order line closed by Close Lines.
+        "validate": "madhav.madhav.utils.close_lines.refuse_reservation_for_closed_line",
         "on_submit": "madhav.doc_events.stock_reservation_entry.on_submit",
         "on_update": "madhav.doc_events.stock_reservation_entry.on_update",
         "before_update_after_submit": "madhav.doc_events.stock_reservation_entry.before_update_after_submit",
@@ -365,6 +367,8 @@ doc_events = {
             "madhav.madhav.utils.qc_line.validate_delivery_not_under_inspection",
             # MAD-134: nor of stock held in QC for another order line.
             "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
+            # MAD-246: nor for an order line closed by Close Lines.
+            "madhav.madhav.utils.close_lines.refuse_delivery_of_closed_lines",
         ],
         "before_submit":"madhav.doc_events.delivery_note.before_submit",
         "before_cancel": "madhav.doc_events.delivery_note.before_cancel",

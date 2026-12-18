@@ -17,6 +17,7 @@ DOCTYPE = "Reservation Release Log"
 
 ALL_BARS_DELIVERED = "All bars delivered"
 ORDER_CLOSED = "Order closed"
+LINE_CLOSED = "Line closed"  # MAD-246
 PLANNED_AFTER = "Planned after the note"
 CLEANUP = "Cleanup"
 
