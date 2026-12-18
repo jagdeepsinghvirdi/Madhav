@@ -60,10 +60,13 @@ doctype_js = {
     "Purchase Receipt": "public/js/purchase_receipt.js",
     "Stock Reservation Entry": "public/js/stock_reservation_entry.js",
     "Payment Entry": "public/js/payment_entry.js",
+    # Team item 8 (16 Dec 2026): Status > Hold / Close / Re-open
+    "Blanket Order": "public/js/blanket_order.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
     "Work Order" : "public/js_list/work_order_list.js",
+    "Blanket Order": "public/js_list/blanket_order_list.js",
     # "Purchase Order" : "public/js/purchase_order_list.js"
 }
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
@@ -196,7 +199,11 @@ doc_events = {
             # MAD-050: Material Issue from For Mill fills free batches, oldest first
             "madhav.madhav.utils.material_issue_batches.fill_material_issue_batches",
         ],
-        "on_submit": "madhav.doc_events.stock_entry.after_submit",
+        "on_submit": [
+            "madhav.doc_events.stock_entry.after_submit",
+            # MAD-208: a Finish Work Order roll back takes the row off its Work Order
+            "madhav.madhav.doctype.finish_work_order.roll_back.after_roll_back_submit",
+        ],
         "before_submit": [
             "madhav.doc_events.stock_entry.validation_section_weight",
             # Repack "Unreserve and use" (round 4)
@@ -207,12 +214,20 @@ doc_events = {
             "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
             # MAD-219: plates between Unit 3 and Unit 2 move by Material Transfer, not Receipt
             "madhav.doc_events.unit_receipt_guard.refuse_unit_material_receipt",
+            # MAD-208: a Finish Work Order's production is taken back only by Roll back rows
+            "madhav.madhav.doctype.finish_work_order.roll_back.refuse_manual_disassembly",
         ],
         "validate": "madhav.doc_events.stock_entry.validate",
-        "before_cancel": "madhav.doc_events.stock_entry.cancel_linked_psles",
+        "before_cancel": [
+            "madhav.doc_events.stock_entry.cancel_linked_psles",
+            # MAD-208: a roll back is cancelled only while its raw material is still there
+            "madhav.madhav.doctype.finish_work_order.roll_back.before_roll_back_cancel",
+        ],
         "on_cancel": [
             "madhav.doc_events.stock_entry.on_cancel",
             "madhav.madhav.utils.repack_batches.restore_reservations_after_repack_cancel",
+            # MAD-208: cancelling a roll back puts the reservations and Work Order back
+            "madhav.madhav.doctype.finish_work_order.roll_back.after_roll_back_cancel",
         ],
     },
     "Purchase Invoice": {
@@ -248,7 +263,9 @@ doc_events = {
         "before_save": [
             "madhav.doc_events.purchase_order.validate_limit_on_save"],
         "validate": [
-            "madhav.doc_events.purchase_order.validate"
+            "madhav.doc_events.purchase_order.validate",
+            # Team item 8 (16 Dec 2026): no On Hold / Closed Blanket Order on a new order
+            "madhav.madhav.utils.blanket_order.validate_order_blanket_orders",
             ],
         "on_submit": [
             "madhav.doc_events.purchase_order.on_submit"
@@ -264,7 +281,11 @@ doc_events = {
     "Sales Order":{
         "before_validate":"madhav.doc_events.sales_order.calculate_qty_in_tonne",
         # Team feedback 7, Q5: QC is per line; the header sets every line.
-        "validate":"madhav.madhav.utils.qc_line.apply_header_to_lines",
+        "validate": [
+            "madhav.madhav.utils.qc_line.apply_header_to_lines",
+            # Team item 8 (16 Dec 2026): no On Hold / Closed Blanket Order on a new order
+            "madhav.madhav.utils.blanket_order.validate_order_blanket_orders",
+        ],
         # Audit 8 Dec (MAD-172): PO number and delivery dates follow the order.
         "on_update_after_submit":"madhav.madhav.utils.order_reference_sync.on_update_after_submit",
     },

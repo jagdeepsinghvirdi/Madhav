@@ -77,7 +77,7 @@ class QcCase(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		cls.found = open_order_line(qc=True)
+		cls.found = open_order_line(qc=True, fixed_length=True)
 
 	def setUp(self):
 		frappe.set_user("Administrator")

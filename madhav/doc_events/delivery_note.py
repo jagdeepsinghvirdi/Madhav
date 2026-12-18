@@ -90,6 +90,8 @@ def _on_submit(doc):
     # on every return with a typed Batch No (3 Dec 2026).
     is_return = cint(getattr(doc, "is_return", 0))
     for row in doc.items:
+        if _no_invoice_qty_to_compare(row):
+            continue
         if not is_return and row.invoice_qty != row.qty:
             frappe.msgprint(
                 _(
@@ -110,6 +112,26 @@ def _on_submit(doc):
 
     stamp_bundle_pieces_from_rows(doc)
     sync_batch_master_qty_from_delivery(doc)
+
+
+def _no_invoice_qty_to_compare(row):
+    """A row typed by hand (no Sales Order, no Sales Invoice) with no Invoice Qty
+    and Deliver as Qty off: nothing to compare Qty with.
+
+    Trading goods are delivered this way from "Delivery Note first" (21 Dec
+    2026). Their batch is typed, or filled by ERPNext on Save when one batch
+    holds the Qty, and every such note showed "Invoice qty 0.0 is not equal to
+    Delivery qty" after a good Submit. Rows from an order or an invoice keep
+    the message as before.
+    """
+    return not (
+        flt(row.get("invoice_qty"))
+        or cint(row.get("custom_deliver_as_qty"))
+        or row.get("against_sales_order")
+        or row.get("so_detail")
+        or row.get("against_sales_invoice")
+        or row.get("si_detail")
+    )
 
 
 def stamp_bundle_pieces_from_rows(doc):
@@ -183,6 +205,9 @@ def before_validate(self, method):
     # Re-run on every save (not only insert): Create DN / Duplicate leftovers
     # can carry a FIFO batch_no that is not the reserved batch; clear +
     # rebuild from SRE and stamp custom_sre so WH pin survives validate.
+    # Trading rows (no order): a Batch No ERPNext filled for Qty 1 is cleared when the batch
+    # holds less than the row's Qty, so Submit takes the oldest batches (team feedback 14).
+    clear_short_batch_on_rows_without_order(self)
     populate_missing_batch_bundle(self)
     scale_return_row_pieces(self)
     # Previous flow restored (client Nov 2026): Qty is not rebuilt from
@@ -194,6 +219,39 @@ def before_validate(self, method):
     set_dn_sw_qty(self)
     # Display only: reserved batch's Assorted Length on blank rows.
     _fill_dn_assorted_length_from_reservations(self)
+
+
+def clear_short_batch_on_rows_without_order(doc):
+    """On a draft Delivery Note row with no Sales Order or invoice behind it, a Batch No that holds
+    less than the row's Qty is cleared, with a message. ERPNext fills Batch No when the item is
+    picked (for Qty 1) and keeps it when the Qty is raised, so Submit then failed with
+    'negative stock' on that batch; with Batch No empty ERPNext takes the oldest batches."""
+    if doc.docstatus != 0 or doc.get("is_return"):
+        return
+    from erpnext.stock.doctype.batch.batch import get_batch_qty
+
+    cleared = []
+    for d in doc.get("items") or []:
+        if (
+            not d.get("batch_no")
+            or not d.get("warehouse")
+            or d.get("serial_and_batch_bundle")
+            or d.get("against_sales_order")
+            or d.get("so_detail")
+            or d.get("against_sales_invoice")
+        ):
+            continue
+        need = flt(d.get("stock_qty")) or flt(d.get("qty")) * (flt(d.get("conversion_factor")) or 1)
+        have = flt(get_batch_qty(batch_no=d.batch_no, warehouse=d.warehouse))
+        if have + 1e-6 < need:
+            cleared.append(_("Row {0}: batch {1} holds only {2} of {3}.").format(d.idx, d.batch_no, flt(have, 3), flt(need, 3)))
+            d.batch_no = None
+    if cleared:
+        frappe.msgprint(
+            "<br>".join(cleared) + "<br>" + _("Batch No was cleared on these rows: on Submit the oldest batches are taken."),
+            title=_("Batch cleared"),
+            indicator="orange",
+        )
 
 
 def return_row_pieces(original_pieces, original_qty, return_qty):

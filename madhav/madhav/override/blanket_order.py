@@ -33,7 +33,11 @@ class BlanketOrder(_BlanketOrder):
 
 @frappe.whitelist()
 def make_order(source_name):
+	from madhav.madhav.utils.blanket_order import refuse_stopped_blanket_order
+
 	doctype = frappe.flags.args.doctype
+	# Team item 8 (16 Dec 2026): no new order from an On Hold / Closed Blanket Order.
+	refuse_stopped_blanket_order(source_name, _("a {0}").format(_(doctype)))
 
 	def update_doc(source_doc, target_doc, source_parent):
 		if doctype == "Quotation":

@@ -50,7 +50,19 @@ def recount_line_work_order_qty(sales_order_item):
 
 
 class WorkOrder(ERPNextWorkOrder):
-    
+
+    def get_transferred_or_manufactured_qty(self, purpose):
+        """Manufactured Qty leaves out what Finish Work Order roll backs took
+        back (MAD-208, team feedback 17): a rolled-back row is made again on
+        this Work Order. Roll backs are Disassemble entries without a Work
+        Order, so ERPNext itself does not count them."""
+        qty = super().get_transferred_or_manufactured_qty(purpose)
+        if purpose == "Manufacture":
+            from madhav.madhav.doctype.finish_work_order.roll_back import rolled_back_qty_of_work_order
+
+            qty = max(flt(qty) - rolled_back_qty_of_work_order(self.name), 0)
+        return qty
+
     def update_work_order_qty_in_so(self):
         if (not self.sales_order and not self.sales_order_item) or self.production_plan_sub_assembly_item:
             return
