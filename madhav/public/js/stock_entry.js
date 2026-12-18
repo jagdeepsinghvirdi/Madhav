@@ -490,9 +490,17 @@ function open_repack_suggest_dialog(frm) {
                     frappe.model.clear_doc(r.doctype, r.name);
                 });
                 res.rows.forEach((s) => {
+                    // MAD-234 (team feedback 18): the item's own UOM (the system default is Nos),
+                    // and the header's cost centre and branch.
+                    const uom = res.stock_uom || "Tonne";
                     const row = frm.add_child("items", {
                         item_code: v.item_code,
                         s_warehouse: v.warehouse,
+                        uom: uom,
+                        stock_uom: uom,
+                        conversion_factor: 1,
+                        cost_center: frm.doc.cost_center || undefined,
+                        branch: frm.doc.branch || undefined,
                         qty: s.qty,
                         transfer_qty: s.qty,
                         pieces: s.pieces,

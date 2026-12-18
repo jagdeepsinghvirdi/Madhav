@@ -21,9 +21,12 @@ standard reversal of a manufacture, ``source_stock_entry``):
 - the raw material that entry consumed comes back: same batches, same source
   warehouses. It comes back at the value of what goes out, so the entry is
   balanced and nothing posts to profit and loss (all these warehouses post
-  to Stock In Hand; the entry makes no GL entry). The only difference from
-  the original values: scrap is not batch-wise, so it goes out at its FIFO
-  stock rate, and the raw material takes that difference;
+  to Stock In Hand; the entry makes no GL entry). Scrap is not batch-wise:
+  it goes out at the rate its production put it in (team feedback 18, 18 Dec:
+  "the stock value recorded at the time of the rollback does not match the
+  original"), so the raw material comes back at its own value too. Only if
+  that scrap has been used since (no stock left at that rate) does it go out
+  at its FIFO stock rate, and the raw material takes the difference;
 - before that, the reservations of the batch are cancelled: the Finish Work
   Order's own, and the QC Stock Transfer's (a QC transfer often carries other
   batches, such as the delivered one in the team's case, so the transfer
@@ -439,9 +442,15 @@ def set_roll_back_rates(se):
 	out_rows = [d for d in items if d.s_warehouse and not d.t_warehouse]
 	in_rows = [d for d in items if d.t_warehouse and not d.s_warehouse]
 	for d in out_rows:
-		if cint(d.is_finished_item) and values.get(d.ste_detail) and flt(d.transfer_qty):
-			d.basic_rate = values[d.ste_detail] / flt(d.transfer_qty)
-			d.basic_amount = flt(flt(d.transfer_qty) * d.basic_rate, d.precision("basic_amount"))
+		if not (values.get(d.ste_detail) and flt(d.transfer_qty)):
+			continue
+		rate = values[d.ste_detail] / flt(d.transfer_qty)
+		if not cint(d.is_finished_item):
+			rate = _scrap_lot_rate(se, d, rate)
+			if rate is None:
+				continue  # used since: it goes out at its stock rate (ERPNext's)
+		d.basic_rate = rate
+		d.basic_amount = flt(flt(d.transfer_qty) * d.basic_rate, d.precision("basic_amount"))
 	# In paise, as the stock ledger keeps each row's value.
 	total_out = round(sum(round(flt(d.transfer_qty) * flt(d.basic_rate), 2) for d in out_rows), 2)
 	in_rows = [d for d in in_rows if flt(d.transfer_qty)]
@@ -458,6 +467,54 @@ def set_roll_back_rates(se):
 		d.set_basic_rate_manually = 1
 		d.basic_rate = amount / flt(d.transfer_qty)
 		d.basic_amount = flt(amount, d.precision("basic_amount"))
+
+
+def _scrap_lot_rate(se, d, rate):
+	"""The rate of the FIFO lot of the row's item, in its warehouse, that its production put in at ``rate``
+	and that still holds ``d.transfer_qty``; None if there is none (used since). The lot's own rate, so
+	that ERPNext's FIFO takes exactly that lot (it matches lots by rate)."""
+	from erpnext.stock.stock_ledger import get_previous_sle
+
+	if d.get("batch_no") or d.get("serial_and_batch_bundle") or not d.s_warehouse or not se.get("posting_date"):
+		return None
+	previous = get_previous_sle(
+		{
+			"item_code": d.item_code,
+			"warehouse": d.s_warehouse,
+			"posting_date": se.posting_date,
+			"posting_time": se.posting_time,
+		}
+	)
+	try:
+		queue = json.loads((previous or {}).get("stock_queue") or "[]")
+	except (TypeError, ValueError):
+		return None
+	lots = [
+		flt(b[1]) for b in queue or []
+		if isinstance(b, (list, tuple)) and len(b) == 2
+		and abs(flt(b[1]) - flt(rate)) < 0.01 and flt(b[0]) + QTY_EPSILON >= flt(d.transfer_qty)
+	]
+	return min(lots, key=lambda r: abs(r - flt(rate))) if lots else None
+
+
+def _scrap_left_at(se, d, rate):
+	return _scrap_lot_rate(se, d, rate) is not None
+
+
+def set_roll_back_outgoing_rates(se, sl_entries):
+	"""Stock ledger rows of a roll back: a scrap row goes out at the rate set on
+	it (its production's), as a purchase return does, instead of the FIFO rate."""
+	if se.docstatus != 1 or not is_roll_back(se):
+		return
+	rows = {
+		d.name: d for d in se.get("items") or []
+		if d.s_warehouse and not d.t_warehouse and not cint(d.is_finished_item)
+		and not d.get("batch_no") and not d.get("serial_and_batch_bundle") and flt(d.basic_rate) > 0
+	}
+	for sle in sl_entries:
+		d = rows.get(sle.get("voucher_detail_no"))
+		if d and flt(sle.get("actual_qty")) < 0:
+			sle["outgoing_rate"] = flt(d.basic_rate)
 
 
 # ----------------------------------------------------------------------

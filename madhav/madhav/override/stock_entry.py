@@ -24,6 +24,7 @@ class CustomStockEntry(_StockEntry):
             self._reapply_fwo_row_qty(stage="before core validate")
             _sanitize_fwo_manufacture_stock_entry(self, self.work_order or self.name)
 
+        self._fill_rows_from_header()
         # from_bom=0 only: core clears fg_completed_qty during validate.
         self._restore_fg_completed_qty_for_manual_manufacture()
         super().validate()
@@ -35,6 +36,27 @@ class CustomStockEntry(_StockEntry):
             # Keep derived values in step with the restored quantities.
             self.set_transfer_qty()
             self.calculate_rate_and_amount()
+
+    def _fill_rows_from_header(self):
+        """MAD-234 (team feedback 18, 18 Dec): a row left without cost centre or branch takes the
+        header's, and a row's Stock UOM is its item's (a row added by a script got the system
+        default "Nos"); an empty UOM is the Stock UOM."""
+        for d in self.get("items") or []:
+            if not d.get("cost_center") and self.get("cost_center"):
+                d.cost_center = self.cost_center
+            if d.meta.has_field("branch") and not d.get("branch") and self.get("branch"):
+                d.branch = self.branch
+            if not d.get("item_code"):
+                continue
+            stock_uom = frappe.get_cached_value("Item", d.item_code, "stock_uom")
+            if stock_uom and d.get("stock_uom") != stock_uom:
+                if not d.get("uom") or d.get("uom") == d.get("stock_uom"):
+                    d.uom = stock_uom
+                    d.conversion_factor = 1
+                d.stock_uom = stock_uom
+            elif stock_uom and not d.get("uom"):
+                d.uom = stock_uom
+                d.conversion_factor = 1
 
     def _reapply_fwo_row_qty(self, stage):
         """Put back the consume / scrap / FG quantities Finish Work Order built.
@@ -72,6 +94,15 @@ class CustomStockEntry(_StockEntry):
             from madhav.madhav.doctype.finish_work_order.roll_back import set_roll_back_rates
 
             set_roll_back_rates(self)
+
+    def get_sle_for_source_warehouse(self, sl_entries, finished_item_row):
+        start = len(sl_entries)
+        super().get_sle_for_source_warehouse(sl_entries, finished_item_row)
+        if self.purpose == "Disassemble" and self.get("source_stock_entry"):
+            # MAD-208 roll back: scrap goes out at its production's rate (team feedback 18).
+            from madhav.madhav.doctype.finish_work_order.roll_back import set_roll_back_outgoing_rates
+
+            set_roll_back_outgoing_rates(self, sl_entries[start:])
 
     def validate_finished_goods(self):
         # FWO posts mill Calculated Qty, which can exceed planned WO qty.

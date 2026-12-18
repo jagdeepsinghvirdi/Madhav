@@ -9,11 +9,46 @@ Order Balance = Order Qty - Dispatch Qty, as in the team's format.
 from madhav.madhav.report.po_sheet import sales_status
 
 
+from frappe.utils import cint, flt
+
+
 def execute(filters=None):
 	filters = filters or {}
 	lines = sales_status.po_sheet_lines(filters, open_orders_only=filters.get("order_status") == "Incomplete")
 	orders = sales_status.filter_orders(sales_status.consolidate_by_order(lines), filters.get("order_status"))
+	if cint(filters.get("summarize_party_wise")):
+		return get_party_columns(), summarize_by_party(orders)
 	return get_columns(), orders
+
+
+def summarize_by_party(orders):
+	"""MAD-245 (team feedback 18, 18 Dec 2026): one row per customer, for MD sir's overview: the sums
+	of the order rows above (same filters), without order or item lines. Largest balance first."""
+	parties = {}
+	for o in orders:
+		key = o.get("customer") or o.get("party_name")
+		p = parties.get(key)
+		if p is None:
+			p = parties[key] = {
+				"customer": o.get("customer"), "party_name": o.get("party_name"), "orders": 0,
+				"order_qty": 0.0, "ready_qty": 0.0, "dispatch_qty": 0.0, "balance_qty": 0.0,
+			}
+		p["orders"] += 1
+		for f in ("order_qty", "ready_qty", "dispatch_qty", "balance_qty"):
+			p[f] += flt(o.get(f))
+	return sorted(parties.values(), key=lambda p: (-flt(p["balance_qty"]), p["party_name"] or ""))
+
+
+def get_party_columns():
+	return [
+		{"label": "Customer Name", "fieldname": "party_name", "fieldtype": "Data", "width": 260},
+		{"label": "Customer", "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 110},
+		{"label": "Orders", "fieldname": "orders", "fieldtype": "Int", "width": 80},
+		{"label": "Order Qty", "fieldname": "order_qty", "fieldtype": "Float", "precision": 3, "width": 120},
+		{"label": "Ready Qty", "fieldname": "ready_qty", "fieldtype": "Float", "precision": 3, "width": 120},
+		{"label": "Dispatch Qty", "fieldname": "dispatch_qty", "fieldtype": "Float", "precision": 3, "width": 120},
+		{"label": "Order Balance Qty", "fieldname": "balance_qty", "fieldtype": "Float", "precision": 3, "width": 140},
+	]
 
 
 def get_columns():

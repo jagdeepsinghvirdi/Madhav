@@ -17,7 +17,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from erpnext.stock.doctype.material_request import material_request as erpnext_mr
 
@@ -28,7 +28,8 @@ def on_purchase_orders(mr_items, exclude=None):
 	if not mr_items:
 		return {}
 	rows = frappe.db.sql(
-		"""select poi.material_request_item, poi.parent, po.docstatus, sum(poi.stock_qty) as qty
+		"""select poi.material_request_item, poi.parent, po.docstatus, sum(poi.stock_qty) as qty,
+			sum(ifnull(poi.pieces, 0)) as pieces
 		from `tabPurchase Order Item` poi
 		join `tabPurchase Order` po on po.name = poi.parent
 		where poi.material_request_item in %(items)s and po.docstatus < 2 and po.name != %(exclude)s
@@ -39,8 +40,9 @@ def on_purchase_orders(mr_items, exclude=None):
 	)
 	out = {}
 	for r in rows:
-		entry = out.setdefault(r.material_request_item, {"qty": 0.0, "orders": []})
+		entry = out.setdefault(r.material_request_item, {"qty": 0.0, "pieces": 0, "orders": []})
 		entry["qty"] += flt(r.qty)
+		entry["pieces"] += cint(r.pieces)
 		entry["orders"].append((r.parent, r.docstatus))
 	return out
 
@@ -77,14 +79,15 @@ def keep_pending_only(doc, existing, source_name):
 		for r in frappe.get_all(
 			"Material Request Item",
 			{"name": ["in", list(mr_items)]},
-			["name", "item_code", "stock_qty", "ordered_qty", "received_qty", "stock_uom"],
+			["name", "item_code", "stock_qty", "ordered_qty", "received_qty", "stock_uom", "pieces"],
 		)
 	}
 	# rows of this order that were there before the mapping
-	in_doc = {}
+	in_doc, pieces_in_doc = {}, {}
 	for d in doc.get("items") or []:
 		if d.get("material_request_item") in mr_items and d.name in existing:
 			in_doc[d.material_request_item] = in_doc.get(d.material_request_item, 0) + flt(d.stock_qty)
+			pieces_in_doc[d.material_request_item] = pieces_in_doc.get(d.material_request_item, 0) + cint(d.get("pieces"))
 
 	removed, reduced = [], []
 	for d in new_rows:
@@ -101,6 +104,18 @@ def keep_pending_only(doc, existing, source_name):
 		if left <= 0:
 			removed.append((d, mr, held.get(d.material_request_item)))
 			continue
+		# Pieces too (team feedback 18, 18 Dec: RDMROS26-00003, 350 pcs, 110 on RDPOOS26-00191: the next
+		# order took 350 instead of 240): the Material Request's pieces less those on other orders.
+		if cint(mr.pieces) > 0:
+			pieces_left = max(
+				cint(mr.pieces)
+				- cint(held.get(d.material_request_item, {}).get("pieces"))
+				- cint(pieces_in_doc.get(d.material_request_item)),
+				0,
+			)
+			if cint(d.get("pieces")) > pieces_left:
+				d.pieces = pieces_left
+			pieces_in_doc[d.material_request_item] = cint(pieces_in_doc.get(d.material_request_item)) + cint(d.get("pieces"))
 		if left < mapped:
 			d.stock_qty = left
 			d.qty = flt(left / (flt(d.conversion_factor) or 1), d.precision("qty"))
