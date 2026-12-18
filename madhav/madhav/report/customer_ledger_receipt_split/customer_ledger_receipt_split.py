@@ -1,6 +1,6 @@
 # Copyright (c) 2026, Finbyz pvt. ltd. and contributors
 # For license information, please see license.txt
-"""Customer Ledger (receipt split): a party's ledger with each receipt in its parts (MAD-160).
+"""Customer Ledger Receipt Split: a party's ledger with each receipt in its parts (MAD-160).
 
 Team feedback 18 (18 Dec 2026): "when we have to share statement for reconciliation with other party then
 this entry will be tough to explain" (the General Ledger shows a receipt with TDS and discount as one credit

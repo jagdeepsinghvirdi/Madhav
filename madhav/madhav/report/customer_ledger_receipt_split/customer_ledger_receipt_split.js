@@ -1,7 +1,7 @@
 // Copyright (c) 2026, Finbyz pvt. ltd. and contributors
 // MAD-160 (team feedback 18): the party's ledger with each receipt split into bank, TDS and discount.
 
-frappe.query_reports["Customer Ledger (receipt split)"] = {
+frappe.query_reports["Customer Ledger Receipt Split"] = {
     filters: [
         {
             fieldname: "company", label: __("Company"), fieldtype: "Link", options: "Company", reqd: 1,
@@ -21,7 +21,8 @@ frappe.query_reports["Customer Ledger (receipt split)"] = {
             on_change: () => frappe.query_report.set_filter_value("party", ""),
         },
         {
-            fieldname: "party", label: __("Party"), fieldtype: "Dynamic Link", options: "party_type", reqd: 1,
+            fieldname: "party", label: __("Party"), fieldtype: "Dynamic Link", reqd: 1,
+            get_options: () => frappe.query_report.get_filter_value("party_type") || "Customer",
         },
         {
             fieldname: "account", label: __("Account"), fieldtype: "Link", options: "Account",

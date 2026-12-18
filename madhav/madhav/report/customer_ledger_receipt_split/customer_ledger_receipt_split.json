@@ -14,11 +14,11 @@
  "modified": "2026-12-19 03:00:00.000000",
  "modified_by": "Administrator",
  "module": "Madhav",
- "name": "Customer Ledger (receipt split)",
+ "name": "Customer Ledger Receipt Split",
  "owner": "Administrator",
  "prepared_report": 0,
  "ref_doctype": "GL Entry",
- "report_name": "Customer Ledger (receipt split)",
+ "report_name": "Customer Ledger Receipt Split",
  "report_type": "Script Report",
  "roles": [
   {
