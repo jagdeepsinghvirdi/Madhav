@@ -198,9 +198,13 @@ doc_events = {
             "madhav.doc_events.stock_entry.auto_calculation",
             # MAD-050: Material Issue from For Mill fills free batches, oldest first
             "madhav.madhav.utils.material_issue_batches.fill_material_issue_batches",
+            # MAD-228: addresses of the places of business for the challan / e-Waybill
+            "madhav.madhav.utils.own_transfer.set_transfer_addresses",
         ],
         "on_submit": [
             "madhav.doc_events.stock_entry.after_submit",
+            # MAD-228: reserved stock stays reserved in the target warehouse
+            "madhav.madhav.utils.own_transfer.reserve_moved_stock",
             # MAD-208: a Finish Work Order roll back takes the row off its Work Order
             "madhav.madhav.doctype.finish_work_order.roll_back.after_roll_back_submit",
         ],
@@ -214,18 +218,24 @@ doc_events = {
             "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
             # MAD-219: plates between Unit 3 and Unit 2 move by Material Transfer, not Receipt
             "madhav.doc_events.unit_receipt_guard.refuse_unit_material_receipt",
+            # MAD-228: a Material Transfer stays within one GSTIN (Finance Head may go ahead);
+            # then the reservations of what it moves leave the source warehouse
+            "madhav.madhav.utils.own_transfer.refuse_cross_gstin_transfer",
+            "madhav.madhav.utils.own_transfer.release_reservations_for_transfer",
             # MAD-208: a Finish Work Order's production is taken back only by Roll back rows
             "madhav.madhav.doctype.finish_work_order.roll_back.refuse_manual_disassembly",
         ],
         "validate": "madhav.doc_events.stock_entry.validate",
         "before_cancel": [
             "madhav.doc_events.stock_entry.cancel_linked_psles",
+            "madhav.madhav.utils.own_transfer.take_back_moved_reservations",  # MAD-228
             # MAD-208: a roll back is cancelled only while its raw material is still there
             "madhav.madhav.doctype.finish_work_order.roll_back.before_roll_back_cancel",
         ],
         "on_cancel": [
             "madhav.doc_events.stock_entry.on_cancel",
             "madhav.madhav.utils.repack_batches.restore_reservations_after_repack_cancel",
+            "madhav.madhav.utils.own_transfer.restore_reservations_after_transfer_cancel",  # MAD-228
             # MAD-208: cancelling a roll back puts the reservations and Work Order back
             "madhav.madhav.doctype.finish_work_order.roll_back.after_roll_back_cancel",
         ],
