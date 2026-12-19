@@ -395,12 +395,18 @@ def _detach(sre_name, batch_no, qty, source, target, row):
 
 
 def _set_reservation_warehouse(sre_name, warehouse):
+	old_warehouse, item_code = frappe.db.get_value("Stock Reservation Entry", sre_name, ["warehouse", "item_code"])
 	frappe.db.set_value("Stock Reservation Entry", sre_name, "warehouse", warehouse, update_modified=False)
 	frappe.db.sql(
 		"""update `tabSerial and Batch Entry` set warehouse = %s
 		where parent = %s and parenttype = 'Stock Reservation Entry'""",
 		(warehouse, sre_name),
 	)
+	# The warehouse it leaves no longer holds the reservation: recount its Bin now, before the
+	# stock posts, or ERPNext's reserved-stock check (negative stock is off on live) refuses the
+	# move with "Reserved Stock: … needed" (team / Harsh, 19 Dec).
+	if old_warehouse and old_warehouse != warehouse:
+		_refresh_bin(item_code, old_warehouse)
 
 
 def _refresh_bin(item_code, warehouse):
