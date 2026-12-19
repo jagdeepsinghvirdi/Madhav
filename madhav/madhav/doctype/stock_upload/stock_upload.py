@@ -568,6 +568,9 @@ class StockUpload(Document):
 			})
 			if self.get("cost_center"):
 				item.cost_center = self.cost_center
+			if self.get("difference_account"):
+				# Else ERPNext books a Material Receipt against the company's Stock Adjustment account.
+				item.expense_account = self.difference_account
 			if self.get("branch") and frappe.get_meta("Stock Entry Detail").has_field("branch"):
 				item.branch = self.branch
 			parts[len(se.items)] = (row, kind)
