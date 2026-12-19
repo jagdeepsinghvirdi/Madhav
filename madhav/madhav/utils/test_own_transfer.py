@@ -111,6 +111,9 @@ class TransferCase(FrappeTestCase):
 		_use_this_checkouts_hooks()
 		link_patch.execute()
 		unit_2_patch.execute()
+		# As on live (off since Oct 2026): ERPNext then checks reserved stock when stock leaves a
+		# warehouse. A local copy with it on let the reserved-stock cases pass while live refused them.
+		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", 0)
 
 	def tearDown(self):
 		frappe.db.rollback()
@@ -326,9 +329,10 @@ class TestReservedStockMoves(ReservedCase):
 		self.assertReservation([(G5, 2.0)])
 
 	def test_outside_own_places_nothing_changes(self):
-		# For Mill has no place of business: ERPNext's behaviour as before
-		# (the reservation stays behind; negative stock is allowed on the site).
-		self.move(2, target=FOR_MILL)
+		# For Mill has no place of business: ERPNext's behaviour as before. The reservation does
+		# not follow the stock, so ERPNext refuses to take reserved stock out (negative stock off).
+		with self.assertRaises(frappe.ValidationError):
+			self.move(2, target=FOR_MILL)
 		self.assertReservation([(FG3, 2.0)])
 
 	def test_delivery_note_from_the_godown(self):
