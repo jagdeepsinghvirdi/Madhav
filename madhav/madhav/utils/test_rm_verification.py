@@ -397,10 +397,10 @@ class TestRawMaterialCheckPatch(FrappeTestCase):
 			):
 				p.ensure_verifier()
 			user.add_roles.assert_called_once_with(rv.ROLE)
-		# on as soon as deployed
+		# team, 20 Dec: Verify dropped; the patch no longer switches it on
 		with patch.object(p.frappe.db, "set_single_value") as set_single:
 			p.switch_on()
-		set_single.assert_called_once_with("Buying Settings", rv.ON_FIELD, 1)
+		set_single.assert_not_called()
 		# every field of the patch is in the fixtures
 		import json
 		import os

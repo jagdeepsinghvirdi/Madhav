@@ -92,7 +92,7 @@ CUSTOM_FIELDS = {
 			"fieldname": rv.ON_FIELD,
 			"label": "Raw material check on",
 			"fieldtype": "Check",
-			"default": "1",
+			"default": "0",
 			"insert_after": "madhav_rm_check_section",
 			"description": (
 				"Madhav (MAD-244): a Purchase Receipt or Purchase Invoice with an item of the groups "
@@ -142,8 +142,10 @@ def ensure_default_groups():
 
 
 def switch_on():
-	"""On as soon as deployed (Harsh, 18 Dec): tick "Raw material check on"."""
-	frappe.db.set_single_value(rv.SETTINGS, rv.ON_FIELD, 1)
+	"""Was: on as soon as deployed (Harsh, 18 Dec). Team, 20 Dec: drop the separate Verify step
+	(billets and blooms go through Quality Inspection instead), so the check stays off; see
+	mad244_check_off."""
+	return
 
 
 def ensure_verifier():
