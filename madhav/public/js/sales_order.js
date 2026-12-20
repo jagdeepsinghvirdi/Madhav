@@ -1244,8 +1244,16 @@ frappe.ui.form.on("Sales Order", {
 // lines. Closing a line does what Close does for the order, for that line only: its Work Orders are
 // closed and its reserved stock moves to For Mill (EXTRA); the line gets "Line Closed".
 frappe.ui.form.on("Sales Order", {
-    onload() {
+    // setup, not onload: ERPNext sets its Item formatter in setup, and the grid copies the
+    // docfields before onload, so a later wrap never reaches the rows.
+    setup() {
         madhav_mark_closed_lines_in_grid();
+    },
+    onload(frm) {
+        madhav_mark_closed_lines_in_grid();
+        const df = frappe.meta.get_docfield("Sales Order Item", "item_code", frm.doc.name);
+        const base = (frappe.meta.docfield_map["Sales Order Item"] || {}).item_code;
+        if (df && base && df.formatter !== base.formatter) df.formatter = base.formatter;
     },
     refresh(frm) {
         madhav_show_closed_lines(frm);
