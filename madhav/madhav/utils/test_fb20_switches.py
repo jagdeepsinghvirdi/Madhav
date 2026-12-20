@@ -23,10 +23,11 @@ class TestFb20Switches(FrappeTestCase):
 	def test_verify_off_after_patches(self):
 		with patch.object(p244, "create_custom_fields"), patch.object(p244, "ensure_role"), patch.object(
 			p244, "ensure_verifier"
-		), patch.object(p244, "ensure_default_groups"), patch.object(p244, "ensure_read_access"), patch.object(
+		) as verifier, patch.object(p244, "ensure_default_groups"), patch.object(p244, "ensure_read_access"), patch.object(
 			p244.frappe, "reload_doc"
 		), patch.object(p244.frappe.db, "set_single_value") as set_single:
 			p244.execute()
+		verifier.assert_not_called()
 		for call in set_single.call_args_list:
 			self.assertNotEqual(call.args[1:], (rv.ON_FIELD, 1))
 
@@ -57,7 +58,7 @@ class TestFb20Switches(FrappeTestCase):
 	def test_own_units_switch_on_still_available(self):
 		with patch.object(p229, "set_up") as set_up, patch.object(p229.frappe.db, "set_single_value") as set_single, patch.object(
 			p229.frappe.db, "sql", return_value=[]
-		), patch.object(p229.frappe.db, "commit"), patch.object(p229.frappe.db, "exists", return_value=True):
+		), patch.object(p229.frappe.db, "commit"), patch.object(p229.frappe.db, "exists", return_value=True), patch.object(p229.frappe, "clear_cache"):
 			p229.switch_on("2027-01-01")
 		set_up.assert_called_once_with(p229.COMPANY)
 		set_single.assert_called_once_with("Accounts Settings", p229.DATE_FIELD, "2027-01-01")
