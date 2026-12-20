@@ -402,8 +402,8 @@ doc_events = {
             "madhav.doc_events.payment_entry.validate_cash_limit",
             # MAD-160 / MAD-217: a receipt whose Paid Amount includes the deductions.
             "madhav.doc_events.payment_entry.refuse_deductions_left_unallocated",
-            # MAD-160 / MAD-217 (17 Dec): the receipt's split (bank, TDS, discount) in its remarks.
-            "madhav.doc_events.payment_entry.set_receipt_split_remark",
+            # MAD-160 / MAD-217: set_receipt_split_remark (the split in the receipt's remarks) is not hooked:
+            # the team found the remarks option not workable (18 Dec); the Customer Ledger Receipt Split report replaces it.
         ],
         "on_submit": [
             "madhav.doc_events.payment_entry.validate_cash_limit",

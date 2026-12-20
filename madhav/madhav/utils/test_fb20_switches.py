@@ -62,3 +62,12 @@ class TestFb20Switches(FrappeTestCase):
 			p229.switch_on("2027-01-01")
 		set_up.assert_called_once_with(p229.COMPANY)
 		set_single.assert_called_once_with("Accounts Settings", p229.DATE_FIELD, "2027-01-01")
+
+
+class TestReceiptRemarkNotHooked(FrappeTestCase):
+	def test_receipt_split_remark_not_hooked(self):
+		from madhav import hooks
+
+		events = hooks.doc_events.get("Payment Entry", {})
+		hooked = [m for v in events.values() for m in (v if isinstance(v, list) else [v])]
+		self.assertNotIn("madhav.doc_events.payment_entry.set_receipt_split_remark", hooked)
