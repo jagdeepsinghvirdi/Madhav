@@ -55,9 +55,10 @@ doctype_js = {
     "Quality Inspection": "public/js/quality_inspection.js",
     "Delivery Note": "public/js/delivery_note.js",
     "Purchase Order": "public/js/purchase_order.js",
-    "Purchase Invoice": "public/js/purchase_invoice.js",
+    # MAD-244: raw-material check (Verify button) on both
+    "Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/rm_verification.js"],
     "Journal Entry": "public/js/journal_entry.js",
-    "Purchase Receipt": "public/js/purchase_receipt.js",
+    "Purchase Receipt": ["public/js/purchase_receipt.js", "public/js/rm_verification.js"],
     "Stock Reservation Entry": "public/js/stock_reservation_entry.js",
     "Payment Entry": "public/js/payment_entry.js",
     # Team item 8 (16 Dec 2026): Status > Hold / Close / Re-open
@@ -205,6 +206,8 @@ doc_events = {
             "madhav.doc_events.stock_entry.after_submit",
             # MAD-228: reserved stock stays reserved in the target warehouse
             "madhav.madhav.utils.own_transfer.reserve_moved_stock",
+            # MAD-234: the Repack's new batch is reserved for the order line chosen
+            "madhav.madhav.utils.repack_reserve.reserve_repack_rows",
             # MAD-208: a Finish Work Order roll back takes the row off its Work Order
             "madhav.madhav.doctype.finish_work_order.roll_back.after_roll_back_submit",
         ],
@@ -225,10 +228,16 @@ doc_events = {
             # MAD-208: a Finish Work Order's production is taken back only by Roll back rows
             "madhav.madhav.doctype.finish_work_order.roll_back.refuse_manual_disassembly",
         ],
-        "validate": "madhav.doc_events.stock_entry.validate",
+        "validate": [
+            "madhav.doc_events.stock_entry.validate",
+            # MAD-234: a Repack's finished row may be reserved for an order line
+            "madhav.madhav.utils.repack_reserve.validate_repack_reservations",
+        ],
         "before_cancel": [
             "madhav.doc_events.stock_entry.cancel_linked_psles",
             "madhav.madhav.utils.own_transfer.take_back_moved_reservations",  # MAD-228
+            # MAD-234: the Repack's reservations go before its stock does
+            "madhav.madhav.utils.repack_reserve.release_repack_reservations",
             # MAD-208: a roll back is cancelled only while its raw material is still there
             "madhav.madhav.doctype.finish_work_order.roll_back.before_roll_back_cancel",
         ],
@@ -241,11 +250,16 @@ doc_events = {
         ],
     },
     "Purchase Invoice": {
+    # MAD-229: from an own unit, from the start date: an internal transfer, not a purchase.
+    "before_validate": "madhav.madhav.utils.own_units.set_internal_transfer",
     "before_save": [
         # "madhav.doc_events.purchase_invoice.validate_limit_on_saved_before_submit",
         # "madhav.madhav.override.purchase_invoice.before_save",
         "madhav.doc_events.purchase_invoice.validate_pr_rejected_qty_has_return",
     ],
+    # MAD-244: raw-material rows checked (Verify) before Submit, also a workflow Approve
+    "validate": "madhav.madhav.utils.rm_verification.validate",
+    "before_submit": "madhav.madhav.utils.rm_verification.before_submit",
     "on_submit": "madhav.doc_events.purchase_invoice.on_submit",
 },
     "Purchase Receipt": {
@@ -256,13 +270,19 @@ doc_events = {
             "madhav.doc_events.purchase_receipt.validate_limit_on_save",
         ],  
         "before_validate": [
+            # MAD-229: from an own unit, from the start date: an internal transfer, not a purchase.
+            "madhav.madhav.utils.own_units.set_internal_transfer",
             "madhav.doc_events.purchase_receipt.auto_calculation",
             "madhav.doc_events.purchase_receipt.prevent_edit_after_quality_inspection"
             ],
-        "validate":[ "madhav.doc_events.purchase_receipt.create_qi","madhav.doc_events.purchase_receipt.validate"],
+        "validate":[ "madhav.doc_events.purchase_receipt.create_qi","madhav.doc_events.purchase_receipt.validate",
+            # MAD-244: raw-material check needed / cleared when the rows change
+            "madhav.madhav.utils.rm_verification.validate"],
         "before_submit": [
+            # MAD-244: raw-material rows checked (Verify) before Submit
+            "madhav.madhav.utils.rm_verification.before_submit",
             "madhav.doc_events.purchase_receipt.validation_section_weight",
-            "madhav.doc_events.purchase_receipt.ensure_quality_inspections_submitted"
+            "madhav.doc_events.purchase_receipt.ensure_quality_inspections_submitted",
         ],
         "on_submit": ["madhav.doc_events.purchase_receipt.after_submit",
                     #   "madhav.doc_events.purchase_receipt.create_stock_reservation"
@@ -300,6 +320,8 @@ doc_events = {
         "on_update_after_submit":"madhav.madhav.utils.order_reference_sync.on_update_after_submit",
     },
     "Stock Reservation Entry": {
+        # MAD-246: no new reservation for an order line closed by Close Lines.
+        "validate": "madhav.madhav.utils.close_lines.refuse_reservation_for_closed_line",
         "on_submit": "madhav.doc_events.stock_reservation_entry.on_submit",
         "on_update": "madhav.doc_events.stock_reservation_entry.on_update",
         "before_update_after_submit": "madhav.doc_events.stock_reservation_entry.before_update_after_submit",
@@ -309,6 +331,8 @@ doc_events = {
     "Sales Invoice": {
         # A partial return with Update Stock takes back its share of the pieces (team feedback 7, Q6)
         "before_validate": [
+            # MAD-229: to an own unit, from the start date: an internal transfer, not a sale.
+            "madhav.madhav.utils.own_units.set_internal_transfer",
             "madhav.madhav.override.sales_return.scale_invoice_return_pieces",
             # Team answer D2 (sheet 8, 5 Dec): scrap invoices take the scrap out of stock.
             "madhav.doc_events.sales_invoice.scrap_takes_stock",
@@ -325,7 +349,11 @@ doc_events = {
     },
     "Delivery Note": {
         "before_insert":"madhav.doc_events.delivery_note.before_insert",
-        "before_validate":"madhav.doc_events.delivery_note.before_validate",
+        "before_validate": [
+            "madhav.doc_events.delivery_note.before_validate",
+            # MAD-229: to an own unit, from the start date: an internal transfer, not a sale.
+            "madhav.madhav.utils.own_units.set_internal_transfer",
+        ],
         "on_submit": [
             "madhav.doc_events.delivery_note.on_submit",
             # MAD-143: a delivery that completes the order closes its open Work Orders.
@@ -339,6 +367,8 @@ doc_events = {
             "madhav.madhav.utils.qc_line.validate_delivery_not_under_inspection",
             # MAD-134: nor of stock held in QC for another order line.
             "madhav.madhav.utils.qc_line.validate_held_stock_not_taken",
+            # MAD-246: nor for an order line closed by Close Lines.
+            "madhav.madhav.utils.close_lines.refuse_delivery_of_closed_lines",
         ],
         "before_submit":"madhav.doc_events.delivery_note.before_submit",
         "before_cancel": "madhav.doc_events.delivery_note.before_cancel",
@@ -372,6 +402,8 @@ doc_events = {
             "madhav.doc_events.payment_entry.validate_cash_limit",
             # MAD-160 / MAD-217: a receipt whose Paid Amount includes the deductions.
             "madhav.doc_events.payment_entry.refuse_deductions_left_unallocated",
+            # MAD-160 / MAD-217: set_receipt_split_remark (the split in the receipt's remarks) is not hooked:
+            # the team found the remarks option not workable (18 Dec); the Customer Ledger Receipt Split report replaces it.
         ],
         "on_submit": [
             "madhav.doc_events.payment_entry.validate_cash_limit",
@@ -434,6 +466,8 @@ before_job = ["madhav.monkey_patches.apply"]
 # ------------------------------
 #
 override_whitelisted_methods = {
+    # MAD-229: Sales Invoice > Create > Internal Purchase Invoice between our own units
+    "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_inter_company_purchase_invoice": "madhav.madhav.utils.own_units.make_inter_company_purchase_invoice",
     "erpnext.manufacturing.doctype.work_order.work_order.make_stock_entry": "madhav.madhav.override.work_order.make_stock_entry",
     "erpnext.stock.doctype.purchase_receipt.purchase_receipt.make_purchase_invoice": "madhav.madhav.override.purchase_invoice.custom_make_purchase_invoice",
     "erpnext.manufacturing.doctype.production_plan.production_plan.get_open_sales_orders":"madhav.madhav.override.production_plan.get_open_sales_orders",
@@ -445,6 +479,10 @@ override_whitelisted_methods = {
     # Sales Order Close tried again after a deadlock (8 Dec 2026 bulk closes)
     "erpnext.selling.doctype.sales_order.sales_order.update_status": "madhav.madhav.utils.close_sales_order.update_status",
     "erpnext.selling.doctype.sales_order.sales_order.close_or_unclose_sales_orders": "madhav.madhav.utils.close_sales_order.close_or_unclose_sales_orders",
+    # MAD-243 (17 Dec 2026): a Purchase Order from a Material Request takes only the qty not on
+    # another order (drafts included)
+    "erpnext.stock.doctype.material_request.material_request.make_purchase_order": "madhav.madhav.override.material_request.make_purchase_order",
+    "erpnext.stock.doctype.material_request.material_request.make_purchase_order_based_on_supplier": "madhav.madhav.override.material_request.make_purchase_order_based_on_supplier",
 }
 
 # after_migrate = [

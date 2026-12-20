@@ -229,6 +229,8 @@ class PoSheetBulk:
 		line_qc = frappe.db.has_column("Sales Order Item", "quality_required")
 		if line_qc:
 			line_fields.append("quality_required")
+		if frappe.db.has_column("Sales Order Item", "madhav_line_closed"):  # MAD-246
+			line_fields.append("madhav_line_closed")
 		header_qc = {} if line_qc else {so.name: so.get("quality_required") for so in sales_orders}
 		for r in _get_all(
 			"Sales Order Item", "parent", so_names, item_filters, line_fields,

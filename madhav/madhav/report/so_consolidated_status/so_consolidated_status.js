@@ -62,6 +62,13 @@ frappe.query_reports["SO Consolidated Status"] = {
             description: __("Complete: nothing left to dispatch on any line, or the order is Completed / Closed"),
         },
         {
+            // MAD-245 (team feedback 18): one line per party, no order or item lines.
+            fieldname: "summarize_party_wise",
+            label: __("Summarize Party-Wise"),
+            fieldtype: "Check",
+            default: 0,
+        },
+        {
             fieldname: "sort_by",
             label: __("Sort By"),
             fieldtype: "Select",

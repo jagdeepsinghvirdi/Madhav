@@ -20,6 +20,17 @@ frappe.ui.form.on("Purchase Order", {
         update_taxes_fields(frm);
     },
     refresh: function (frm) {
+    // MAD-243: what Create > Purchase Order left out of the Material Request
+    // (the message dialog is closed when the new order opens).
+    const mr_note = frm.is_new() && frm.doc.__onload && frm.doc.__onload.madhav_mr_note;
+    if (mr_note) {
+        // A refused Save refreshes the form without clearing its notes: show the note once.
+        const flat = (s) => String(s || "").replace(/\s+/g, "");
+        const text = flat($("<div>").html(mr_note).text());
+        const shown = $(frm.wrapper).find(".form-message").toArray()
+            .some((el) => flat(el.textContent).includes(text));
+        if (!shown) frm.set_intro(mr_note, "blue");
+    }
     if (frm.doc.docstatus === 0) {
         frm.add_custom_button(__('Blanket Order'), function () {
             erpnext.utils.map_current_doc({

@@ -1239,3 +1239,97 @@ frappe.ui.form.on("Sales Order", {
         });
     },
 });
+
+// MAD-246 (team feedback 18, Harsh 19 Dec "go with the line closed tick"): close or re-open single
+// lines. Closing a line does what Close does for the order, for that line only: its Work Orders are
+// closed and its reserved stock moves to For Mill (EXTRA); the line gets "Line Closed".
+frappe.ui.form.on("Sales Order", {
+    refresh(frm) {
+        if (frm.doc.docstatus !== 1 || ["Closed", "Completed", "On Hold"].includes(frm.doc.status)) return;
+        frm.add_custom_button(__("Close Lines"), () => madhav_close_lines_dialog(frm), __("Status"));
+        if ((frm.doc.items || []).some((d) => cint(d.madhav_line_closed))) {
+            frm.add_custom_button(__("Re-open Lines"), () => madhav_reopen_lines_dialog(frm), __("Status"));
+        }
+    },
+});
+
+function madhav_line_label(r) {
+    const len = flt(r.length) ? ` · ${r.length} m` : "";
+    return `#${r.idx} ${frappe.utils.escape_html(r.item_code)} ${frappe.utils.escape_html(r.item_name || "")}${len}`
+        + ` · ${format_number(r.qty, null, 3)} t, ${format_number(r.delivered_qty, null, 3)} t delivered`;
+}
+
+function madhav_close_lines_dialog(frm) {
+    frappe.call({
+        method: "madhav.madhav.utils.close_lines.get_close_lines_plan",
+        args: { sales_order: frm.doc.name },
+        freeze: true,
+    }).then((r) => {
+        const rows = r.message || [];
+        const html = rows.map((x) => {
+            const box = x.allowed
+                ? `<input type="checkbox" class="madhav-close-line" data-row="${x.row}">`
+                : `<input type="checkbox" disabled>`;
+            const effects = x.allowed
+                ? `<ul style="margin:2px 0 8px 22px">${x.effects.map((e) => `<li>${frappe.utils.escape_html(e)}</li>`).join("")}</ul>`
+                : `<div class="text-muted" style="margin:0 0 8px 22px">${frappe.utils.escape_html(x.why)}</div>`;
+            return `<label style="display:block;font-weight:600">${box} ${madhav_line_label(x)}</label>${effects}`;
+        }).join("");
+        const d = new frappe.ui.Dialog({
+            title: __("Close lines of {0}", [frm.doc.name]),
+            size: "large",
+            fields: [{
+                fieldtype: "HTML", fieldname: "lines",
+                options: `<p>${__("Tick the lines to close. For each: its open Work Orders are closed and its reserved stock that is not delivered moves to For Mill (EXTRA), as Close does for the whole order. Reports and planning then leave the line out.")}</p>${html}`,
+            }],
+            primary_action_label: __("Close Lines"),
+            primary_action() {
+                const picked = Array.from(d.$wrapper.find(".madhav-close-line:checked")).map((el) => el.dataset.row);
+                if (!picked.length) {
+                    frappe.msgprint(__("Tick the lines to close."));
+                    return;
+                }
+                frappe.confirm(__("Close {0} line(s) of {1}?", [picked.length, frm.doc.name]), () => {
+                    frappe.call({
+                        method: "madhav.madhav.utils.close_lines.close_lines",
+                        args: { sales_order: frm.doc.name, rows: picked },
+                        freeze: true,
+                        freeze_message: __("Closing lines…"),
+                    }).then(() => {
+                        d.hide();
+                        frm.reload_doc();
+                    });
+                });
+            },
+        });
+        d.show();
+    });
+}
+
+function madhav_reopen_lines_dialog(frm) {
+    const closed = (frm.doc.items || []).filter((x) => cint(x.madhav_line_closed));
+    const d = new frappe.ui.Dialog({
+        title: __("Re-open lines of {0}", [frm.doc.name]),
+        fields: [{
+            fieldtype: "HTML", fieldname: "lines",
+            options: `<p>${__("Nothing comes back reserved and closed Work Orders stay closed; plan or reserve the line again if needed.")}</p>`
+                + closed.map((x) => `<label style="display:block"><input type="checkbox" class="madhav-reopen-line" data-row="${x.name}"> `
+                    + madhav_line_label({ idx: x.idx, item_code: x.item_code, item_name: x.item_name, length: x.length_size,
+                        qty: x.qty, delivered_qty: x.delivered_qty }) + `</label>`).join(""),
+        }],
+        primary_action_label: __("Re-open"),
+        primary_action() {
+            const picked = Array.from(d.$wrapper.find(".madhav-reopen-line:checked")).map((el) => el.dataset.row);
+            if (!picked.length) return;
+            frappe.call({
+                method: "madhav.madhav.utils.close_lines.reopen_lines",
+                args: { sales_order: frm.doc.name, rows: picked },
+                freeze: true,
+            }).then(() => {
+                d.hide();
+                frm.reload_doc();
+            });
+        },
+    });
+    d.show();
+}

@@ -32,7 +32,7 @@
  ],
  "fields": [
   {"fieldname": "release_date", "fieldtype": "Datetime", "in_list_view": 1, "label": "Released On", "read_only": 1},
-  {"fieldname": "reason", "fieldtype": "Select", "in_list_view": 1, "in_standard_filter": 1, "label": "Reason", "options": "All bars delivered\nOrder closed\nPlanned after the note\nCleanup", "read_only": 1},
+  {"fieldname": "reason", "fieldtype": "Select", "in_list_view": 1, "in_standard_filter": 1, "label": "Reason", "options": "All bars delivered\nOrder closed\nLine closed\nPlanned after the note\nCleanup", "read_only": 1},
   {"default": "Released", "fieldname": "status", "fieldtype": "Select", "in_list_view": 1, "in_standard_filter": 1, "label": "Status", "options": "Released\nRestored", "read_only": 1},
   {"fieldname": "column_break_src", "fieldtype": "Column Break"},
   {"fieldname": "source_doctype", "fieldtype": "Link", "label": "Source Type", "options": "DocType", "read_only": 1},
@@ -57,7 +57,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-05 12:00:00.000000",
+ "modified": "2026-12-19 04:00:00.000000",
  "modified_by": "Administrator",
  "module": "Madhav",
  "name": "Reservation Release Log",

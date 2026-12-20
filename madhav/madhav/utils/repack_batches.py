@@ -202,6 +202,7 @@ def suggest_repack_batches(item_code, warehouse, pieces=0, qty=0, length=None):
 			}
 			for a in allocations
 		],
+		"stock_uom": frappe.db.get_value("Item", item_code, "stock_uom"),
 		"short_pieces": cint(short_pieces),
 		"short_qty": flt(short_qty, 3),
 		"free_pieces": sum(cint(p["pieces"]) for p in pool),

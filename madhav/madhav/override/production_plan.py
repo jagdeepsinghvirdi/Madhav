@@ -616,6 +616,12 @@ class CustomProductionPlan(ERPNextProductionPlan):
 			)
 		)
 
+		# MAD-246: a closed line needs no more production.
+		from madhav.madhav.utils.close_lines import FIELD as LINE_CLOSED, has_field as line_closed_field
+
+		if line_closed_field():
+			items_query = items_query.where(so_item[LINE_CLOSED] == 0)
+
 		if self.item_name:
 			items_query = items_query.where(
 				so_item.item_name.like(f"%{self.item_name}%")
