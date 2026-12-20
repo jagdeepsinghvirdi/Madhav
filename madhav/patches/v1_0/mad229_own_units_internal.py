@@ -62,7 +62,15 @@ REPACK_CONDITION = "eval:doc.internal_supplier && doc.represents_company != doc.
 
 
 def execute():
+	"""Only adds the date field (empty = off). Harsh, 20 Dec: the set-up waits for the team's CA,
+	the start date and the item codes, so a deploy must not switch it on. When they agree, run
+	``switch_on()`` from the bench console (bench --site <site> execute
+	madhav.patches.v1_0.mad229_own_units_internal.switch_on)."""
 	add_date_field()
+
+
+def switch_on(start_date=None):
+	"""The full MAD-229 set-up (as this patch did on demo on 18 Dec)."""
 	if not frappe.db.exists("Company", COMPANY):
 		return
 	set_up(COMPANY)
@@ -71,7 +79,8 @@ def execute():
 		"select value from `tabSingles` where doctype = 'Accounts Settings' and field = %s and ifnull(value, '') != ''",
 		DATE_FIELD,
 	):
-		frappe.db.set_single_value("Accounts Settings", DATE_FIELD, nowdate())
+		frappe.db.set_single_value("Accounts Settings", DATE_FIELD, start_date or nowdate())
+	frappe.db.commit()
 
 
 def add_date_field():
