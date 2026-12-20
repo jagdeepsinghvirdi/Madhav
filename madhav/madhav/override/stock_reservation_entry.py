@@ -5,7 +5,22 @@ from frappe.utils import cint, flt
 from erpnext.stock.utils import get_stock_balance
 from madhav.madhav.utils.stock_piece_utils import cap_resolved_pieces_for_batch
 
+# A reservation made by a Stock Upload is linked from its Stock Upload Item row. Without this, every
+# cancel of such a reservation (a Deliver-as-Qty Delivery Note over the reserved weight, Close / Close
+# Lines moving reserved stock to For Mill, Party Transfer, QC) fails with "Cannot delete or cancel
+# because Stock Reservation Entry ... is linked with Stock Upload" (21 Dec 2026: the stock count
+# cut-over made 268 such reservations on live). The upload only records which reservation it made.
+UPLOAD_LINKS = ("Stock Upload", "Stock Upload Item")
+
+
 class StockReservationEntry(_StockReservationEntry):
+    def before_cancel(self):
+        parent = getattr(super(), "before_cancel", None)
+        if parent:
+            parent()
+        ignore = list(self.get("ignore_linked_doctypes") or [])
+        self.ignore_linked_doctypes = ignore + [d for d in UPLOAD_LINKS if d not in ignore]
+
     def update_status(self, status: str | None = None, update_modified: bool = True) -> None:
             """Updates status based on Voucher Qty, Reserved Qty and Delivered Qty."""
             over_reservation_allowance = flt(
