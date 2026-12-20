@@ -160,5 +160,6 @@ def execute():
 	ensure_role()
 	ensure_read_access()
 	ensure_default_groups()
-	ensure_verifier()
+	# team, 20 Dec: Verify dropped, so Tilak ji is not given the verifier role (and its read
+	# access to invoices) on deploy; ensure_verifier() stays for when the check is switched on.
 	switch_on()
