@@ -179,7 +179,7 @@ class TestCloseLine(FrappeTestCase):
 
 def plan_with_rows(n):
 	"""A submitted plan with ``n`` rows, each for its own Sales Order line and with a submitted Work Order,
-	and no draft or sub-assembly Work Order."""
+	no draft or sub-assembly Work Order, and no line already closed (the tests close lines themselves)."""
 	r = frappe.db.sql(
 		"""select pp.name from `tabProduction Plan` pp where pp.docstatus = 1
 		and (select count(*) from `tabProduction Plan Item` i where i.parent = pp.name) = %(n)s
@@ -189,6 +189,8 @@ def plan_with_rows(n):
 			select 1 from `tabWork Order` wo where wo.production_plan_item = i.name and wo.docstatus = 1))
 		and not exists (select 1 from `tabWork Order` wo where wo.production_plan = pp.name
 			and (wo.docstatus = 0 or ifnull(wo.production_plan_sub_assembly_item, '') != ''))
+		and not exists (select 1 from `tabProduction Plan Item` i join `tabSales Order Item` soi
+			on soi.name = i.sales_order_item where i.parent = pp.name and ifnull(soi.madhav_line_closed, 0) = 1)
 		order by pp.creation desc limit 1""",
 		{"n": n},
 	)
