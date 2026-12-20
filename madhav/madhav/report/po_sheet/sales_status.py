@@ -60,13 +60,24 @@ def filter_orders(orders, order_status):
     return orders
 
 
+def line_total_figure(row, field):
+    """A line's figure as a total over several lines takes it: never below 0.
+
+    One over-dispatched line (more sent than ordered, or than was ready) must
+    not reduce what the other lines still have pending or ready (MAD-245, team
+    feedback 20, 20 Dec 2026). Pending Sales Order Sheet has always summed
+    SO Balance Qty this way.
+    """
+    return max(0, flt(row.get(field)))
+
+
 def pending_orders(lines):
     """Pending Sales Order Sheet: one row per order with weight still to dispatch."""
     orders = OrderedDict()
     for r in lines:
         if po_sheet.line_is_complete(r):
             continue
-        balance = max(0, flt(r.get("balance_weight")))
+        balance = line_total_figure(r, "balance_weight")
         if balance <= 0.0005:
             continue
         o = orders.get(r.get("sales_order"))
