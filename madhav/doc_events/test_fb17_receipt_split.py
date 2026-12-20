@@ -135,11 +135,12 @@ class TestSplitLine(FrappeTestCase):
 		self.assertNotIn(DISCOUNT, line)
 		self.assertIn(f"customer credited {INR(2475000)}", line)
 
-	def test_hook_is_registered_on_validate(self):
+	def test_hook_is_not_registered(self):
+		# Release r12 (21 Dec): the team found the remarks option not workable (18 Dec); not hooked.
 		import madhav.hooks
 
 		hooks = madhav.hooks.doc_events["Payment Entry"]["validate"]
-		self.assertIn("madhav.doc_events.payment_entry.set_receipt_split_remark", hooks)
+		self.assertNotIn("madhav.doc_events.payment_entry.set_receipt_split_remark", hooks)
 
 
 def _outstanding_invoice():
@@ -158,6 +159,10 @@ class TestOnLocalData(FrappeTestCase):
 	and read back from the GL and from the General Ledger report; rolled back."""
 
 	def setUp(self):
+		import madhav.hooks
+
+		if "madhav.doc_events.payment_entry.set_receipt_split_remark" not in madhav.hooks.doc_events["Payment Entry"]["validate"]:
+			self.skipTest("the receipt remarks split is not hooked (release r12)")
 		for name in (BANK, TDS, DISCOUNT):
 			if not frappe.db.exists("Account", name):
 				self.skipTest(f"{name} not on this site")
