@@ -82,3 +82,10 @@ class TestSwitchOnByHand(FrappeTestCase):
 		with patch.object(p229, "switch_on") as on:
 			own_units.switch_on_internal_units("2026-12-21")
 		on.assert_called_once_with("2026-12-21")
+class TestReceiptRemarkNotHooked(FrappeTestCase):
+	def test_receipt_split_remark_not_hooked(self):
+		from madhav import hooks
+
+		events = hooks.doc_events.get("Payment Entry", {})
+		hooked = [m for v in events.values() for m in (v if isinstance(v, list) else [v])]
+		self.assertNotIn("madhav.doc_events.payment_entry.set_receipt_split_remark", hooked)
