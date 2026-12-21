@@ -63,6 +63,8 @@ doctype_js = {
     "Payment Entry": "public/js/payment_entry.js",
     # Team item 8 (16 Dec 2026): Status > Hold / Close / Re-open
     "Blanket Order": "public/js/blanket_order.js",
+    # MAD-244 (team, 21 Dec): Inspection Required before Purchase is with the admin
+    "Item": "public/js/item.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
@@ -392,6 +394,10 @@ doc_events = {
         "madhav.doc_events.production_plan.revert_so_pieces",
         
     ],
+    },
+    "Item": {
+        # MAD-244 (team, 21 Dec): only a System Manager changes Inspection Required before Purchase.
+        "validate": "madhav.doc_events.item.lock_inspection_required",
     },
     "Customer": {
         # Audit 12 Dec (gap 9): no second active customer with the same GSTIN.
