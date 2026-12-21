@@ -191,6 +191,16 @@ class TestForMillReserve(ForMillCase):
 		change = res.changes[0]
 		self.assertEqual((change.pieces_before, change.pieces_after, change.longer), (before_pieces, before_pieces - pieces, 1))
 
+	def test_bars_stay_in_for_mill(self):
+		# MAD-255 moves the tool's For Mill stock to Finished Goods RD; the
+		# plan's longer bars are to be cut down and stay in For Mill.
+		res = self.reserve(1)
+		sres = [s for s in reservations(self.line.name) if s.from_voucher_no == res.tools[0]]
+		self.assertEqual([s.warehouse for s in sres], [fm.for_mill_warehouse(COMPANY)])
+		self.assertFalse(
+			frappe.get_all("Stock Entry", filters={"qc_for_doctype": "Batch Wise Reservation Tool", "qc_for_name": res.tools[0]})
+		)
+
 	def test_nothing_without_a_tick(self):
 		with self.assertRaises(frappe.ValidationError):
 			fm.reserve_for_mill_stock(self.pp.name, [])
