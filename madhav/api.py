@@ -1182,6 +1182,7 @@ def populate_pending_work_orders(filters=None):
             wo.qty,
             wo.sales_order,
             wo.produced_qty,
+            wo.company,
             so.deliver_as_qty,
             i.weight_per_meter
 
@@ -1201,7 +1202,11 @@ def populate_pending_work_orders(filters=None):
         ORDER BY wo.item_name, wo.customer_name , wo.length ASC
     """
 
-    return frappe.db.sql(query, values=values, as_dict=True)
+    rows = frappe.db.sql(query, values=values, as_dict=True)
+    # MAD-254: the extra-production customer's rows show For Mill (EXTRA), no QC.
+    from madhav.madhav.utils.extra_production import mark_fetched_rows
+
+    return mark_fetched_rows(rows, filters.get("company"))
     
 
 @frappe.whitelist()
