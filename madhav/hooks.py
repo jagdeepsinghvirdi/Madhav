@@ -279,13 +279,18 @@ doc_events = {
             ],
         "validate":[ "madhav.doc_events.purchase_receipt.create_qi","madhav.doc_events.purchase_receipt.validate",
             # MAD-244: raw-material check needed / cleared when the rows change
-            "madhav.madhav.utils.rm_verification.validate"],
+            "madhav.madhav.utils.rm_verification.validate",
+            # MAD-256: rows from a Material Request for an order line: QC line to Quality
+            # Inspection RD, other lines to the line's warehouse, extra rows to For Mill (EXTRA)
+            "madhav.madhav.utils.mr_receipt.route_rows"],
         "before_submit": [
             # MAD-244: raw-material rows checked (Verify) before Submit
             "madhav.madhav.utils.rm_verification.before_submit",
             "madhav.doc_events.purchase_receipt.validation_section_weight",
             "madhav.doc_events.purchase_receipt.ensure_quality_inspections_submitted",
         ],
+        # MAD-256: the reservations the receipt made go before its stock does
+        "before_cancel": "madhav.madhav.utils.mr_receipt.cancel_receipt_reservations",
         "on_submit": ["madhav.doc_events.purchase_receipt.after_submit",
                     #   "madhav.doc_events.purchase_receipt.create_stock_reservation"
                     #    "madhav.doc_events.purchase_receipt.round_off_stock_qty"
