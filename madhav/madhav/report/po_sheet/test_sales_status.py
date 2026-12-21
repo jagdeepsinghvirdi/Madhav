@@ -82,15 +82,32 @@ class TestPoSheetLines(FrappeTestCase):
 
 class TestConsolidated(FrappeTestCase):
 	def test_one_row_per_order_with_team_formula(self):
-		rows = [line(), line(total_weight=5, ready_weight=5, dispatch_weight=5, balance_weight=0, balance_pcs=0),
-			line(sales_order="SO-2", po_no="PO-2", so_status="Closed")]
+		rows = [line(rfd=2.0), line(total_weight=5, ready_weight=5, rfd=0, dispatch_weight=5, balance_weight=0,
+			balance_pcs=0), line(sales_order="SO-2", po_no="PO-2", so_status="Closed")]
 		out = sales_status.consolidate_by_order(rows)
 		self.assertEqual([o.sales_order for o in out], ["SO-1", "SO-2"])
-		self.assertEqual((out[0].order_qty, out[0].ready_qty, out[0].dispatch_qty, out[0].balance_qty), (15, 11, 9, 6))
+		# MAD-245 (21 Dec 2026): RFD QTY is the PO Sheet's RFD Qty (2 + 0), not its Ready Qty (6 + 5).
+		self.assertEqual((out[0].order_qty, out[0].ready_qty, out[0].dispatch_qty, out[0].balance_qty), (15, 2, 9, 6))
 		self.assertFalse(out[0].complete)  # one line still open
 		self.assertTrue(out[1].complete)
 		self.assertEqual([o.sales_order for o in sales_status.filter_orders(out, "Incomplete")], ["SO-1"])
 		self.assertEqual([o.sales_order for o in sales_status.filter_orders(out, "Complete")], ["SO-2"])
+
+
+	def test_balance_is_the_po_sheets_line_balance_from_0_up(self):
+		# MAD-245 (21 Dec 2026), as the party summary: the sum of the lines' SO Balance Qty, not Order - Dispatch.
+		rows = [
+			# all 20 pieces sent, 0.009 t of weight left over: the PO Sheet settles it to 0 by pieces
+			line(total_weight=10, dispatch_weight=9.991, balance_weight=0, balance_pcs=0, rfd=0),
+			# over-dispatched line: -0.5 t on the PO Sheet, which must not reduce the other line
+			line(total_weight=5, dispatch_weight=5.5, balance_weight=-0.5, balance_pcs=-1, rfd=-5.5),
+			line(total_weight=8, dispatch_weight=2, balance_weight=6, balance_pcs=12, rfd=1.5),
+		]
+		o = sales_status.consolidate_by_order(rows)[0]
+		self.assertAlmostEqual(o.order_qty, 23, 6)
+		self.assertAlmostEqual(o.dispatch_qty, 17.491, 6)
+		self.assertAlmostEqual(o.balance_qty, 6, 6)  # was 23 - 17.491 = 5.509
+		self.assertAlmostEqual(o.ready_qty, 1.5, 6)  # the -5.5 RFD of the over-dispatched line counts as 0
 
 
 class TestPendingOrders(FrappeTestCase):
