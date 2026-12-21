@@ -334,8 +334,14 @@ class TestToolOnQcLine(QcCase):
 		# The order header has QC; this line does not.
 		frappe.db.set_value("Sales Order Item", self.line.line, "quality_required", 0)
 		t = self.reserve()
-		self.assertEqual([s.warehouse for s in open_sres(from_voucher_no=t.name)], [self.wh])
-		self.assertFalse(qc_line.qc_moves_of(t.doctype, t.name))
+		# MAD-255: from For Mill (EXTRA) it is moved to Finished Goods RD and
+		# reserved there; from any other warehouse it is reserved in place.
+		for_mill = self.wh == "For Mill (EXTRA) - MUPL"
+		expected = "Finished Goods RD - MUPL" if for_mill else self.wh
+		self.assertEqual([s.warehouse for s in open_sres(from_voucher_no=t.name)], [expected])
+		moves = qc_line.qc_moves_of(t.doctype, t.name)
+		self.assertEqual(len(moves), 1 if for_mill else 0)
+		self.assertFalse(qc_line.pending_holds(stock_entries=moves, include_closed=True) if moves else [])
 		row = po_line(self.line.so, self.line.line)
 		self.assertEqual(row["pending_clr"], 0)
 

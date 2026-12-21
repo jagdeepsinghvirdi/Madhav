@@ -197,6 +197,19 @@ def move_to_qc(company, rows, qc_for_doctype, qc_for_name, qc_for_detail=None, p
 	rows: dicts with item_code, batch_no, qty, pieces, length, section_weight,
 	s_warehouse, t_warehouse.
 	"""
+	return make_transfer(
+		company, rows, qc_for_doctype, qc_for_name, qc_for_detail,
+		remarks=_("To Quality Inspection for {0} {1}").format(qc_for_doctype, qc_for_name),
+		posting_date=posting_date, posting_time=posting_time,
+	)
+
+
+def make_transfer(company, rows, qc_for_doctype, qc_for_name, qc_for_detail=None, remarks=None,
+		posting_date=None, posting_time=None):
+	"""Material Transfer of ``rows`` made for a document (``qc_for_*`` name
+	it, so cancelling that document cancels the transfer: ``cancel_qc_moves``).
+	Only a transfer into a QC warehouse is a QC hold (``pending_holds``).
+	Returns its name."""
 	se = frappe.new_doc("Stock Entry")
 	se.stock_entry_type = "Material Transfer"
 	se.purpose = "Material Transfer"
@@ -210,7 +223,7 @@ def move_to_qc(company, rows, qc_for_doctype, qc_for_name, qc_for_detail=None, p
 		se.qc_for_doctype = qc_for_doctype
 		se.qc_for_name = qc_for_name
 		se.qc_for_detail = qc_for_detail
-	se.remarks = _("To Quality Inspection for {0} {1}").format(qc_for_doctype, qc_for_name)
+	se.remarks = remarks
 	cost_center, branch = move_dimensions(company, rows[0].get("batch_no") if rows else None)
 	if branch and se.meta.has_field("branch"):
 		se.branch = branch
@@ -276,7 +289,8 @@ def qc_moves_of(qc_for_doctype, qc_for_name):
 
 
 def cancel_qc_moves(qc_for_doctype, qc_for_name):
-	"""Put stock moved to QC by this document back where it came from."""
+	"""Put stock moved to QC by this document back where it came from (and
+	the tool's move from For Mill (EXTRA) to Finished Goods RD, MAD-255)."""
 	from madhav.madhav.doctype.stock_transfer.stock_transfer import _cancel_psles_for_voucher
 
 	for name in qc_moves_of(qc_for_doctype, qc_for_name):
