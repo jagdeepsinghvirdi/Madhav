@@ -1,5 +1,6 @@
 from erpnext.stock.doctype.purchase_receipt.purchase_receipt import PurchaseReceipt as _PurchaseReceipt
 import frappe
+from frappe import _
 from frappe.utils import cint, flt,get_datetime
 from erpnext.stock.get_item_details import get_conversion_factor
 
@@ -66,9 +67,19 @@ class PurchaseReceipt(_PurchaseReceipt):
                 [["Purchase Order", "purchase_order", "purchase_order_item"]]
             )
     def reserve_stock_for_sales_order(self):
+        from madhav.madhav.utils import mr_receipt
+
+        if self.is_return:
+            return
+
+        # MAD-256: rows from a Material Request for an order line are reserved by their own rule
+        # (the whole received batch, QC lines after QC), whatever the auto-reserve setting.
+        if mr_receipt.is_mr_receipt(self):
+            self.reload()  # the Serial and Batch Bundles made on Submit
+            mr_receipt.reserve_received_rows(self)
+
         if (
-            self.is_return
-            or not frappe.db.get_single_value("Stock Settings", "enable_stock_reservation")
+            not frappe.db.get_single_value("Stock Settings", "enable_stock_reservation")
             or not frappe.db.get_single_value(
                 "Stock Settings", "auto_reserve_stock_for_sales_order_on_purchase"
             )
@@ -79,6 +90,8 @@ class PurchaseReceipt(_PurchaseReceipt):
 
         so_items_details_map = {}
         for item in self.items:
+            if mr_receipt.is_order_row(item):
+                continue
             if item.sales_order and item.sales_order_item:
                 soi = frappe.db.get_value(
                     "Sales Order Item",
