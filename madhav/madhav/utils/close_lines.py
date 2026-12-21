@@ -15,7 +15,8 @@ For each ticked line, exactly what the order Close does, limited to that line:
 
 A closed line is left out where an order line waits for something: the PO Sheet and the reports built on
 it (SO Consolidated Status, Pending Sales Order Sheet, FG Pending To Roll) count it as complete, Production
-Plan › Get Items does not offer it, and a Delivery Note or a new reservation for it is refused. When every
+Plan › Get Items does not offer it, a Production Plan counts its row as done for the plan's status (fb20),
+and a Delivery Note or a new reservation for it is refused. When every
 line of the order is delivered or closed, the order itself is closed.
 
 **Re-open Lines** takes the tick off (on an order that is not Closed), as Re-open does for an order:
@@ -49,6 +50,55 @@ def closed_lines(so_details):
 	if not so_details or not has_field():
 		return set()
 	return set(frappe.get_all("Sales Order Item", filters={"name": ["in", so_details], FIELD: 1}, pluck="name"))
+
+
+# ----------------------------------------------------------------------
+# Production Plan status (team feedback 20 Dec: "Production plan status still shows In Process")
+# ----------------------------------------------------------------------
+#
+# ERPNext calls a plan Completed only when every row's produced qty reaches its planned qty (and only once
+# something was produced). Closing a line closes its Work Order with the balance unmade, so its row never
+# gets there and the plan stays In Process for ever. A row whose Sales Order line is closed needs nothing
+# more, so it counts as done.
+
+WORK_ORDER_DONE_STATUSES = ("Closed", "Stopped", "Completed")
+
+
+def plan_done_by_closed_lines(plan):
+	"""True when ``plan`` has a row whose Sales Order line is closed and every other row is produced, with
+	no Work Order still open except on the closed lines (ERPNext's ``all_items_completed`` otherwise)."""
+	rows = plan.get("po_items") or []
+	closed = closed_lines(r.get("sales_order_item") for r in rows)
+	if not closed:
+		return False
+	closed_rows = {r.name for r in rows if r.get("sales_order_item") in closed}
+	if any(r.name not in closed_rows and flt(r.planned_qty) - flt(r.produced_qty) >= 0.000001 for r in rows):
+		return False
+	open_wos = frappe.get_all(
+		"Work Order",
+		filters={"production_plan": plan.name, "docstatus": ["<", 2], "status": ["not in", WORK_ORDER_DONE_STATUSES]},
+		fields=["production_plan_item", "sales_order_item"],
+	)
+	return not any(w.production_plan_item not in closed_rows and w.sales_order_item not in closed for w in open_wos)
+
+
+def refresh_plan_status(so_details):
+	"""Work the status out again on the submitted Production Plans with a row for these lines (after Close
+	Lines / Re-open Lines). A plan the user Closed stays Closed."""
+	so_details = [d for d in set(so_details or []) if d]
+	if not so_details:
+		return []
+	plans = frappe.get_all("Production Plan Item", filters={"sales_order_item": ["in", so_details], "docstatus": 1},
+		pluck="parent", distinct=True)
+	done = []
+	for name in sorted(set(plans)):
+		if frappe.db.get_value("Production Plan", name, "status") in ("Closed", "Cancelled"):
+			continue
+		pp = frappe.get_doc("Production Plan", name)
+		pp.flags.ignore_permissions = True
+		pp.update_status_and_bin_qty()
+		done.append(name)
+	return done
 
 
 def _left_to_deliver(row):
@@ -164,6 +214,8 @@ def close_lines(sales_order, rows):
 	at, by = now_datetime(), frappe.session.user
 	for d in lines:
 		frappe.db.set_value("Sales Order Item", d.name, {FIELD: 1, BY: by, ON: at}, update_modified=False)
+	# Its Work Orders were closed before the line was marked: work the plans' status out again now.
+	refresh_plan_status(names)
 
 	notes = [_("Lines closed: {0}.").format(labels)]
 	if work_orders:
@@ -197,6 +249,7 @@ def reopen_lines(sales_order, rows):
 		frappe.throw(_("These lines are not closed: {0}").format(", ".join(f"#{d.idx}" for d in not_closed)))
 	for d in lines:
 		frappe.db.set_value("Sales Order Item", d.name, {FIELD: 0, BY: None, ON: None}, update_modified=False)
+	refresh_plan_status([d.name for d in lines])
 	so.add_comment("Info", _("Lines re-opened: {0}. Nothing comes back reserved; closed Work Orders stay closed.").format(
 		", ".join(f"#{d.idx} {d.item_code}" for d in lines)))
 	frappe.msgprint(_("Re-opened. Nothing comes back reserved; plan or reserve the line again if needed."),

@@ -559,3 +559,15 @@ def _cost_center_of(warehouses):
 		if parent and frappe.db.exists("Cost Center", {"name": parent, "is_group": 0}):
 			return parent
 	return None
+
+
+@frappe.whitelist()
+def switch_on_internal_units(start_date=None):
+	"""MAD-229 set-up by hand (System Manager only): the patch no longer runs it on deploy (Harsh,
+	20 Dec: it waits for the team's CA). Used on demo after a refresh from live."""
+	if "System Manager" not in frappe.get_roles():
+		raise frappe.PermissionError(_("Only a System Manager can switch the own-unit set-up on."))
+	from madhav.patches.v1_0.mad229_own_units_internal import switch_on
+
+	switch_on(start_date)
+	return frappe.db.get_single_value("Accounts Settings", DATE_FIELD)
