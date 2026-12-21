@@ -10,7 +10,26 @@ from frappe.utils import now, nowdate, nowtime
 from frappe.utils import flt, cint
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_available_qty_to_reserve
 from madhav.madhav.utils.stock_piece_utils import absorb_rounding_dust
+from madhav.madhav.utils.close_sales_order import is_for_mill
 from madhav.api import FINISHED_ORDER_STATUSES
+
+# MAD-253 (team, 21 Dec 2026): a row made into For Mill (EXTRA) is free stock,
+# not the order's. These row fields name the order or its customer.
+FOR_MILL_CLEARED_FIELDS = ("party", "party_name", "po_no", "sales_order", "old_sales_order")
+
+
+def clear_for_mill_party(row):
+    """Blank the customer and order on a row whose Target Warehouse is For Mill
+    (EXTRA). Returns True when something was cleared."""
+    if not is_for_mill(row.get("target_warehouse")):
+        return False
+    cleared = False
+    for field in FOR_MILL_CLEARED_FIELDS:
+        if row.get(field):
+            setattr(row, field, None)
+            cleared = True
+    return cleared
+
 
 # Finished output is treated as 97.5% of input. Required RM is therefore
 # (Total Work Order Qty + Scrap Qty) / 0.975; entered RM must be >= that.
@@ -443,6 +462,7 @@ class FinishWorkOrder(Document):
         silent = bool(self.flags.get("fwo_silent_autosave"))
         submitting = getattr(self, "_action", None) == "submit"
         self._set_validation_mode(collect=not silent and not submitting)
+        self.clear_for_mill_rows()
         self.apply_quality_inspection_warehouses()
         self.set_default_cost_center()
         self.set_row_calculations()
@@ -462,6 +482,13 @@ class FinishWorkOrder(Document):
         # errors (RM pool, scrap, WH, dimensions) run on manual Save below —
         # not on Fetch auto-save, and not delayed until Approve.
         self.validate_stock_readiness()
+
+    def clear_for_mill_rows(self):
+        """MAD-253: rows made into For Mill (EXTRA) carry no customer or order
+        (a row duplicated from an order's row kept them), so the stock is free:
+        no Sales Order length check, no Quality Inspection, no reservation."""
+        for row in self.pending_work_orders or []:
+            clear_for_mill_party(row)
 
     def set_rm_available_qty(self):
         """MAD-235: each raw-material row shows the item's free stock in its Source Warehouse
@@ -792,6 +819,9 @@ class FinishWorkOrder(Document):
         )
 
         if not sales_order:
+            return
+        if is_for_mill(warehouse):
+            # MAD-253: For Mill (EXTRA) stock stays free and unreserved.
             return
         from madhav.madhav.utils.close_sales_order import skip_reservation_for_closed_order
 
@@ -1991,6 +2021,22 @@ class FinishWorkOrder(Document):
                 length=data.get("length"),
                 any_length=data.get("any_length"),
             )
+
+
+@frappe.whitelist()
+def work_order_party(work_order):
+    """Customer, PO and order of a Work Order, for a row moved out of For Mill
+    (EXTRA) again (MAD-253); as Fetch fills them."""
+    frappe.has_permission("Work Order", "read", work_order, throw=True)
+    wo = frappe.db.get_value("Work Order", work_order, ["sales_order", "customer", "po_no"], as_dict=True)
+    if not wo or not wo.sales_order:
+        return {}
+    return {
+        "sales_order": wo.sales_order,
+        "party": wo.customer,
+        "party_name": frappe.db.get_value("Sales Order", wo.sales_order, "customer_name"),
+        "po_no": wo.po_no,
+    }
 
 
 def stamp_fg_batch(batch_no, pwo):

@@ -153,6 +153,7 @@ frappe.ui.form.on("Finish Work Order", {
 
                         row.sales_order = wo.sales_order;
                         row.deliver_as_qty = cint(wo.deliver_as_qty);
+                        clear_for_mill_party(row);
                         if (fwo_prefills_section_weight(row)) {
                             // A starting value only: type the scale weight.
                             row.ready_qty = fwo_section_weight_qty(row);
@@ -472,6 +473,37 @@ frappe.ui.form.on("Pending Work Orders", {
         }
     },
 
+    // MAD-253 (team, 21 Dec 2026): For Mill (EXTRA) is free stock. A row sent
+    // there (a duplicated order row too) loses its customer and order; sent
+    // back to another warehouse, it takes them again from its Work Order.
+    target_warehouse(frm, cdt, cdn) {
+        let row = locals[cdt][cdn];
+        if (is_for_mill(row.target_warehouse)) {
+            FOR_MILL_CLEARED_FIELDS.forEach((f) => {
+                if (row[f]) frappe.model.set_value(cdt, cdn, f, "");
+            });
+            return;
+        }
+        if (row.party || row.sales_order || row.old_sales_order) return;
+        let wo = cint(row.make_it_unplanned) ? row.old_work_order : row.work_order;
+        if (!wo) return;
+        frappe.call({
+            method: "madhav.madhav.doctype.finish_work_order.finish_work_order.work_order_party",
+            args: { work_order: wo },
+            callback(r) {
+                let now = locals[cdt] && locals[cdt][cdn];
+                let d = r.message;
+                if (!now || !d || !d.sales_order || is_for_mill(now.target_warehouse)) return;
+                frappe.model.set_value(cdt, cdn, {
+                    party: d.party,
+                    party_name: d.party_name,
+                    po_no: d.po_no,
+                    [cint(now.make_it_unplanned) ? "old_sales_order" : "sales_order"]: d.sales_order,
+                });
+            },
+        });
+    },
+
     pending_work_orders_add: function(frm, cdt, cdn) {
         frappe.model.set_value(cdt, cdn, 'target_warehouse', null);
         update_fwo_work_order_totals(frm);
@@ -481,6 +513,20 @@ frappe.ui.form.on("Pending Work Orders", {
         update_fwo_work_order_totals(frm);
     }
 });
+
+// MAD-253: the same fields the server clears (finish_work_order.py).
+const FOR_MILL_CLEARED_FIELDS = ["party", "party_name", "po_no", "sales_order", "old_sales_order"];
+
+function is_for_mill(warehouse) {
+    // "For Mill (EXTRA) - MUPL" (warehouse name + company abbreviation)
+    return !!warehouse && (warehouse === "For Mill (EXTRA)" || warehouse.startsWith("For Mill (EXTRA) - "));
+}
+
+function clear_for_mill_party(row) {
+    // Direct assign (Fetch fills rows this way; Save clears them again on the server).
+    if (!row || !is_for_mill(row.target_warehouse)) return;
+    FOR_MILL_CLEARED_FIELDS.forEach((f) => { row[f] = ""; });
+}
 
 // Team feedback 12 (10 Dec 2026), MAD-188 / MAD-198: Actual Ready Qty is the
 // actual (scale) weight on every row and can be typed again (team feedback 9,
