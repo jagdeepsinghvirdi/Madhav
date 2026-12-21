@@ -40,19 +40,101 @@ FROM_RD, TO_U3 = "Finished Goods - MUPL", "Raw Material U3 - MUPL"
 
 PI_METHOD = "erpnext.accounts.doctype.sales_invoice.sales_invoice.make_inter_company_purchase_invoice"
 _dev_mode = None
+_saved = None
 
 
 def setUpModule():
 	# This checkout's hooks, not the copy another checkout may have left in the cache.
-	global _dev_mode
+	global _dev_mode, _saved
 	_dev_mode = frappe.conf.developer_mode
 	frappe.conf.developer_mode = 1
 	_reset_hooks()
+	_saved = _own_units_state()
 
 
 def tearDownModule():
 	frappe.conf.developer_mode = _dev_mode
 	_reset_hooks()
+	_check_nothing_left(_saved)
+
+
+# --- the set-up must never stay on the site ----------------------------------
+# Every test runs the patch's set-up and rolls it back. On 21 Dec it was found committed on the
+# local site (STP00578 / RAW00066 internal, start date set), so the next tests and the browser
+# checks ran with MAD-229 on. A rollback cannot undo a commit, so the module records what the
+# set-up touches before its tests, compares after them, and if anything stayed it puts the old
+# values back and fails the run.
+
+
+def _own_units_state():
+	parties = [u[1] for u in setup_patch.UNITS]
+	single = lambda doctype, field: frappe.db.sql(
+		"select value from `tabSingles` where doctype = %s and field = %s", (doctype, field)
+	)
+	return {
+		"start": single("Accounts Settings", setup_patch.DATE_FIELD),
+		"arms_length": single("Stock Settings", "allow_internal_transfer_at_arms_length_price"),
+		"customer": frappe.db.get_value(
+			"Customer", UNITS_CUSTOMER, ["is_internal_customer", "represents_company", "customer_name"], as_dict=True
+		),
+		"supplier": frappe.db.get_value(
+			"Supplier", UNITS_SUPPLIER, ["is_internal_supplier", "represents_company"], as_dict=True
+		),
+		"unrealized": frappe.db.get_value("Company", COMPANY, "unrealized_profit_loss_account"),
+		"address_links": set(
+			frappe.get_all(
+				"Dynamic Link", {"parenttype": "Address", "link_name": ["in", parties]}, pluck="name"
+			)
+		),
+		"allowed": set(
+			frappe.get_all("Allowed To Transact With", {"parent": ["in", parties]}, pluck="name")
+		),
+		"repack": {
+			f.name: (f.depends_on, f.mandatory_depends_on)
+			for f in frappe.get_all(
+				"Custom Field",
+				{"name": ["in", setup_patch.REPACK_FIELDS]},
+				["name", "depends_on", "mandatory_depends_on"],
+			)
+		},
+	}
+
+
+def _check_nothing_left(before):
+	if before is None:
+		return
+	frappe.db.rollback()
+	after = _own_units_state()
+	left = sorted(k for k in before if before[k] != after[k])
+	if not left:
+		return
+	_put_back(before, after)
+	frappe.db.commit()
+	frappe.clear_cache()
+	raise AssertionError(f"MAD-229 set-up was committed by a test ({', '.join(left)}): put back as before")
+
+
+def _put_back(before, after):
+	for doctype, field, key in (
+		("Accounts Settings", setup_patch.DATE_FIELD, "start"),
+		("Stock Settings", "allow_internal_transfer_at_arms_length_price", "arms_length"),
+	):
+		frappe.db.sql("delete from `tabSingles` where doctype = %s and field = %s", (doctype, field))
+		for (value,) in before[key]:
+			frappe.db.sql(
+				"insert into `tabSingles` (doctype, field, value) values (%s, %s, %s)", (doctype, field, value)
+			)
+	for doctype, name, key in (("Customer", UNITS_CUSTOMER, "customer"), ("Supplier", UNITS_SUPPLIER, "supplier")):
+		if before[key]:
+			frappe.db.set_value(doctype, name, dict(before[key]), update_modified=False)
+	frappe.db.set_value("Company", COMPANY, "unrealized_profit_loss_account", before["unrealized"], update_modified=False)
+	for doctype, key in (("Dynamic Link", "address_links"), ("Allowed To Transact With", "allowed")):
+		for name in after[key] - before[key]:
+			frappe.db.delete(doctype, {"name": name})
+	for name, (depends_on, mandatory) in before["repack"].items():
+		frappe.db.set_value(
+			"Custom Field", name, {"depends_on": depends_on, "mandatory_depends_on": mandatory}, update_modified=False
+		)
 
 
 def _reset_hooks():
@@ -128,8 +210,13 @@ class OwnUnitsTestCase(FrappeTestCase):
 		)
 		if not (self.unit3_template and self.rolling_template):
 			self.skipTest("no Unit 3 invoice to Unit 1 / Rolling note to Unit-3 to copy")
+		# Cleanups, not tearDown: they also run when setUp fails after the set-up below (a
+		# skipped tearDown left the set-up and the patches open for the next test). Last in, first
+		# out: the patches stop, then the rollback.
+		self.addCleanup(frappe.db.rollback)
 		self._workflow = patch.object(Document, "validate_workflow", lambda self: None)
 		self._workflow.start()
+		self.addCleanup(self._workflow.stop)
 		# ERPNext reads the arm's-length setting from the shared document cache; another process on
 		# the shared site can cache the committed value (off) while this test's set-up is
 		# uncommitted. Read it from this transaction instead.
@@ -142,13 +229,9 @@ class OwnUnitsTestCase(FrappeTestCase):
 
 		self._settings = patch.object(frappe, "get_cached_value", _cached_value)
 		self._settings.start()
+		self.addCleanup(self._settings.stop)
 		setup_patch.set_up(COMPANY)
 		_set_start(nowdate())
-
-	def tearDown(self):
-		self._workflow.stop()
-		self._settings.stop()
-		frappe.db.rollback()
 
 	# --- the team's two kinds of document --------------------------------
 

@@ -1244,7 +1244,19 @@ frappe.ui.form.on("Sales Order", {
 // lines. Closing a line does what Close does for the order, for that line only: its Work Orders are
 // closed and its reserved stock moves to For Mill (EXTRA); the line gets "Line Closed".
 frappe.ui.form.on("Sales Order", {
+    // setup, not onload: ERPNext sets its Item formatter in setup, and the grid copies the
+    // docfields before onload, so a later wrap never reaches the rows.
+    setup() {
+        madhav_mark_closed_lines_in_grid();
+    },
+    onload(frm) {
+        madhav_mark_closed_lines_in_grid();
+        const df = frappe.meta.get_docfield("Sales Order Item", "item_code", frm.doc.name);
+        const base = (frappe.meta.docfield_map["Sales Order Item"] || {}).item_code;
+        if (df && base && df.formatter !== base.formatter) df.formatter = base.formatter;
+    },
     refresh(frm) {
+        madhav_show_closed_lines(frm);
         if (frm.doc.docstatus !== 1 || ["Closed", "Completed", "On Hold"].includes(frm.doc.status)) return;
         frm.add_custom_button(__("Close Lines"), () => madhav_close_lines_dialog(frm), __("Status"));
         if ((frm.doc.items || []).some((d) => cint(d.madhav_line_closed))) {
@@ -1252,6 +1264,37 @@ frappe.ui.form.on("Sales Order", {
         }
     },
 });
+
+// Team feedback 20 Dec: "In sale order if closed lines information will be available then it will be best".
+// A note at the top of the form lists the closed lines (who, when), and in the items grid a closed line's
+// Item shows a grey dot and "Line closed" (the grid has no room left for the Line Closed column).
+function madhav_show_closed_lines(frm) {
+    $(frm.wrapper).find(".madhav-closed-lines-note").closest(".form-message").remove();
+    const closed = (frm.doc.items || []).filter((d) => cint(d.madhav_line_closed));
+    if (frm.doc.docstatus !== 1 || !closed.length) return;
+    const rows = closed.map((d) => {
+        const when = d.madhav_line_closed_on ? frappe.datetime.str_to_user(d.madhav_line_closed_on) : "";
+        const by = d.madhav_line_closed_by ? frappe.user.full_name(d.madhav_line_closed_by) : "";
+        return `<li>#${d.idx} ${frappe.utils.escape_html(d.item_code)} ${frappe.utils.escape_html(d.item_name || "")}: `
+            + frappe.utils.escape_html(__("closed {0} by {1}", [when, by])) + `</li>`;
+    }).join("");
+    frm.set_intro(`<div class="madhav-closed-lines-note">${__("Closed lines (Status › Close Lines): nothing more is made, reserved or delivered for them.")}`
+        + `<ul style="margin:4px 0 0 18px">${rows}</ul></div>`, "yellow");
+}
+
+function madhav_mark_closed_lines_in_grid() {
+    const df = (frappe.meta.docfield_map["Sales Order Item"] || {}).item_code;
+    if (!df || !df.formatter || df.formatter.__madhav_closed_line) return;
+    const base = df.formatter; // ERPNext's stock indicator on Item
+    const formatter = function (value, df2, options, doc) {
+        const html = base(value, df2, options, doc);
+        if (!value || !doc || !cint(doc.madhav_line_closed)) return html;
+        return html.replace(/class="indicator [\w-]+"/, `class="indicator gray" title="${__("Line closed")}"`)
+            .replace(/<\/a>\s*$/, ` · ${__("Line closed")}</a>`);
+    };
+    formatter.__madhav_closed_line = true;
+    df.formatter = formatter;
+}
 
 function madhav_line_label(r) {
     const len = flt(r.length) ? ` · ${r.length} m` : "";

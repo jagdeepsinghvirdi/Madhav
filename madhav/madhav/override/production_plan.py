@@ -479,6 +479,23 @@ class CustomProductionPlan(ERPNextProductionPlan):
 		super().validate()
 		self.validate_production_plan()
 
+	@frappe.whitelist()
+	def set_status(self, close: bool | None = None, update_bin: bool = False):
+		"""ERPNext's status, plus (fb20): a row whose Sales Order line is closed (Close Lines) counts as done,
+		so a plan whose other rows are all produced is Completed instead of In Process for ever."""
+		super().set_status(close=close, update_bin=update_bin)
+		if close or self.docstatus != 1 or self.status in ("Completed", "Closed", "Cancelled"):
+			return
+		from madhav.madhav.utils.close_lines import plan_done_by_closed_lines
+
+		if not plan_done_by_closed_lines(self):
+			return
+		self.status = "Completed"
+		if close is not None:  # Re-open on the plan: ERPNext saved its own status already
+			self.db_set("status", self.status)
+			if update_bin:
+				self.update_bin_qty()
+
 	def on_cancel(self):
 		super().on_cancel()
 		# For Mill stock reserved from this plan stays with its orders (fb11, C4).

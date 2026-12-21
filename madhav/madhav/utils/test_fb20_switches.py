@@ -64,6 +64,24 @@ class TestFb20Switches(FrappeTestCase):
 		set_single.assert_called_once_with("Accounts Settings", p229.DATE_FIELD, "2027-01-01")
 
 
+class TestSwitchOnByHand(FrappeTestCase):
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def test_only_system_manager(self):
+		from madhav.madhav.utils import own_units
+
+		frappe.set_user("Guest")
+		with self.assertRaises(frappe.PermissionError):
+			own_units.switch_on_internal_units()
+
+	def test_runs_the_set_up(self):
+		from madhav.madhav.utils import own_units
+
+		with patch.object(p229, "switch_on") as on:
+			own_units.switch_on_internal_units("2026-12-21")
+		on.assert_called_once_with("2026-12-21")
 class TestReceiptRemarkNotHooked(FrappeTestCase):
 	def test_receipt_split_remark_not_hooked(self):
 		from madhav import hooks
