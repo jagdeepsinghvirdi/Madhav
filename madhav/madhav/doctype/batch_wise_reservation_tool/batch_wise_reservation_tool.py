@@ -606,6 +606,11 @@ def get_auto_reserve_length_window(sales_order_item):
 	so_length = flt(line.get("length_size"))
 	if so_length <= 0 or is_assorted(line.get("assorted_length")):
 		return None, None, so_length
+	# Round / Flat trading items sold by weight only have no length (team, 21 Dec 2026).
+	from madhav.madhav.utils import weight_only
+
+	if weight_only.line_is_weight_only(sales_order_item):
+		return None, None, so_length
 	return so_length - EXACT_LENGTH_TOLERANCE, so_length + EXACT_LENGTH_TOLERANCE, so_length
 
 

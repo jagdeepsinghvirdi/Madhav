@@ -60,6 +60,13 @@ def _get_batch_constraints(voucher_type, voucher_detail_no, item_code=None,from_
     min_length, max_length = _default_length_window(line.get("length_size"))
     if min_length is None:
         return constraints
+
+    # Round / Flat trading items sold by weight only: no length, so no window;
+    # oldest batches first as on a line without a length (team, 21 Dec 2026).
+    from madhav.madhav.utils import weight_only
+
+    if weight_only.line_is_weight_only(voucher_detail_no):
+        return constraints
     constraints.update({"min_length": min_length, "max_length": max_length})
     return constraints
 
