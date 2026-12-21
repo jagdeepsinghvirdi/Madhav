@@ -14,6 +14,8 @@ This report reads the party's General Ledger rows as they are; only a Payment En
 one line per voucher it settles (team feedback 20, their "Table 2": "Amount INR 680701 against Sales Invoice
 MU/RM/26-27/3272", against the bank), one line for any unallocated part, and one line per deduction account,
 against that account. The amounts add up to the ledger's own figure, so the balance is the General Ledger's.
+Team feedback 21 (21 Dec, their Table 1): a sales invoice line's Remarks show its Sales Order (else the customer's
+order), a credit note's the original invoice, never the invoice's own remarks (driver's name and phone).
 Nothing is posted or changed.
 """
 
@@ -21,7 +23,7 @@ from collections import OrderedDict
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate
+from frappe.utils import flt, formatdate, getdate
 
 
 def execute(filters=None):
@@ -116,6 +118,84 @@ def _allocations(payment_entries):
 	return out
 
 
+def _invoice_remarks(invoices):
+	"""Remarks for the Sales Invoice lines (MAD-160, team feedback 21): never the invoice's own remarks (which
+	hold the driver's name and phone). {invoice: remarks}, see invoice_remark()."""
+	if not invoices:
+		return {}
+	invoices = list(invoices)
+	headers = frappe.get_all("Sales Invoice", filters={"name": ["in", invoices]},
+		fields=["name", "is_return", "return_against", "po_no", "po_date"])
+	item_fields = ["parent", "sales_order", "delivery_note", "dn_detail"]
+	if frappe.get_meta("Sales Invoice Item").has_field("order_no"):  # Madhav's custom "Order No." per line
+		item_fields.append("order_no")
+	items = frappe.get_all("Sales Invoice Item", filters={"parent": ["in", invoices], "parenttype": "Sales Invoice"},
+		fields=item_fields, order_by="parent asc, idx asc")
+
+	# no Sales Order on the invoice's lines: the Sales Orders of its Delivery Notes (the line it was billed from,
+	# else every line of that note)
+	with_so = {i.parent for i in items if i.sales_order}
+	dn_details = {i.dn_detail for i in items if i.parent not in with_so and i.dn_detail}
+	dn_names = {i.delivery_note for i in items if i.parent not in with_so and i.delivery_note and not i.dn_detail}
+	dn_so_by_row, dn_so_by_note = {}, {}
+	if dn_details or dn_names:
+		or_filters = {}
+		if dn_details:
+			or_filters["name"] = ["in", list(dn_details)]
+		if dn_names:
+			or_filters["parent"] = ["in", list(dn_names)]
+		for d in frappe.get_all("Delivery Note Item", or_filters=or_filters,
+			fields=["name", "parent", "against_sales_order"], order_by="parent asc, idx asc"):
+			if d.against_sales_order:
+				dn_so_by_row[d.name] = d.against_sales_order
+				dn_so_by_note.setdefault(d.parent, []).append(d.against_sales_order)
+
+	sales_orders, order_nos = {}, {}
+	for i in items:
+		if i.parent in with_so:
+			found = [i.sales_order] if i.sales_order else []
+		elif i.dn_detail:
+			found = [dn_so_by_row[i.dn_detail]] if i.dn_detail in dn_so_by_row else []
+		else:
+			found = dn_so_by_note.get(i.delivery_note, []) if i.delivery_note else []
+		sales_orders.setdefault(i.parent, []).extend(found)
+		if i.get("order_no"):
+			order_nos.setdefault(i.parent, []).append(i.order_no)
+	return {h.name: invoice_remark(h, sales_orders.get(h.name), order_nos.get(h.name)) for h in headers}
+
+
+def _unique(values):
+	out = []
+	for v in values or []:
+		v = (v or "").strip().strip(",").strip()
+		if v and v not in out:
+			out.append(v)
+	return out
+
+
+def invoice_remark(invoice, sales_orders=None, order_nos=None):
+	"""The Remarks of a Sales Invoice line (team feedback 21, MAD-160):
+	- a credit note (is_return): the original invoice (return_against);
+	- an invoice: its Sales Order(s), joined with ", ";
+	- an invoice without a Sales Order (most invoices before Delivery Note first): the customer's order, as
+	  ERPNext writes it ("Against Customer Order 127108638 dated 03-10-2026"), else the lines' Order No.;
+	- nothing found: empty. Never the invoice's own remarks."""
+	if invoice.get("is_return"):
+		return invoice.get("return_against") or ""
+	sales_orders = _unique(sales_orders)
+	if sales_orders:
+		return ", ".join(sales_orders)
+	po_no = ", ".join(_unique((invoice.get("po_no") or "").split(",")))
+	if po_no and invoice.get("po_date"):
+		return _("Against Customer Order {0} dated {1}").format(po_no, formatdate(invoice.po_date))
+	if po_no:
+		return _("Against Customer Order {0}").format(po_no)
+	order_nos = _unique(order_nos)
+	if order_nos:
+		return _("Against Customer Order {0}").format(", ".join(order_nos))
+	return ""
+
+
 def _num(amount):
 	"""An amount as ERPNext writes it in a Payment Entry's remarks: 680701, 1304861.5."""
 	return ("%.2f" % abs(flt(amount, 2))).rstrip("0").rstrip(".")
@@ -133,6 +213,7 @@ def split_receipts(rows, currency="INR"):
 	pe_names = {r.voucher_no for r in rows if r.voucher_type == "Payment Entry"}
 	pes, deductions = _deductions(pe_names)
 	allocations = _allocations(pe_names)
+	invoice_remarks = _invoice_remarks({r.voucher_no for r in rows if r.voucher_type == "Sales Invoice"})
 	grouped = OrderedDict()
 	for r in rows:
 		if r.voucher_type == "Payment Entry" and r.voucher_no in pes:
@@ -150,7 +231,8 @@ def split_receipts(rows, currency="INR"):
 		base = {"posting_date": r.posting_date, "account": r.account, "voucher_type": r.voucher_type,
 			"voucher_subtype": r.voucher_subtype, "voucher_no": r.voucher_no}
 		if key[0] == "row":
-			out.append(dict(base, debit=flt(r.debit), credit=flt(r.credit), against=r.against, remarks=r.remarks))
+			remarks = invoice_remarks.get(r.voucher_no, "") if r.voucher_type == "Sales Invoice" else r.remarks
+			out.append(dict(base, debit=flt(r.debit), credit=flt(r.credit), against=r.against, remarks=remarks))
 			continue
 		pe = pes[r.voucher_no]
 		bank = (pe.paid_to if pe.payment_type == "Receive" else pe.paid_from) or r.against
