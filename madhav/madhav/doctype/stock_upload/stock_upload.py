@@ -21,6 +21,10 @@ reserved in the same way, with no QC step (team feedback 12, 10 Dec 2026,
 MAD-134 / MAD-147: "in the stock upload tool QC option is not Required this
 tool should import stock and reserve that stock against the order only").
 
+A round / flat item ticked "Sold by Weight Only" (MAD-252) may come with
+tonnes only (no length, no pieces); its row is reserved on the order's line
+for that item whatever the line's length.
+
 Nothing else changes: Material Receipts, batches and the reservation tool
 work as before. Cancel takes the reservations and the stock back out.
 """
@@ -399,7 +403,15 @@ class StockUpload(Document):
 			fields=["name", "idx", "length_size", "stock_qty", "delivered_qty", "conversion_factor"],
 			order_by="idx asc",
 		)
-		lines = [l for l in lines if abs(flt(l.length_size) - flt(row.length)) <= LENGTH_MATCH]
+		from madhav.madhav.utils import weight_only
+
+		if weight_only.is_weight_only(row.item_code):
+			# Round / flat items sold by weight only (MAD-252): no length rule, as when
+			# reserving with the tool; the row may come with tonnes only.
+			if not lines:
+				return _("the order has no line for {0}.").format(row.item_code), None
+		else:
+			lines = [l for l in lines if abs(flt(l.length_size) - flt(row.length)) <= LENGTH_MATCH]
 		if not lines:
 			return _("the order has no line for {0} at {1} m.").format(row.item_code, flt(row.length)), None
 
