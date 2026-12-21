@@ -59,8 +59,15 @@ def line_takes_any_length(sales_order_item):
 	check: F/L / T/L lines (MAD-181) and lines with Variation Allowed
 	(MAD-197: "it should allow to reserve any length as per the decision of
 	production team & sale team. system should not restrict with the
-	condition of 2 mtr")."""
-	return bool(line_assorted(sales_order_item)) or line_variation_allowed(sales_order_item)
+	condition of 2 mtr"). Also lines of Round / Flat trading items sold by
+	weight only: they have no length (team, 21 Dec 2026)."""
+	from madhav.madhav.utils import weight_only
+
+	return (
+		bool(line_assorted(sales_order_item))
+		or line_variation_allowed(sales_order_item)
+		or weight_only.line_is_weight_only(sales_order_item)
+	)
 
 
 def validate_sales_order_lengths(doc, method=None):
