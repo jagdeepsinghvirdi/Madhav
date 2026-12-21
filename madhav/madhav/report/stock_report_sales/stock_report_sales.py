@@ -12,6 +12,14 @@ belongs to a Work Order, or a Finish Work Order line, of that order) shows
 that order and its customer, with Reserved unticked (team feedback 7, Q7,
 3 Dec 2026): an extra bar the mill made for an order stays visible against
 it until it is reserved again. Closed and cancelled orders are not shown.
+
+Free stock in For Mill (EXTRA) is never shown against an order (MAD-253, team,
+21 Dec 2026): "any material located in the For Mill (EXTRA) - MUPL warehouse
+represents unreserved, free stock and must not be mapped or displayed against
+any Sales Order or Party". A bar the mill made under an order's Work Order and
+sent to For Mill shows with the customer, PO and order blank. Stock reserved
+in For Mill (For Mill Stock on the Production Plan, MAD-177) is a real
+reservation and still shows its order, with Reserved ticked.
 """
 
 from collections import OrderedDict
@@ -19,6 +27,7 @@ from collections import OrderedDict
 import frappe
 from frappe.utils import cint, flt, getdate
 
+from madhav.madhav.utils.close_sales_order import is_for_mill
 from madhav.madhav.utils.stock_piece_utils import resolve_entry_pieces
 
 EPS = 0.0005
@@ -244,7 +253,8 @@ def get_data(filters):
 			as_dict=True,
 		):
 			lines[l.name] = l
-	made_for = made_for_orders(batches)
+	# MAD-253: For Mill stock is free stock, not made for any order.
+	made_for = made_for_orders(sorted({b for _, b, wh in stock if not is_for_mill(wh)}))
 	made_for_heads, made_for_lines = made_for_details(made_for)
 	item_names = dict(frappe.get_all("Item", filters={"name": ["in", list({i for i, _, _ in stock})]},
 		fields=["name", "item_name"], as_list=True)) if stock else {}
@@ -281,7 +291,7 @@ def get_data(filters):
 				"warehouse", "batch_no", "delivery_date", "reserved")), row, s_qty, s_pcs)
 		if free_qty <= EPS:
 			continue
-		so, so_detail = made_for.get(batch_no) or (None, None)
+		so, so_detail = (None, None) if is_for_mill(wh) else (made_for.get(batch_no) or (None, None))
 		head = made_for_heads.get(so) if so else None
 		if head:
 			# Made for an order and not reserved: shown against that order.
