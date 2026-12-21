@@ -162,6 +162,15 @@ class TestDialogAndMapping(MrReceiptCase):
 		self.assertEqual(second.warehouse, QI_RD)
 		self.assertEqual(cint(second.quality_required), 1)
 
+	def test_the_blank_row_of_a_new_receipt_is_dropped(self):
+		plain = self.mr_plain.items[0]
+		pr = frappe.new_doc("Purchase Receipt")
+		pr.company = COMPANY
+		pr.append("items", {})  # the form opens a new receipt with one blank row
+		pr = mr_receipt.make_purchase_receipt(json.dumps([plain.name]), pr.as_dict())
+		self.assertEqual([d.material_request_item for d in pr.items], [plain.name])
+		self.assertEqual(pr.items[0].idx, 1)
+
 	def test_a_draft_receipt_holds_its_qty(self):
 		plain = self.mr_plain.items[0]
 		pr = self.new_receipt([plain.name])

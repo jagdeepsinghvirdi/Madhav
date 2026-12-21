@@ -220,6 +220,10 @@ def make_purchase_receipt(mr_items, target_doc=None):
 	doc = _target(target_doc)
 	if not names:
 		return doc
+	# A new receipt opens with one blank row: drop blank rows so the request rows are not left after it.
+	doc.set("items", [d for d in doc.get("items") or [] if d.get("item_code")])
+	for i, d in enumerate(doc.items, 1):
+		d.idx = i
 	in_doc = {d.material_request_item for d in doc.get("items") or [] if d.get("material_request_item")}
 	exclude = doc.name if doc.name and not doc.is_new() else None
 	rows = {r.name: r for r in _pending(_request_rows({}, names), exclude)}
