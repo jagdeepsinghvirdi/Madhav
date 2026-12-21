@@ -271,6 +271,7 @@ class TestTradingFlowTonnageOnly(FrappeTestCase):
 	def order(self, item_code, qty, length=0):
 		so = frappe.copy_doc(frappe.get_doc("Sales Order", self.so_template))
 		so.items = []
+		so.payment_schedule = []  # the template's due dates are old: ERPNext rebuilds the schedule for today
 		so.deliver_as_qty = 1
 		so.quality_required = 0  # no QC: Reserve reserves in place
 		so.transaction_date = today()
