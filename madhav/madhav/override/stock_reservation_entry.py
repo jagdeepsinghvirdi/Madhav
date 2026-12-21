@@ -110,6 +110,14 @@ class StockReservationEntry(_StockReservationEntry):
                             self.from_voucher_type, self.from_voucher_no,
                             self.from_voucher_detail_no, self.voucher_detail_no,
                         ))
+                        # MAD-256 (21 Dec 2026): a Purchase Receipt row from a Material
+                        # Request is reserved whole on its line, past the line and the 20 %.
+                        from madhav.madhav.utils.mr_receipt import received_row_reserve_qty
+
+                        so_available_qty = max(so_available_qty, received_row_reserve_qty(
+                            self.from_voucher_type, self.from_voucher_no,
+                            self.from_voucher_detail_no, self.voucher_detail_no,
+                        ))
                     allowed_qty = min(self.available_qty, so_available_qty)
                 else:
                     over_reservation_allowance = flt(
