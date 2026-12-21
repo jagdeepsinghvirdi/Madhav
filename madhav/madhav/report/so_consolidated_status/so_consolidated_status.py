@@ -2,8 +2,10 @@
 # For license information, please see license.txt
 """SO Consolidated Status: one row per order / customer PO (team, 30 Nov 2026).
 
-Order, Ready and Dispatch Qty are the sums of the PO Sheet's line figures;
-Order Balance = Order Qty - Dispatch Qty, as in the team's format.
+Order, RFD and Dispatch Qty are the sums of the PO Sheet's line figures, and
+Order Balance Qty the sum of its lines' SO Balance Qty (sales_status.consolidate_by_order).
+With or without Summarize Party-Wise the figures are the same: a party row is the
+sum of its order rows (MAD-245, 21 Dec 2026).
 """
 
 from madhav.madhav.report.po_sheet import sales_status
@@ -31,23 +33,23 @@ def summarize_by_party(lines):
 	Balance Qty is the PO Sheet's SO Balance Qty of each line (settled by pieces). Each line's RFD
 	and balance count from 0 up, so an over-dispatched line does not reduce the party's total
 	(sales_status.line_total_figure, as Pending Sales Order Sheet). Order and Dispatch Qty are the
-	plain sums, as before."""
+	plain sums, as before.
+
+	21 Dec 2026: the per-order view (tick off) now uses the same RFD and balance rule, so the party row
+	is the sum of the party's order rows (sales_status.consolidate_by_order); both views call the
+	column RFD QTY."""
 	parties = {}
-	for r in lines:
-		key = r.get("customer") or r.get("party_name")
+	for o in sales_status.consolidate_by_order(lines):
+		key = o.get("customer") or o.get("party_name")
 		p = parties.get(key)
 		if p is None:
 			p = parties[key] = {
-				"customer": r.get("customer"), "party_name": r.get("party_name"), "sales_orders": set(),
+				"customer": o.get("customer"), "party_name": o.get("party_name"), "orders": 0,
 				"order_qty": 0.0, "ready_qty": 0.0, "dispatch_qty": 0.0, "balance_qty": 0.0,
 			}
-		p["sales_orders"].add(r.get("sales_order"))
-		p["order_qty"] += flt(r.get("total_weight"))
-		p["ready_qty"] += sales_status.line_total_figure(r, "rfd")
-		p["dispatch_qty"] += flt(r.get("dispatch_weight"))
-		p["balance_qty"] += sales_status.line_total_figure(r, "balance_weight")
-	for p in parties.values():
-		p["orders"] = len(p.pop("sales_orders"))
+		p["orders"] += 1
+		for f in ("order_qty", "ready_qty", "dispatch_qty", "balance_qty"):
+			p[f] += flt(o.get(f))
 	return sorted(parties.values(), key=lambda p: (-flt(p["balance_qty"]), p["party_name"] or ""))
 
 
@@ -57,7 +59,7 @@ def get_party_columns():
 		{"label": "Customer", "fieldname": "customer", "fieldtype": "Link", "options": "Customer", "width": 110},
 		{"label": "Orders", "fieldname": "orders", "fieldtype": "Int", "width": 80},
 		{"label": "Order Qty", "fieldname": "order_qty", "fieldtype": "Float", "precision": 3, "width": 120},
-		{"label": "Ready Qty (RFD)", "fieldname": "ready_qty", "fieldtype": "Float", "precision": 3, "width": 130},
+		{"label": "RFD QTY", "fieldname": "ready_qty", "fieldtype": "Float", "precision": 3, "width": 130},
 		{"label": "Dispatch Qty", "fieldname": "dispatch_qty", "fieldtype": "Float", "precision": 3, "width": 120},
 		{"label": "Order Balance Qty", "fieldname": "balance_qty", "fieldtype": "Float", "precision": 3, "width": 140},
 	]
@@ -71,7 +73,7 @@ def get_columns():
 		{"label": "Sales Order", "fieldname": "sales_order", "fieldtype": "Link", "options": "Sales Order", "width": 140},
 		{"label": "SO Date", "fieldname": "so_date", "fieldtype": "Date", "width": 100},
 		{"label": "Order Qty", "fieldname": "order_qty", "fieldtype": "Float", "precision": 3, "width": 110},
-		{"label": "Ready Qty", "fieldname": "ready_qty", "fieldtype": "Float", "precision": 3, "width": 110},
+		{"label": "RFD QTY", "fieldname": "ready_qty", "fieldtype": "Float", "precision": 3, "width": 110},
 		{"label": "Dispatch Qty", "fieldname": "dispatch_qty", "fieldtype": "Float", "precision": 3, "width": 110},
 		{"label": "Order Balance Qty", "fieldname": "balance_qty", "fieldtype": "Float", "precision": 3, "width": 130},
 	]
