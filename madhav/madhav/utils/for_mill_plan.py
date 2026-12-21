@@ -310,6 +310,9 @@ def reserve_for_mill_stock(production_plan, selections):
 						section_weight=b.section_weight, warehouse=warehouse,
 					)
 			tool.reload()
+			# Longer bars to be cut down later: they stay in For Mill (the
+			# tool's move to Finished Goods RD, MAD-255, is not for them).
+			tool.flags.keep_in_for_mill = True
 			tool.submit()
 			tool.add_comment("Comment", COMMENT_PREFIX + doc.name)
 			tools.append(tool.name)
