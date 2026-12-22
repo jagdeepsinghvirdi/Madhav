@@ -31,7 +31,7 @@ def fb20_lines():
 
 	L1: 10 t ordered, 8 t made, 1 t of it rejected in QC, 3 t reserved from For Mill, 4 t dispatched.
 	    Ready 8, RFD 8 + 3 - 1 - 4 = 6, balance 6.
-	L2: 5 t ordered, nothing made, 5.5 t dispatched (over-dispatched): balance -0.5, RFD -5.5.
+	L2: 5 t ordered, nothing made, 5.5 t dispatched (over-dispatched): balance and RFD 0 (were -0.5 and -5.5 until 22 Dec).
 	"""
 	wo = frappe._dict(name="WO-1", sales_order=SO.name, production_item="FG-1", sales_order_item="L1")
 	bulk = FakeBulk(
@@ -107,7 +107,7 @@ class TestPartyWise(FrappeTestCase):
 		self.assertAlmostEqual(by_line["L1"]["ready_weight"], 8, 6)
 		self.assertAlmostEqual(by_line["L1"]["rfd"], 6, 6)
 		self.assertAlmostEqual(by_line["L1"]["balance_weight"], 6, 6)
-		self.assertAlmostEqual(by_line["L2"]["balance_weight"], -0.5, 6)
+		self.assertAlmostEqual(by_line["L2"]["balance_weight"], 0, 6)  # never below 0 (team, 22 Dec)
 		with patch.object(sales_status, "po_sheet_lines", return_value=lines):
 			cols, rows = report.execute({"order_status": "Incomplete", "summarize_party_wise": 1})
 		self.assertEqual(len(rows), 1)
@@ -122,7 +122,7 @@ class TestPartyWise(FrappeTestCase):
 		self.assertAlmostEqual(self._fb20_party()["ready_qty"], 6, 6)
 
 	def test_over_dispatched_line_does_not_reduce_the_balance(self):
-		# L1's 6 t still pending; L2's -0.5 t does not take it down to 5.5.
+		# L1's 6 t still pending; L2's 0.5 t sent beyond its qty does not take it down to 5.5.
 		self.assertAlmostEqual(self._fb20_party()["balance_qty"], 6, 6)
 
 	def test_order_view_shows_the_po_sheets_rfd_and_balance(self):
