@@ -314,6 +314,57 @@ class TestTradingScope(FrappeTestCase):
 		self.assertAlmostEqual(state["gl of the job"]["Stock In Hand - MUPL"], value_in - value_out, places=0)
 
 
+class TestTradingCountOf20Dec(FrappeTestCase):
+	"""Team feedback 22 (22 Dec 2026): closing stock of 20 Dec, part of it in Finished Goods RD; what was received
+	after it stays."""
+
+	def setUp(self):
+		self.wh = _warehouse()
+		self.scope = _trading_scope(self.wh)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_rows_in_finished_goods_rd_come_on_top_of_what_is_there(self):
+		rd = "Finished Goods RD - MUPL"
+		before = _bin(TRADING_BATCH, rd)
+		_receive(self.wh, [(TRADING_BATCH, 2.0, 20, 6)])
+		path = _count_file([(TRADING_BATCH, 6, 12, 1.2, rd, None), (TRADING_BATCH, 6, 3, 0.3, sc.FOR_MILL, None)])
+		state = sc.run(COGS, commit=False, scope=self.scope, count_file=path)
+		self.assertEqual((_bin(TRADING_BATCH, self.wh), flt(_bin(TRADING_BATCH, rd) - before, 3)), (0, 1.2))
+		self.assertTrue(all(c["ok"] for c in state["check"].values()), state["check"])
+
+	def test_batches_received_after_the_count_stay(self):
+		_receive(self.wh, [(TRADING_BATCH, 2.0, 20, 6)])
+		later = _receive(self.wh, [(TRADING_BATCH, 1.0, 10, 6)])
+		batch = frappe.db.get_value("Batch", {"reference_name": later.name})
+		with patch.object(sc, "kept_batches", return_value={batch: "2026-12-21"}, create=True):
+			state = sc.run(COGS, commit=False, scope=self.scope,
+				count_file=_count_file([(TRADING_BATCH, 6, 12, 1.2, None, None)]))
+		self.assertEqual(state["issue"][self.wh]["t out"], 2.0)
+		self.assertEqual(_bin(TRADING_BATCH, self.wh), 2.2)  # 1.0 received later + 1.2 counted
+		self.assertTrue(state["check"][self.wh]["ok"], state["check"])
+
+	def test_which_batches_are_kept(self):
+		"""Real receipts of 21-22 Dec (RDPROS26-00524 to 00528); a receipt made on 22 Dec but dated 29 Nov is not."""
+		if not frappe.db.exists("Purchase Receipt", {"name": "RDPROS26-00524", "docstatus": 1}):
+			self.skipTest("receipts of 21 Dec not on this site")
+		keep = set(sc.kept_batches("trading"))
+		of = lambda pr: {b for b, in frappe.db.sql("""select e.batch_no from `tabSerial and Batch Entry` e
+			join `tabStock Ledger Entry` s on s.serial_and_batch_bundle = e.parent where s.voucher_no = %s""", pr)}
+		self.assertTrue(of("RDPROS26-00524") and of("RDPROS26-00524") <= keep)
+		self.assertTrue(of("RDPROS26-00420") and not of("RDPROS26-00420") & keep)
+		self.assertEqual(sc.kept_batches("rolling"), {})
+
+	def test_the_files_own_rate_when_asked(self):
+		_receive(self.wh, [(TRADING_BATCH, 2.0, 20, 6)])
+		path = _count_file([(TRADING_BATCH, 6, 12, 1.2, None, None)])
+		rows = sc.prepare_count(sc.read_count(path), self.scope, {f"{TRADING_BATCH}|{self.wh}": 61000}, "file")[0]
+		self.assertEqual((rows[0]["rate"], rows[0]["rate_from"]), (52000, "file"))
+		rows = sc.prepare_count(sc.read_count(path), self.scope, {f"{TRADING_BATCH}|{self.wh}": 61000})[0]
+		self.assertEqual((rows[0]["rate"], rows[0]["rate_from"]), (61000, "erp"))
+
+
 class TestStockUploadWeightOnly(FrappeTestCase):
 	"""Round / flat items sold by weight only (MAD-252) may come with tonnes only and are reserved on the order's
 	line for the item whatever its length."""
