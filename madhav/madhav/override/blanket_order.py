@@ -28,8 +28,15 @@ class BlanketOrder(_BlanketOrder):
 			).run()
 		)
 
+		# MAD-247: receipts made against this order without a Purchase Order count too
+		received = {}
+		if self.blanket_order_type == "Purchasing":
+			from madhav.madhav.utils.blanket_receipt import received_without_order
+
+			received = received_without_order(self.name)
+
 		for d in self.items:
-			d.db_set("ordered_qty", item_ordered_qty.get(d.name, 0))
+			d.db_set("ordered_qty", flt(item_ordered_qty.get(d.name, 0)) + flt(received.get(d.name, 0)))
 
 @frappe.whitelist()
 def make_order(source_name):

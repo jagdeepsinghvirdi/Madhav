@@ -279,7 +279,9 @@ doc_events = {
             # MAD-229: from an own unit, from the start date: an internal transfer, not a purchase.
             "madhav.madhav.utils.own_units.set_internal_transfer",
             "madhav.doc_events.purchase_receipt.auto_calculation",
-            "madhav.doc_events.purchase_receipt.prevent_edit_after_quality_inspection"
+            "madhav.doc_events.purchase_receipt.prevent_edit_after_quality_inspection",
+            # MAD-247: rate of a row against a Blanket Order = ingot rate + processing charge
+            "madhav.madhav.utils.blanket_receipt.set_rates",
             ],
         "validate":[ "madhav.doc_events.purchase_receipt.create_qi","madhav.doc_events.purchase_receipt.validate",
             # MAD-244: raw-material check needed / cleared when the rows change
@@ -298,7 +300,10 @@ doc_events = {
         "on_submit": ["madhav.doc_events.purchase_receipt.after_submit",
                     #   "madhav.doc_events.purchase_receipt.create_stock_reservation"
                     #    "madhav.doc_events.purchase_receipt.round_off_stock_qty"
+                    # MAD-247: count the receipt on its Blanket Orders
+                    "madhav.madhav.utils.blanket_receipt.update_blanket_orders",
                     ],
+        "on_cancel": "madhav.madhav.utils.blanket_receipt.update_blanket_orders",
     },
     "Purchase Order": {
         "before_save": [

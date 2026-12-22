@@ -253,3 +253,177 @@ function madhav_mr_receipt_dialog(frm) {
     d.show();
     load();
 }
+
+// MAD-247 (team, 22 Dec 2026): the ingot rate is on the Blanket Order, the processing charge
+// (Trading Processing Charge: supplier, grade, section, size) is added on the Purchase Receipt.
+// Get Items From > Blanket Order: tick one or more orders; each receipt row without a Purchase
+// Order gets one, with its rate shown before it is applied.
+// Server: madhav/madhav/utils/blanket_receipt.py
+frappe.ui.form.on("Purchase Receipt", {
+    refresh(frm) {
+        if (frm.doc.docstatus === 0 && !frm.doc.is_return && frappe.model.can_read("Blanket Order")) {
+            frm.add_custom_button(__("Blanket Order"), () => madhav_blanket_receipt_dialog(frm), __("Get Items From"));
+        }
+    },
+});
+
+function madhav_blanket_receipt_dialog(frm) {
+    if (!frm.doc.supplier) {
+        frappe.msgprint(__("Choose the Supplier first."));
+        return;
+    }
+    const METHOD = "madhav.madhav.utils.blanket_receipt.";
+    const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
+    const money = (v) => (v == null ? "" : format_number(flt(v), null, 2));
+    const choices = {}; // receipt row name -> Blanket Order line ("" for none), chosen by hand or already on the row
+    const ticked = new Set();
+    let lines = [];
+    let request = 0;
+
+    (frm.doc.items || []).forEach((row) => {
+        if (row.madhav_blanket_order_item) {
+            choices[row.name] = row.madhav_blanket_order_item;
+            ticked.add(row.madhav_blanket_order_item);
+        }
+    });
+
+    const d = new frappe.ui.Dialog({
+        title: __("Get Items From Blanket Order: {0}", [frm.doc.supplier_name || frm.doc.supplier]),
+        size: "extra-large",
+        fields: [
+            { fieldtype: "HTML", fieldname: "orders_html" },
+            { fieldtype: "Section Break", label: __("Rate of each receipt row") },
+            { fieldtype: "HTML", fieldname: "rows_html" },
+        ],
+        primary_action_label: __("Apply"),
+        primary_action() {
+            // nothing ticked is allowed only to take the Blanket Orders off the rows again
+            if (!ticked.size && !(frm.doc.items || []).some((row) => row.madhav_blanket_order)) {
+                frappe.msgprint(__("Tick the Blanket Orders to receive against."));
+                return;
+            }
+            frappe.call({
+                method: METHOD + "apply",
+                args: args(),
+                freeze: true,
+                freeze_message: __("Making the rates..."),
+                callback(r) {
+                    if (r.exc || !r.message) return;
+                    frappe.model.sync(r.message);
+                    frm.dirty();
+                    frm.refresh();
+                    d.hide();
+                },
+            });
+        },
+    });
+
+    const args = () => ({ doc: frm.doc, lines: Array.from(ticked), choices: choices });
+
+    function load() {
+        frappe.call({
+            method: METHOD + "open_lines",
+            args: {
+                supplier: frm.doc.supplier,
+                company: frm.doc.company,
+                posting_date: frm.doc.posting_date,
+                exclude_receipt: frm.is_new() ? null : frm.doc.name,
+                keep: Array.from(ticked),
+            },
+            callback(r) {
+                lines = r.message || [];
+                const open = new Set(lines.map((line) => line.name));
+                // an order put On Hold or Closed since is no longer offered
+                Array.from(ticked).forEach((name) => open.has(name) || ticked.delete(name));
+                Object.keys(choices).forEach((row) => open.has(choices[row]) || delete choices[row]);
+                render_orders();
+                refresh_rows();
+            },
+        });
+    }
+
+    function render_orders() {
+        const $wrapper = d.fields_dict.orders_html.$wrapper;
+        if (!lines.length) {
+            $wrapper.html(`<p class="text-muted">${__("This supplier has no open Blanket Order with a balance (On Hold and Closed orders are not listed).")}</p>`);
+            return;
+        }
+        $wrapper.html(`<div style="max-height:35vh;overflow:auto"><table class="table table-bordered table-condensed">
+            <thead><tr><th style="width:28px"></th><th>${__("Blanket Order")}</th><th>${__("From")}</th><th>${__("To")}</th>
+            <th>${__("Item")}</th><th class="text-right">${__("Ingot Rate")}</th><th class="text-right">${__("Qty")}</th>
+            <th class="text-right">${__("Ordered / Received")}</th><th class="text-right">${__("Balance")}</th>
+            <th class="text-right">${__("On Draft Receipts")}</th></tr></thead><tbody>${lines
+                .map((line) => `<tr>
+                    <td><input type="checkbox" class="madhav-bo-line" data-name="${esc(line.name)}" ${ticked.has(line.name) ? "checked" : ""}></td>
+                    <td>${esc(line.parent)}</td><td>${esc(frappe.datetime.str_to_user(line.from_date))}</td>
+                    <td>${esc(frappe.datetime.str_to_user(line.to_date))}${line.ended ? ` <span class="text-warning">${__("ended")}</span>` : ""}</td>
+                    <td>${esc(line.item_name)} <span class="text-muted">${esc(line.item_code)}</span></td>
+                    <td class="text-right"><b>${money(line.rate)}</b></td>
+                    <td class="text-right">${line.no_limit ? __("No limit") : esc(flt(line.qty, 3))}</td>
+                    <td class="text-right">${esc(flt(line.ordered_qty, 3))}</td>
+                    <td class="text-right">${line.no_limit ? "" : esc(flt(line.balance, 3))}</td>
+                    <td class="text-right">${line.draft_qty ? esc(line.draft_qty) : ""}</td></tr>`)
+                .join("")}</tbody></table></div>`);
+        $wrapper.find(".madhav-bo-line").on("change", function () {
+            const name = $(this).attr("data-name");
+            if ($(this).prop("checked")) {
+                ticked.add(name);
+            } else {
+                ticked.delete(name);
+                Object.keys(choices).forEach((row) => choices[row] === name && delete choices[row]);
+            }
+            refresh_rows();
+        });
+    }
+
+    function refresh_rows() {
+        const mine = ++request;
+        frappe.call({
+            method: METHOD + "preview",
+            args: args(),
+            callback(r) {
+                if (mine === request && r.message) render_rows(r.message);
+            },
+        });
+    }
+
+    function render_rows(plan) {
+        const chosen = lines.filter((line) => ticked.has(line.name));
+        const options = (selected) =>
+            [`<option value="">${__("None")}</option>`]
+                .concat(chosen.map((line) => `<option value="${esc(line.name)}" ${line.name === selected ? "selected" : ""}>${esc(line.parent)} · ${money(line.rate)}</option>`))
+                .join("");
+        const table = plan.rows.length
+            ? `<div style="max-height:40vh;overflow:auto"><table class="table table-bordered table-condensed">
+                <thead><tr><th>#</th><th>${__("Item")}</th><th class="text-right">${__("Qty")}</th><th>${__("Blanket Order")}</th>
+                <th class="text-right">${__("Ingot Rate")}</th><th class="text-right">${__("Processing Charge")}</th>
+                <th class="text-right">${__("Rate")}</th><th class="text-right">${__("Rate Now")}</th></tr></thead><tbody>${plan.rows
+                    .map((row) => `<tr>
+                        <td>${esc(row.idx)}</td><td>${esc(row.item_name)} <span class="text-muted">${esc(row.item_code)}</span></td>
+                        <td class="text-right">${esc(flt(row.qty, 3))} ${esc(row.uom)}</td>
+                        <td><select class="form-control input-xs madhav-bo-choice" data-name="${esc(row.name)}">${options(row.line)}</select></td>
+                        <td class="text-right">${row.line ? money(row.ingot) : ""}</td>
+                        ${row.reason
+                            ? `<td colspan="2" class="text-danger">${__("No charge: {0}. The rate is left as it is.", [esc(row.reason)])}</td>`
+                            : `<td class="text-right">${row.line ? "+ " + money(row.charge) : ""}</td><td class="text-right"><b>${row.line ? money(row.rate) : ""}</b></td>`}
+                        <td class="text-right text-muted">${money(row.current_rate)}</td></tr>`)
+                    .join("")}</tbody></table></div>`
+            : `<p class="text-muted">${__("The receipt has no rows yet that are not from a Purchase Order. Add what was received (for example Get Items From > Material Request), then choose the Blanket Orders.")}</p>`;
+        const notes = plan.added
+            .map((x) => __("A row will be added: {0}, {1}, balance {2}.", [esc(x.item_name), esc(x.order), esc(x.qty)]))
+            .concat(plan.unused.map((order) => __("{0} is ticked but no row uses it.", [esc(order)])));
+        if (plan.order_rows) notes.push(__("{0} rows from a Purchase Order are not changed.", [plan.order_rows]));
+        d.fields_dict.rows_html.$wrapper.html(
+            table + (notes.length ? `<p class="text-muted">${notes.join("<br>")}</p>` : "") +
+            `<p class="text-muted">${__("Processing charges are in the list")}
+                <a href="/app/trading-processing-charge?supplier=${encodeURIComponent(frm.doc.supplier)}" target="_blank">${__("Trading Processing Charge")}</a>.</p>`
+        );
+        d.fields_dict.rows_html.$wrapper.find(".madhav-bo-choice").on("change", function () {
+            choices[$(this).attr("data-name")] = $(this).val();
+            refresh_rows();
+        });
+    }
+
+    d.show();
+    load();
+}
