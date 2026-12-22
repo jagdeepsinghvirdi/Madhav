@@ -11,6 +11,7 @@ from frappe.utils import flt, cint
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_available_qty_to_reserve
 from madhav.madhav.utils.stock_piece_utils import absorb_rounding_dust
 from madhav.madhav.utils.close_sales_order import is_for_mill
+from madhav.madhav.utils.production_allowance import order_allowance, row_uses_order_allowance, rows_by_order
 from madhav.api import FINISHED_ORDER_STATUSES
 
 # MAD-253 (team, 21 Dec 2026): a row made into For Mill (EXTRA) is free stock,
@@ -478,6 +479,7 @@ class FinishWorkOrder(Document):
         # red rows only; enforce them here so Save lists them and Submit
         # (validate runs again) still blocks anything that slipped through.
         self.validate_entry_values()
+        self.check_order_allowance()
         # RM is user-entered and split by ready/basis qty. All stock-readiness
         # errors (RM pool, scrap, WH, dimensions) run on manual Save below —
         # not on Fetch auto-save, and not delayed until Approve.
@@ -625,7 +627,9 @@ class FinishWorkOrder(Document):
                     title=frappe._("Invalid Entry"),
                 )
 
-            if not cint(row.make_it_unplanned):
+            if row_uses_order_allowance(row):
+                pass  # with the order's other rows, below (check_order_allowance)
+            elif not cint(row.make_it_unplanned):
                 # Strict cap, compared at stock precision: anything above
                 # Qty × (1 + overproduction %) is rejected, even 0.001
                 # (e.g. 0.462 at 100% → 0.924 allowed, 0.925 rejected).
@@ -695,6 +699,25 @@ class FinishWorkOrder(Document):
                     ),
                     title=frappe._("Invalid Entry"),
                 )
+
+    def check_order_allowance(self):
+        """Extra production of an order's rows stays within the order's 20 % (team
+        feedback 22, point 4), see order_allowance()."""
+        for sales_order, rows in rows_by_order(self.pending_work_orders).items():
+            limit = order_allowance(sales_order, rows)
+            if limit.extra <= limit.left + 0.0005:
+                continue
+            self._collect_save_error(
+                frappe._(
+                    "Pending Work Orders Row {0}: {1} t more than planned for Sales Order {2}, but only {3} t of the "
+                    "order's 20% extra ({4} t of its {5} t) is left. Lower Actual Ready Qty, or put the rest on a row "
+                    "with Make it unplanned."
+                ).format(
+                    ", ".join(str(r.idx) for r in rows), flt(limit.extra, 3), frappe.bold(sales_order),
+                    flt(limit.left, 3), flt(limit.pool, 3), flt(limit.ordered, 3),
+                ),
+                title=frappe._("More than the order's 20%"),
+            )
 
     def update_totals(self):
         total_wo_qty = 0

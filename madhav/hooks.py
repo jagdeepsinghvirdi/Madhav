@@ -260,7 +260,11 @@ doc_events = {
         "madhav.doc_events.purchase_invoice.validate_pr_rejected_qty_has_return",
     ],
     # MAD-244: raw-material rows checked (Verify) before Submit, also a workflow Approve
-    "validate": "madhav.madhav.utils.rm_verification.validate",
+    "validate": [
+        "madhav.madhav.utils.rm_verification.validate",
+        # MAD-244 (team, 22 Dec): direct invoice = Update Stock on; value credit / debit note = off
+        "madhav.madhav.utils.update_stock_rule.validate",
+    ],
     "before_submit": "madhav.madhav.utils.rm_verification.before_submit",
     "on_submit": "madhav.doc_events.purchase_invoice.on_submit",
 },
@@ -328,7 +332,11 @@ doc_events = {
     },
     "Stock Reservation Entry": {
         # MAD-246: no new reservation for an order line closed by Close Lines.
-        "validate": "madhav.madhav.utils.close_lines.refuse_reservation_for_closed_line",
+        "validate": [
+            "madhav.madhav.utils.close_lines.refuse_reservation_for_closed_line",
+            # MAD-254 (team, 22 Dec): not by hand for the Extra Production Customer.
+            "madhav.madhav.utils.extra_production.refuse_reservation_entry",
+        ],
         "on_submit": "madhav.doc_events.stock_reservation_entry.on_submit",
         "on_update": "madhav.doc_events.stock_reservation_entry.on_update",
         "before_update_after_submit": "madhav.doc_events.stock_reservation_entry.before_update_after_submit",
@@ -403,6 +411,8 @@ doc_events = {
     "Item": {
         # MAD-244 (team, 21 Dec): only a System Manager changes Inspection Required before Purchase.
         "validate": "madhav.doc_events.item.lock_inspection_required",
+        # MAD-252 (team, 22 Dec): new round and flat trading items are sold by weight only.
+        "before_insert": "madhav.doc_events.item.tick_round_and_flat",
     },
     "Customer": {
         # Audit 12 Dec (gap 9): no second active customer with the same GSTIN.

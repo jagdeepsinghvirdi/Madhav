@@ -17,9 +17,10 @@ Free stock in For Mill (EXTRA) is never shown against an order (MAD-253, team,
 21 Dec 2026): "any material located in the For Mill (EXTRA) - MUPL warehouse
 represents unreserved, free stock and must not be mapped or displayed against
 any Sales Order or Party". A bar the mill made under an order's Work Order and
-sent to For Mill shows with the customer, PO and order blank. Stock reserved
-in For Mill (For Mill Stock on the Production Plan, MAD-177) is a real
-reservation and still shows its order, with Reserved ticked.
+sent to For Mill shows with the customer, PO and order blank. Stock still
+reserved in For Mill shows them blank too, with Reserved ticked (team feedback
+22, 22 Dec: "FOR mill warehouse customer name and order reference is still
+exists").
 """
 
 from collections import OrderedDict
@@ -280,6 +281,8 @@ def get_data(filters):
 			batch_no=batch_no if show_batch else None)
 		for r, s_qty, s_pcs in slices:
 			line = lines.get(r.so_detail) or frappe._dict()
+			if is_for_mill(wh) and (customers or order_filtered):
+				continue  # shown without a customer or order, so not found by one
 			if customers and line.customer not in customers:
 				continue
 			if order_filtered and not line_matches(r.sales_order, line, order_filter):
@@ -287,6 +290,12 @@ def get_data(filters):
 			row = dict(base, customer=line.customer, customer_name=line.customer_name, po_no=line.po_no,
 				sales_order=r.sales_order, length=flt(line.length_size), assorted_length=line.assorted_length,
 				delivery_date=line.delivery_date, reserved=1)
+			if is_for_mill(wh):
+				# Team feedback 22 (MAD-253): no customer or order on any For Mill row, also when the
+				# stock is still reserved there (reserved before MAD-255 moved it to Finished Goods RD).
+				# Reserved stays ticked, so nobody takes it for free stock.
+				row.update(customer=None, customer_name=None, po_no=None, sales_order=None, delivery_date=None,
+					length=flt(info.average_length, 2), assorted_length=None)
 			add(tuple(row.get(k) for k in ("customer", "sales_order", "item_code", "length", "assorted_length",
 				"warehouse", "batch_no", "delivery_date", "reserved")), row, s_qty, s_pcs)
 		if free_qty <= EPS:

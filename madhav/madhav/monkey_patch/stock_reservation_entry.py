@@ -720,6 +720,14 @@ def create_stock_reservation_entries_for_so_items(
             from_voucher_type=from_voucher_type,
             notify=notify,
         )
+    from madhav.madhav.utils.extra_production import is_extra_production_order, refuse_reservation
+
+    if not from_voucher_type and is_extra_production_order(sales_order.name):
+        # MAD-254 (team, 22 Dec 2026): no reservation for the Extra Production Customer.
+        # The Reserve button says so; submitting the order just reserves nothing.
+        if items_details:
+            refuse_reservation(sales_order.name)
+        return
     from madhav.madhav.utils.qc_line import line_quality_required
 
     items_details = list(items_details or [])

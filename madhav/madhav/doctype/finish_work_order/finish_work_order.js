@@ -390,16 +390,12 @@ frappe.ui.form.on("Pending Work Orders", {
         let row = locals[cdt][cdn];
         update_fwo_work_order_totals(frm);
 
-        frappe.db.get_single_value("Manufacturing Settings",
-            "overproduction_percentage_for_work_order"
-        ).then((percentage) => {
-            percentage = flt(percentage) || 0;
-            let multiplier = 1 + (percentage / 100);
-            let max_allowed = flt(row.qty) * multiplier;
-
-            if (flt(row.ready_qty) > max_allowed) {
-                frappe.msgprint(
-                    __('Ready Qty cannot be greater than Qty by more than {0}%', [percentage])
+        fwo_row_limit(row).then((limit) => {
+            if (flt(row.ready_qty, 3) > flt(limit.max_qty, 3)) {
+                frappe.msgprint(limit.order_left === undefined
+                    ? __('Ready Qty cannot be greater than Qty by more than {0}%', [limit.percentage])
+                    : __("Ready Qty can be at most {0} t: only {1} t is left of the 20% extra of Sales Order {2}.",
+                        [limit.max_qty, limit.order_left, row.sales_order])
                 );
                 frappe.model.set_value(cdt, cdn, 'ready_qty', row.qty);
             }
@@ -412,16 +408,11 @@ frappe.ui.form.on("Pending Work Orders", {
     ready_pieces(frm, cdt, cdn) {
         let row = locals[cdt][cdn];
 
-        frappe.db.get_single_value("Manufacturing Settings",
-            "overproduction_percentage_for_work_order"
-        ).then((percentage) => {
-            percentage = flt(percentage) || 0;
-            let multiplier = 1 + (percentage / 100);
-            let max_allowed = flt(row.pieces) * multiplier;
-
-            if (flt(row.ready_pieces) > max_allowed) {
+        fwo_row_limit(row).then((limit) => {
+            // An order's row is limited by weight only (the order's 20%).
+            if (limit.order_left === undefined && flt(row.ready_pieces) > limit.max_pieces) {
                 frappe.msgprint(
-                    __('Ready Pieces cannot be greater than Pieces by more than {0}%', [percentage])
+                    __('Ready Pieces cannot be greater than Pieces by more than {0}%', [limit.percentage])
                 );
                 frappe.model.set_value(cdt, cdn, 'ready_pieces', row.pieces);
             }
@@ -513,6 +504,24 @@ frappe.ui.form.on("Pending Work Orders", {
         update_fwo_work_order_totals(frm);
     }
 });
+
+// Team feedback 22 (22 Dec 2026), point 4: extra production on an order's row is limited by what is left of the
+// order's 20%, as in the Batch-Wise Reservation Tool; every other row by the over-production % as before.
+// The server decides which (production_allowance.py) and checks the order's rows together on Save.
+async function fwo_row_limit(row) {
+    if (row.sales_order && row.work_order && !cint(row.make_it_unplanned)) {
+        const r = await frappe.call({
+            method: "madhav.madhav.utils.production_allowance.row_limit",
+            args: { row: { work_order: row.work_order, sales_order: row.sales_order, qty: row.qty,
+                make_it_unplanned: row.make_it_unplanned, target_warehouse: row.target_warehouse } },
+        });
+        if (r.message) return { max_qty: r.message.max_qty, order_left: r.message.left };
+    }
+    const percentage = flt(await frappe.db.get_single_value("Manufacturing Settings",
+        "overproduction_percentage_for_work_order"));
+    const multiplier = 1 + percentage / 100;
+    return { percentage, max_qty: flt(row.qty) * multiplier, max_pieces: flt(row.pieces) * multiplier };
+}
 
 // MAD-253: the same fields the server clears (finish_work_order.py).
 const FOR_MILL_CLEARED_FIELDS = ["party", "party_name", "po_no", "sales_order", "old_sales_order"];

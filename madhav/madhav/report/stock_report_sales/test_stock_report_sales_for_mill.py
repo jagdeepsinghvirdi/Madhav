@@ -73,13 +73,21 @@ class TestForMillIsFreeStock(FrappeTestCase):
 		self.assertEqual(self._run(stock, made_for=made_for, filters={"customer": ["C2"]})[0], [])
 		self.assertEqual(self._run(stock, made_for=made_for, filters={"sales_order": "SO-1"})[0], [])
 
-	def test_reserved_stock_in_for_mill_keeps_its_order(self):
-		# For Mill Stock on the Production Plan (MAD-177) reserves there for an order line.
+	def test_reserved_stock_in_for_mill_shows_no_order_but_stays_reserved(self):
+		"""Team feedback 22 (22 Dec): FG001063, 0.865 t reserved in For Mill for MU-SO26-00946 before MAD-255,
+		still showed Modern Metals. Blank now; Reserved ticked and the bar's own length."""
 		stock = {("FG000465", "B1", FOR_MILL): 0.5}
 		res = [frappe._dict(sales_order="SO-R", so_detail="L1", warehouse=FOR_MILL, batch_no="B1",
 			left_qty=0.5, left_pieces=4)]
 		data, _ = self._run(stock, reservations=res, made_for={"B1": ("SO-1", None)})
-		self.assertEqual(self.rows(data), [("B1", FOR_MILL, "Bravo", "PO-1", "SO-R", 1)])
+		self.assertEqual(self.rows(data), [("B1", FOR_MILL, None, None, None, 1)])
+		self.assertEqual((data[0].length, data[0].delivery_date, data[0].customer), (6.8, None, None))
+		for filters in ({"customer": ["C1"]}, {"sales_order": "SO-R"}):
+			self.assertEqual(self._run(stock, reservations=res, filters=filters)[0], [])
+		# The same reservation outside For Mill still shows its order.
+		stock = {("FG000465", "B1", FG): 0.5}
+		res[0].warehouse = FG
+		self.assertEqual(self.rows(self._run(stock, reservations=res)[0]), [("B1", FG, "Bravo", "PO-1", "SO-R", 1)])
 
 
 class TestForMillOnRealData(FrappeTestCase):

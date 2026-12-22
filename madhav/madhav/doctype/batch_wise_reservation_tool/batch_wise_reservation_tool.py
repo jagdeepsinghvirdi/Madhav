@@ -801,6 +801,9 @@ class BatchWiseReservationTool(Document):
 		cancel_qc_moves(self.doctype, self.name)
 
 	def validate(self):
+		from madhav.madhav.utils.extra_production import refuse_reservation_in_tool
+
+		refuse_reservation_in_tool(self)
 		self._validate_reservation_within_batch()
 		self._validate_pieces_match_qty()
 		self._validate_qc_lines_not_from_qc_warehouse()

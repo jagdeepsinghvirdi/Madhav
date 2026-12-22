@@ -496,9 +496,9 @@ class TestFb7QtyFollowsPieces(FrappeTestCase):
 		row = fb7_rows(bulk)[0]
 		self.assertAlmostEqual(row["balance_weight"], 1.198, 6)
 		self.assertFalse(po_sheet.line_is_complete(row))
-		# Weight over-sent while pieces remain: left as it is (open question to the team).
+		# Weight over-sent while pieces remain: 0, as in SO Consolidated Status (team feedback 22, MAD-245).
 		bulk = FakeBulk([fb7_line("L1", pieces=53, qty=34.003)], dispatch={"L1": (51, 34.5)})
-		self.assertAlmostEqual(fb7_rows(bulk)[0]["balance_weight"], -0.497, 6)
+		self.assertEqual(fb7_rows(bulk)[0]["balance_weight"], 0)
 
 	def test_line_without_pieces_keeps_its_qty(self):
 		bulk = FakeBulk([fb7_line("L1", pieces=0, qty=5)], pwo=[fb7_pwo("P1", ready_qty=4.99)], dispatch={"L1": (0, 4.99)})

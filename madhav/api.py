@@ -129,8 +129,11 @@ def preview_stock_reservation(source_name, items_details):
     )
     if isinstance(items_details, str):
         items_details = json.loads(items_details)
+    from madhav.madhav.utils.extra_production import refuse_reservation
+
     sales_order = frappe.get_doc("Sales Order", source_name)
     sales_order.check_permission("read")
+    refuse_reservation(sales_order.name)
     return preview_reservation_rows(sales_order, items_details)
 
 
