@@ -30,6 +30,12 @@ sub-groups) only; anything else there is left and listed. Steps release, issue, 
 no repost. The count file is read at run time (count_file: a File URL such as /private/files/x.xlsx, or a path
 on the server when run from Python). Without it the job issues out and stops; run it again with the file to
 upload. Its own state file (stock_cutover_trading_state.json), its own job id.
+
+Team feedback 22 (22 Dec 2026), the count itself: closing stock of 20 Dec, 287 rows, part of it in Finished
+Goods RD - MUPL (reserved for orders) and part in For Mill (EXTRA). So the count may name those two warehouses
+as well; trading stock already there is kept and the count comes on top. What was received after the count
+(Purchase Receipts dated after TRADING_COUNTED_ON) is not in it: those batches stay where they are
+(kept_batches). fg_rate "file" takes the file's own rate column, "erp" the item's valuation rate.
 """
 import json
 import os
@@ -63,6 +69,8 @@ TRADING_GROUP = "TRADING"
 TRADING_COST_CENTER = COST_CENTER
 TRADING_BRANCH = BRANCH
 TRADING_STEPS = ("release", "issue", "upload", "check")
+TRADING_COUNT_WAREHOUSES = ("Finished Goods RD - MUPL", FOR_MILL)  # the count may name these too
+TRADING_COUNTED_ON = "2026-12-20"  # closing stock of this day: later receipts are not in the count
 UPLOAD_ROWS = 1000  # rows per Stock Upload (it takes at most 2,000)
 
 
@@ -90,8 +98,36 @@ def get_scope(scope=None):
 		return frappe._dict(name="trading", warehouses=(TRADING_WAREHOUSE,), item_groups=item_group_tree(TRADING_GROUP),
 			cost_center=TRADING_COST_CENTER, branch=TRADING_BRANCH, state_file="stock_cutover_trading_state.json",
 			job_id=JOB_ID + "_trading", steps=TRADING_STEPS, label="Trading stock count", what="trading stock",
-			source="team feedback 21: issue out the trading stock", count_source="team's trading count")
+			source="team feedback 21: issue out the trading stock", count_source="team's trading count",
+			count_warehouses=TRADING_COUNT_WAREHOUSES, keep_received_after=TRADING_COUNTED_ON)
 	frappe.throw(f"Unknown scope {scope}: 'rolling' or 'trading'")
+
+
+def count_warehouses(s):
+	"""Warehouses the count may name beside the scope's own: they are not issued out."""
+	return tuple(w for w in (s.get("count_warehouses") or (FOR_MILL,)) if w not in s.warehouses)
+
+
+def kept_batches(scope=None):
+	"""{batch: first receipt date} of the scope's batches first bought after the count: not in it, so not issued
+	out (team feedback 22: 222.81 t received on 21 and 22 Dec, RDPROS26-00524 to 00528)."""
+	s = get_scope(scope)
+	if not s.get("keep_received_after"):
+		return {}
+	return {b: str(d) for b, d in frappe.db.sql(
+		"""select e.batch_no, min(s.posting_date) first from `tabStock Ledger Entry` s
+		join `tabSerial and Batch Entry` e on e.parent = s.serial_and_batch_bundle
+		where s.is_cancelled = 0 and s.warehouse in %(w)s and s.actual_qty > 0
+			and s.voucher_type in ('Purchase Receipt', 'Purchase Invoice')""" + _in_groups(s.item_groups, "s.item_code") + """
+		group by e.batch_no having first > %(d)s""",
+		{"w": tuple(s.warehouses), "groups": tuple(s.item_groups or ()), "d": s.keep_received_after})}
+
+
+def kept_stock(warehouse, scope=None):
+	"""t of the kept batches in the warehouse."""
+	s = get_scope(scope)
+	keep = kept_batches(s)
+	return flt(sum(q for _, b, q in batch_balances(warehouse, s.item_groups) if b in keep), 3) if keep else 0.0
 
 
 def _in_groups(groups, column):
@@ -262,6 +298,13 @@ def open_reservations(scope=None):
 		mine = set(frappe.get_all("Item", filters={"name": ["in", list({r.item_code for r in sres})],
 			"item_group": ["in", s.item_groups]}, pluck="name"))
 		sres = [r for r in sres if r.item_code in mine]
+	keep = kept_batches(s)
+	if keep and sres:
+		batches = defaultdict(set)
+		for d in frappe.get_all("Serial and Batch Entry", filters={"parent": ["in", [r.name for r in sres]],
+				"parenttype": "Stock Reservation Entry"}, fields=["parent", "batch_no"]):
+			batches[d.parent].add(d.batch_no)
+		sres = [r for r in sres if not batches[r.name] or not batches[r.name] <= set(keep)]
 	return sres
 
 
@@ -298,11 +341,14 @@ def batch_balances(warehouse, item_groups=None):
 	)]
 
 
-def issue_rows(warehouse, item_groups=None):
+def issue_rows(warehouse, item_groups=None, keep=()):
 	"""What the warehouse holds: Material Issue rows (each batch with its weight and bars; non-batch items),
-	rows to bring a batch that is below zero up to 0 first, and what is left (crumbs, non-batch below zero)."""
+	rows to bring a batch that is below zero up to 0 first, and what is left (crumbs, non-batch below zero).
+	Batches in keep are not touched."""
 	rows, up, left = [], [], []
 	for item, batch, q in batch_balances(warehouse, item_groups):
+		if batch in keep:
+			continue
 		if q < 0:
 			up.append(frappe._dict(item_code=item, warehouse=warehouse, batch_no=batch, qty=flt(-q, 3), pieces=0))
 			continue
@@ -359,7 +405,7 @@ def issue_out(state, account, posting, commit, scope=None):
 	for wh in s.warehouses:
 		if done.get(wh, {}).get("done"):
 			continue
-		rows, up, left = issue_rows(wh, s.item_groups)
+		rows, up, left = issue_rows(wh, s.item_groups, kept_batches(s))
 		docs = list(done.get(wh, {}).get("docs", []))
 		if up and not done.get(wh, {}).get("brought up to 0"):
 			# Below zero (a batch, or a non-batch item such as RMA00001): up to 0 first, at the item's rate. The count
@@ -556,19 +602,20 @@ def _attached_only(source):
 		frappe.throw("Give the count file as an attached File URL (/private/files/...)")
 
 
-def prepare_count(rows, scope=None, rate_map=None):
+def prepare_count(rows, scope=None, rate_map=None, fg_rate="erp"):
 	"""Check the count rows and give each its warehouse and rate. Returns (rows, errors, warnings).
 
-	Rows: a blank warehouse is the scope's first warehouse; any other warehouse than the scope's or For Mill is
-	refused (its stock was not issued out, the count would come on top). An item outside the scope's groups is
-	refused for the same reason. Rate: the ERP's (taken before the issue-out), else the file's. A round/flat item
+	Rows: a blank warehouse is the scope's first warehouse; any other warehouse than the scope's and its count
+	warehouses is refused (its stock was not issued out, the count would come on top). An item outside the scope's
+	groups is refused for the same reason. Rate: the ERP's (taken before the issue-out), else the file's; with
+	fg_rate "file" the other way round. A round/flat item
 	ticked "Sold by Weight Only" may come with tonnes only (no length, no pieces); any other batch item without
 	them is only warned about. Non-batch items come in by a Material Receipt, batch items by Stock Upload."""
 	s = get_scope(scope)
 	rate_map = rate_map or {}
 	from madhav.madhav.utils import weight_only
 
-	allowed = set(s.warehouses) | {FOR_MILL}
+	allowed = set(s.warehouses) | set(count_warehouses(s))
 	groups = set(s.item_groups or ())
 	out, errors, warnings = [], [], []
 	for n, r in enumerate(rows, 1):
@@ -599,6 +646,8 @@ def prepare_count(rows, scope=None, rate_map=None):
 		r["weight_only"] = weight_only.is_weight_only(code)
 		erp = flt(rate_map.get(f"{code}|{r['warehouse']}")) or flt(rate_map.get(f"{code}|{s.warehouses[0]}")) \
 			or flt(item_rate(code, r["warehouse"]), 2)
+		if fg_rate == "file" and flt(r.get("rate")):
+			erp = 0
 		r["rate"] = flt(erp or r.get("rate"), 2)
 		r["rate_from"] = "erp" if erp else "file"
 		if r["rate"] <= 0:
@@ -660,7 +709,8 @@ def upload_count(state, account, posting, commit, scope=None):
 
 def check_count(state, scope=None):
 	"""Each warehouse's stock of scope items against the count. Rows that Stock Upload sent to For Mill (an order
-	that cannot take them) are counted there; For Mill also keeps what it held before (it is not issued out)."""
+	that cannot take them) are counted there; the count's other warehouses also keep what they held before (they are
+	not issued out), and the scope's own keep what was received after the count."""
 	s = get_scope(scope)
 	exp = defaultdict(float)
 	for r in state["count"]["rows"]:
@@ -671,12 +721,12 @@ def check_count(state, scope=None):
 			if flt(d.for_mill_qty) > EPS and d.warehouse != FOR_MILL:
 				exp[d.warehouse] -= flt(d.for_mill_qty)
 				exp[FOR_MILL] += flt(d.for_mill_qty)
-	whs = tuple(s.warehouses) + ((FOR_MILL,) if FOR_MILL not in s.warehouses else ())
+	whs = tuple(s.warehouses) + count_warehouses(s)
 	before = state.get("before") or {}
 	now = stock(whs, s.item_groups)
 	out = {}
 	for w in whs:
-		base = 0 if w in s.warehouses else flt((before.get(w) or [0])[0])
+		base = kept_stock(w, s) if w in s.warehouses else flt((before.get(w) or [0])[0])
 		want = flt(base + exp.get(w, 0), 3)
 		out[w] = {"count": want, "erp": now[w][0], "value": now[w][1], "ok": abs(want - now[w][0]) <= 0.01}
 	return out
@@ -753,7 +803,8 @@ def run(account, fg_rate="erp", commit=True, only=None, repost=False, scope=None
 	state.setdefault("posting", [nowdate(), nowtime()])
 	posting = tuple(state["posting"])
 	if trading:
-		state.setdefault("before", stock(tuple(s.warehouses) + (FOR_MILL,), s.item_groups))
+		state.setdefault("before", stock(tuple(s.warehouses) + count_warehouses(s), s.item_groups))
+		state.setdefault("kept, received after the count", kept_batches(s))
 		state.setdefault("left out", left_out(s))
 		state.setdefault("open drafts", open_drafts(s))
 	else:
@@ -763,7 +814,7 @@ def run(account, fg_rate="erp", commit=True, only=None, repost=False, scope=None
 		state["rates"] = scope_rates(s) if trading else rates(fg_rate)  # before anything goes out
 	if trading and count_file:
 		if not state.get("count"):
-			rows, errors, warnings = prepare_count(read_count(count_file), s, state["rates"])
+			rows, errors, warnings = prepare_count(read_count(count_file), s, state["rates"], fg_rate)
 			if errors:
 				frappe.throw("The count file has rows to correct first:<br>" + "<br>".join(errors[:50]))
 			state["count"] = {"file": str(count_file), "rows": rows, "warnings": warnings, "summary": count_summary(rows),
@@ -805,7 +856,7 @@ def run(account, fg_rate="erp", commit=True, only=None, repost=False, scope=None
 			state["check"] = check_count(state, s) if (state.get("upload") or {}).get("done") else None
 			state["running balance differs from batches"] = [dict(x) for x in balance_mismatches(s.warehouses, s.item_groups)]
 			state["gl of the job"] = money_of(job_vouchers(state))
-			state["after"] = stock(tuple(s.warehouses) + (FOR_MILL,), s.item_groups)
+			state["after"] = stock(tuple(s.warehouses) + count_warehouses(s), s.item_groups)
 			state["left out"] = left_out(s)
 		else:
 			state["check"] = check()
@@ -820,23 +871,26 @@ def run(account, fg_rate="erp", commit=True, only=None, repost=False, scope=None
 	return state
 
 
-def preview_trading(count_file=None):
+def preview_trading(count_file=None, fg_rate="erp"):
 	"""What the trading job would do now. Changes nothing."""
 	s = get_scope("trading")
 	now = stock(s.warehouses, s.item_groups)
 	r = scope_rates(s)
-	issue = {}
+	issue, keep = {}, kept_batches(s)
 	for w in s.warehouses:
-		rows, up, left = issue_rows(w, s.item_groups)
+		rows, up, left = issue_rows(w, s.item_groups, keep)
 		issue[w] = {"rows": len(rows), "batches": sum(1 for x in rows if x.batch_no), "t": flt(sum(x.qty for x in rows), 3),
-			"value (Rs)": now[w][1], "brought up to 0 first": [[x.item_code, x.batch_no, x.qty] for x in up], "left": left}
-	value = flt(sum(v for _, v in now.values()), 2)
+			"kept, received after the count (t)": kept_stock(w, s), "value of all of it (Rs)": now[w][1], "brought up to 0 first": [[x.item_code, x.batch_no, x.qty] for x in up], "left": left}
+	kept_value = sum(q * flt(frappe.db.get_value("Bin", {"item_code": i, "warehouse": w}, "valuation_rate"))
+		for w in s.warehouses for i, b, q in (batch_balances(w, s.item_groups) if keep else []) if b in keep)
+	value = flt(sum(v for _, v in now.values()) - kept_value, 2)
 	out = {
 		"item groups": list(s.item_groups),
 		"cost center": s.cost_center, "branch": s.branch,
 		"stock now (trading items)": now,
 		"issue out": issue,
-		"books (Rs)": {"Cost of Goods Sold - MUPL (or the account given)": value, "Stock In Hand - MUPL": -value},
+		"kept batches, received after the count": keep,
+		"books, issue-out only, about (Rs)": {"Cost of Goods Sold - MUPL (or the account given)": value, "Stock In Hand - MUPL": -value},
 		"left out (not trading)": left_out(s),
 		"items without a rate": sorted(k for k, v in r.items() if not v),
 		"open reservations": [dict(x) for x in open_reservations(s)],
@@ -845,7 +899,7 @@ def preview_trading(count_file=None):
 		"state": {k: v for k, v in load_state(s).items() if k not in ("rates", "count")},
 	}
 	if count_file:
-		rows, errors, warnings = prepare_count(read_count(count_file), s, r)
+		rows, errors, warnings = prepare_count(read_count(count_file), s, r, fg_rate)
 		out["count"] = dict(count_summary(rows), errors=errors, warnings=warnings[:200])
 	return out
 
@@ -856,7 +910,7 @@ def preview(fg_rate="erp", scope=None, count_file=None):
 	frappe.only_for("System Manager")
 	if get_scope(scope).name == "trading":
 		_attached_only(count_file)
-		return preview_trading(count_file)
+		return preview_trading(count_file, fg_rate)
 	c = count()
 	r = rates(fg_rate)
 	value_in = sum(flt(x["qty"]) * flt(r[f"{x['item_code']}|{x['warehouse']}"]) for x in c["fg"] + c["rm"] + c["scrap"])
