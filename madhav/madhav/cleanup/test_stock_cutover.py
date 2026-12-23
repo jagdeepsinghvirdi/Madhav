@@ -211,7 +211,8 @@ def _open_weight_only_line():
 		join `tabSales Order` so on so.name = soi.parent join tabItem i on i.name = soi.item_code
 		where so.docstatus = 1 and so.status not in ('Closed', 'Completed', 'On Hold', 'Cancelled')
 			and i.sold_by_weight_only = 1 and i.has_batch_no = 1 and i.create_new_batch = 1 and i.disabled = 0
-			and soi.stock_qty - soi.delivered_qty > 1 and ifnull(soi.length_size, 0) > 0
+			and soi.stock_qty - greatest(soi.delivered_qty, ifnull(soi.stock_reserved_qty, 0)) > 1 and ifnull(soi.length_size, 0) > 0
+			and not exists (select 1 from `tabSales Order Item` o where o.parent = soi.parent and o.item_code = soi.item_code and o.name != soi.name)
 		order by so.name desc limit 1""", as_dict=True)
 
 

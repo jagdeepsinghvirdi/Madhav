@@ -76,6 +76,7 @@ class TestDuplicatedRowOnRealData(FrappeTestCase):
 			join `tabWork Order` wo on wo.name = p.work_order
 			where ifnull(p.sales_order, '') != '' and ifnull(p.party_name, '') != ''
 				and ifnull(wo.sales_order, '') != '' and p.make_it_unplanned = 0
+				and ifnull(p.target_warehouse, '') not like 'For Mill%'  -- extra production goes there by itself (MAD-254)
 			order by f.creation desc limit 1
 			""",
 			as_dict=True,

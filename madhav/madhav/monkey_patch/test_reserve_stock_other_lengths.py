@@ -334,7 +334,7 @@ class TestReserveStockOtherLengths(FrappeTestCase):
 		# Less than half a bar short (MU-SO26-00509 row 45: 0.002 t on 8 m bars).
 		self.batch("A", 12.0, "2026-11-20", 2.998)
 		self.batch("B", 7.0, "2026-09-01", 5.0)
-		with patch.object(sre_patch.frappe, "get_cached_value", side_effect=lambda dt, n, f: 1 if f == "has_batch_no" else 20):
+		with patch.object(sre_patch.frappe, "get_cached_value", side_effect=lambda dt, n, f: {"has_batch_no": 1, "sold_by_weight_only": 0}.get(f, 20)):
 			(p,) = self.preview(self.row(3.0))
 		self.assertEqual((p.needs_pick, p.other_batches), (0, []))
 
