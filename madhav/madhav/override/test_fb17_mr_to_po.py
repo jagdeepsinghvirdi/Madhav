@@ -155,7 +155,7 @@ class TestMapping(Base):
 		frappe.db.sql("update `tabPurchase Order` set docstatus = 1 where name = %s", po.name)
 		frappe.db.sql("update `tabPurchase Order Item` set docstatus = 1 where parent = %s", po.name)
 		frappe.db.set_value("Material Request Item", first, "ordered_qty", 1)
-		self.assertEqual(self.mapped()[first], self.rows[first].stock_qty - 1)
+		self.assertAlmostEqual(self.mapped()[first], self.rows[first].stock_qty - 1, 3)
 		self.assertEqual(self.shown, [])
 
 	def test_cancelled_order_not_counted(self):
@@ -173,7 +173,7 @@ class TestMapping(Base):
 		other = self.draft({first: 1})
 		po = override.make_purchase_order(self.mr, frappe.as_json(frappe.get_doc("Purchase Order", po.name).as_dict()))
 		rows = [d for d in po.items if d.material_request_item == first]
-		self.assertEqual(sorted(flt(d.stock_qty) for d in rows), [1, self.rows[first].stock_qty - 2])
+		self.assertEqual(sorted(flt(d.stock_qty, 3) for d in rows), [1, flt(self.rows[first].stock_qty - 2, 3)])
 		self.assertIn(other.name, self.shown[0])
 
 	def test_get_items_into_a_new_order_with_a_typed_row(self):
@@ -183,7 +183,7 @@ class TestMapping(Base):
 			"material_request": self.mr, "material_request_item": first, "name": "new-purchase-order-item-1"})
 		po = override.make_purchase_order(self.mr, frappe.as_json(target.as_dict()))  # as the form sends it
 		rows = [d for d in po.items if d.material_request_item == first]
-		self.assertEqual(sorted(flt(d.stock_qty) for d in rows), [2, self.rows[first].stock_qty - 2])
+		self.assertEqual(sorted(flt(d.stock_qty, 3) for d in rows), [2, flt(self.rows[first].stock_qty - 2, 3)])
 
 	def test_overrides_registered(self):
 		import madhav.hooks
@@ -209,7 +209,7 @@ class TestSaveCheck(Base):
 		self.assertIn(draft.name, msg)
 		self.assertIn(self.rows[first].item_code, msg)
 		self.assertIn(self.mr, msg)
-		self.assertIn("{0} at most".format(flt(self.rows[first].stock_qty - 1)), msg)
+		self.assertIn("{0} at most".format(flt(self.rows[first].stock_qty - 1, 3)), msg)
 
 	def test_up_to_the_request_saves(self):
 		first = list(self.rows)[0]

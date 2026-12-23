@@ -17,6 +17,7 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt
 
 from madhav.madhav.utils import own_transfer as ot
+from madhav.madhav.utils.extra_production import extra_production_customer
 from madhav.patches.v1_0 import mad228_link_unit_2_address as unit_2_patch
 from madhav.patches.v1_0 import mad228_link_warehouse_addresses as link_patch
 
@@ -401,15 +402,16 @@ class TestTwoOrdersOnOneBatch(ReservedCase):
 
 
 def open_line_other(line):
-	"""Another open line of the same item, without QC."""
+	"""Another open line of the same item, without QC, that takes reservations (MAD-254)."""
 	rows = frappe.db.sql(
 		"""select soi.parent so, soi.name line, soi.item_code
 		from `tabSales Order Item` soi join `tabSales Order` so on so.name = soi.parent
 		where so.docstatus = 1 and so.status in ('To Deliver and Bill', 'To Deliver')
 			and soi.item_code = %s and soi.name != %s
 			and ifnull(soi.quality_required, 0) = 0 and ifnull(so.quality_required, 0) = 0
+			and so.customer != %s
 		limit 1""",
-		(line.item_code, line.line),
+		(line.item_code, line.line, extra_production_customer() or ""),
 		as_dict=True,
 	)
 	return rows[0] if rows else None

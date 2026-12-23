@@ -58,7 +58,7 @@ const set_sample_from_reference = (frm) => {
 		if (!frm._max_sample_size_from_pr) return;
 		if (flt(frm.doc.sample_size) <= 0.001 && frm._max_sample_size_from_pr > 0.001) {
 			frm.set_value("sample_size", frm._max_sample_size_from_pr);
-			if (!flt(frm.doc.sample_length_size) && flt(row.average_length)) frm.set_value("sample_length_size", row.average_length);
+			if (frm.fields_dict.sample_length_size && !flt(frm.doc.sample_length_size) && flt(row.average_length)) frm.set_value("sample_length_size", row.average_length);
 		}
 	});
 };

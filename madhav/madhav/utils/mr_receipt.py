@@ -281,6 +281,10 @@ def make_purchase_receipt(mr_items, target_doc=None):
 			indicator="orange",
 		)
 	doc.run_method("set_missing_values")
+	# the item's own Section Weight, shown before Save too (team feedback 23)
+	from madhav.doc_events.purchase_receipt import set_section_weight
+
+	set_section_weight(doc)
 	doc.run_method("calculate_taxes_and_totals")
 	return doc
 

@@ -65,6 +65,10 @@ frappe.ui.form.on('Material Request', {
 				exclude_rows: (frm.doc.items || []).map((row) => row.sales_order_item).filter(Boolean),
 			}),
 			action(keys, dialog, rows) {
+				// a new form opens with one blank row; ERPNext's own picker drops it too
+				const blank = (frm.doc.items || []).filter((row) => !row.item_code);
+				blank.forEach((row) => frappe.model.clear_doc(row.doctype, row.name));
+				frm.refresh_field("items");
 				frappe.call({
 					type: "POST",
 					method: "frappe.model.mapper.map_docs",

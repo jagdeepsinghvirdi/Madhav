@@ -164,6 +164,8 @@ madhav.row_picker = function (opts) {
         });
     }
 
+    // start in the first column filter: a Link field in focus opens its list over the rows
+    d.focus_on_first_input = () => $area.find(".madhav-picker-filter").first().trigger("focus");
     d.show();
     load();
     return d;

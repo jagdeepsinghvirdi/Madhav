@@ -161,6 +161,8 @@ class TestDialogAndMapping(MrReceiptCase):
 		self.assertEqual(first.warehouse, self.plain.warehouse)
 		self.assertEqual(second.warehouse, QI)
 		self.assertEqual(cint(second.quality_required), 1)
+		for row in pr.items:  # shown before Save (team feedback 23)
+			self.assertAlmostEqual(flt(row.section_weight), flt(frappe.db.get_value("Item", row.item_code, "weight_per_meter")), 3)
 
 	def test_the_blank_row_of_a_new_receipt_is_dropped(self):
 		plain = self.mr_plain.items[0]
