@@ -129,7 +129,8 @@ def unplanned_bar():
 	)
 	if not rows:
 		return None
-	in_stock = {batch for (_item, batch, _wh), qty in srs.batch_stock().items() if qty > 0.0005}
+	# For Mill stock shows no order (MAD-253), so a bar there is not an example
+	in_stock = {batch for (_item, batch, wh), qty in srs.batch_stock().items() if qty > 0.0005 and not wh.startswith("For Mill")}
 	for r in rows:
 		if r.batch in in_stock:
 			return r
