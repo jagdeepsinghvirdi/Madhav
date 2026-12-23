@@ -63,6 +63,8 @@ doctype_js = {
     "Payment Entry": "public/js/payment_entry.js",
     # Team item 8 (16 Dec 2026): Status > Hold / Close / Re-open
     "Blanket Order": "public/js/blanket_order.js",
+    # MAD-244 (team, 21 Dec): Inspection Required before Purchase is with the admin
+    "Item": "public/js/item.js",
 }
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 doctype_list_js = {
@@ -277,13 +279,18 @@ doc_events = {
             ],
         "validate":[ "madhav.doc_events.purchase_receipt.create_qi","madhav.doc_events.purchase_receipt.validate",
             # MAD-244: raw-material check needed / cleared when the rows change
-            "madhav.madhav.utils.rm_verification.validate"],
+            "madhav.madhav.utils.rm_verification.validate",
+            # MAD-256: rows from a Material Request for an order line: QC line to Quality
+            # Inspection RD, other lines to the line's warehouse, extra rows to For Mill (EXTRA)
+            "madhav.madhav.utils.mr_receipt.route_rows"],
         "before_submit": [
             # MAD-244: raw-material rows checked (Verify) before Submit
             "madhav.madhav.utils.rm_verification.before_submit",
             "madhav.doc_events.purchase_receipt.validation_section_weight",
             "madhav.doc_events.purchase_receipt.ensure_quality_inspections_submitted",
         ],
+        # MAD-256: the reservations the receipt made go before its stock does
+        "before_cancel": "madhav.madhav.utils.mr_receipt.cancel_receipt_reservations",
         "on_submit": ["madhav.doc_events.purchase_receipt.after_submit",
                     #   "madhav.doc_events.purchase_receipt.create_stock_reservation"
                     #    "madhav.doc_events.purchase_receipt.round_off_stock_qty"
@@ -392,6 +399,10 @@ doc_events = {
         "madhav.doc_events.production_plan.revert_so_pieces",
         
     ],
+    },
+    "Item": {
+        # MAD-244 (team, 21 Dec): only a System Manager changes Inspection Required before Purchase.
+        "validate": "madhav.doc_events.item.lock_inspection_required",
     },
     "Customer": {
         # Audit 12 Dec (gap 9): no second active customer with the same GSTIN.

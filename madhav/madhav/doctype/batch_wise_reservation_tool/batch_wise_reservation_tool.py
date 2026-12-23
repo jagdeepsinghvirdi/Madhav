@@ -13,6 +13,16 @@ def floor_qty(value, precision=3):
 	return math.floor((flt(value) * factor) + 1e-6) / factor
 
 
+# MAD-255: where For Mill (EXTRA) stock reserved for a line without QC goes.
+FINISHED_GOODS_RD = "Finished Goods RD"
+
+
+def finished_goods_rd_warehouse(company):
+	return frappe.db.get_value(
+		"Warehouse", {"warehouse_name": FINISHED_GOODS_RD, "company": company, "is_group": 0, "disabled": 0}, "name"
+	)
+
+
 # ---------------------------------------------------------------
 # Shared calculation core (Phase 1). Every entry point - fetch,
 # stage, submit - goes through get_reservation_ceiling() so the
@@ -857,6 +867,10 @@ class BatchWiseReservationTool(Document):
 		from madhav.madhav.utils.qc_line import needs_qc_route
 
 		self._qc_moves = []
+		self._for_mill_transfer = None
+		for_mill, finished_goods = self.for_mill_route()
+		to_finished_goods = []
+		started = frappe.utils.now_datetime()  # before any reservation below (see the move)
 		for row in self.reservation_batches:
 			warehouse, qty, pieces = row.source_warehouse, round(row.reserved_qty, 3), row.reserved_pieces
 			if row.sales_order and needs_qc_route(row.sales_order_item, warehouse, row.sales_order):
@@ -866,7 +880,7 @@ class BatchWiseReservationTool(Document):
 				# Transfer accepts it.
 				self.move_row_to_qc(row)
 				continue
-			self.create_fg_stock_reservation(
+			sre = self.create_fg_stock_reservation(
 				item_code=row.item_code,
 				warehouse=warehouse,
 				qty=qty,
@@ -881,9 +895,32 @@ class BatchWiseReservationTool(Document):
 				from_voucher_no=self.name,
 				from_voucher_detail_no=row.name,
 			)
+			if sre and for_mill and warehouse == for_mill:
+				to_finished_goods.append(sre)
+
+		if to_finished_goods:
+			# MAD-255: stock reserved out of For Mill (EXTRA) for a line without
+			# QC goes to Finished Goods RD, its reservation with it. Each row is
+			# first reserved in For Mill as before, so every limit (line, 20 %,
+			# batch, pieces) applies exactly as for any other row.
+			self._for_mill_transfer = self.move_reservations_to_finished_goods(
+				to_finished_goods, for_mill, finished_goods, posted_at=started
+			)
 
 		if self.flags.from_reserve_button:
 			return  # the Sales Order's Reserve says what happened (qc_line.send_reserve_to_qc)
+
+		if self._for_mill_transfer:
+			frappe.msgprint(
+				frappe._(
+					"Stock reserved from {0} for order lines without QC was moved to {1} by {2} "
+					"and is reserved there for the order lines."
+				).format(
+					for_mill, finished_goods, frappe.utils.get_link_to_form("Stock Entry", self._for_mill_transfer)
+				),
+				title=frappe._("Moved to Finished Goods"),
+				indicator="blue",
+			)
 
 		if self._qc_moves:
 			frappe.msgprint(
@@ -957,6 +994,82 @@ class BatchWiseReservationTool(Document):
 		)
 		self._qc_moves.append(se)
 		return qc_warehouse, qty, pieces
+
+	def for_mill_route(self):
+		"""(For Mill (EXTRA), Finished Goods RD) of the company, or (None, None)
+		when this tool keeps For Mill stock where it is.
+
+		MAD-255 (team, 21 Dec 2026): For Mill stock reserved for a line without
+		QC is moved to Finished Goods RD on Submit and reserved there. Not for
+		the Production Plan's "For Mill Stock" (for_mill_plan): it reserves bars
+		longer than the order's length, to be cut down later, and keeps them in
+		For Mill as before."""
+		if self.flags.keep_in_for_mill:
+			return None, None
+		from madhav.madhav.utils.close_sales_order import for_mill_warehouse
+
+		for_mill = for_mill_warehouse(self.company)
+		finished_goods = finished_goods_rd_warehouse(self.company)
+		if not for_mill or not finished_goods:
+			return None, None
+		return for_mill, finished_goods
+
+	def move_reservations_to_finished_goods(self, sre_names, source, target, posted_at=None):
+		"""One Material Transfer of these reservations' batches from ``source``
+		to ``target``; each reservation moves with its stock (same document,
+		new warehouse, as a Material Transfer between own godowns moves it:
+		own_transfer). Returns the Stock Entry. Cancelling the tool cancels the
+		reservations first, then this transfer (``cancel_qc_moves``).
+
+		``posted_at``: when the tool's Submit began, before these reservations
+		were made. The transfer is posted then. ERPNext checks every row coming
+		into ``target`` against the reservations there made up to the posting
+		time; with the reservations already in ``target`` and posted after
+		them, the first of two rows of one item would be refused because the
+		second row's stock is not in yet."""
+		from madhav.madhav.utils.own_transfer import _comment, _refresh_bin, _set_reservation_warehouse
+		from madhav.madhav.utils.qc_line import make_transfer
+
+		rows, moved = [], []
+		for name in sre_names:
+			sre = frappe.get_doc("Stock Reservation Entry", name)
+			if sre.warehouse != source:
+				continue
+			entries = sre.get("sb_entries") or []
+			if not entries:
+				continue  # a reservation by qty only: nothing to name in a transfer
+			for e in entries:
+				batch = frappe.db.get_value(
+					"Batch", e.batch_no, ["average_length", "section_weight"], as_dict=True
+				) if e.batch_no else None
+				rows.append({
+					"item_code": sre.item_code, "batch_no": e.batch_no, "qty": flt(e.qty, 3),
+					"pieces": cint(e.get("pieces")),
+					"length": flt(e.get("length")) or flt((batch or {}).get("average_length")),
+					"section_weight": flt(e.get("section_weight")) or flt((batch or {}).get("section_weight")),
+					"s_warehouse": source, "t_warehouse": target,
+				})
+			moved.append(sre)
+		if not rows:
+			return None
+		# The reservations leave For Mill before its stock does, or ERPNext's
+		# reserved-stock check refuses the transfer.
+		for sre in moved:
+			_set_reservation_warehouse(sre.name, target)
+		se = make_transfer(
+			self.company, rows, self.doctype, self.name,
+			remarks=frappe._("From {0} to {1}, reserved for the order lines of {2} {3}").format(
+				source, target, frappe._(self.doctype), self.name
+			),
+			posting_date=posted_at.date() if posted_at else None,
+			posting_time=posted_at.strftime("%H:%M:%S.%f") if posted_at else None,
+		)
+		for item_code in {sre.item_code for sre in moved}:
+			_refresh_bin(item_code, source)
+			_refresh_bin(item_code, target)
+		for sre in moved:
+			_comment(sre.name, frappe._("Moved with its stock from {0} to {1} by Stock Entry {2}.").format(source, target, se))
+		return se
 
 	def cancel_stock_reservation_entries(self):
 		sre_names = frappe.get_all(
@@ -1105,6 +1218,7 @@ class BatchWiseReservationTool(Document):
 			f"Reserved {reserve_qty} of {item_code} in {warehouse} for SO {sales_order} "
 			f"(Batch: {batch_no}, tolerance: {is_tolerance})"
 		)
+		return sre.name
 
 
 # Orders a Delivery Note can no longer be made from (ERPNext refuses a note

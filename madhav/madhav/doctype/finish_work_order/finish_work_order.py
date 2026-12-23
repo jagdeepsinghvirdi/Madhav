@@ -793,6 +793,14 @@ class FinishWorkOrder(Document):
 
         if not sales_order:
             return
+        from madhav.madhav.utils.extra_production import is_extra_production_order
+
+        if is_extra_production_order(sales_order):
+            # MAD-254: extra production stays free stock in For Mill (EXTRA).
+            frappe.logger("madhav.reservation").info(
+                f"No stock reservation for {item_code} in WO {work_order}: SO {sales_order} is extra production."
+            )
+            return
         from madhav.madhav.utils.close_sales_order import skip_reservation_for_closed_order
 
         if skip_reservation_for_closed_order(sales_order, item_code):
@@ -1176,6 +1184,11 @@ class FinishWorkOrder(Document):
         is. Make it Unplanned does not force Quality Inspection. A blank or
         other-company warehouse is not written; the draft still saves and
         Submit stops until the company warehouse is valid.
+
+        MAD-254: a row of the extra-production customer's order (Manufacturing
+        Settings > Extra Production Customer, Advance Madhav Stelco) has no QC
+        and goes to For Mill (EXTRA) instead, while it is still on the
+        warehouse the system chose (blank, Finished Goods or Quality Inspection).
         """
         qi_warehouse = None
         if self.company:
@@ -1187,8 +1200,15 @@ class FinishWorkOrder(Document):
             and frappe.db.get_value("Warehouse", qi_warehouse, "company") == self.company
         )
         blocked = []
+        extra_blocked = []
 
+        from madhav.madhav.utils import extra_production
         from madhav.madhav.utils.qc_line import line_quality_required
+
+        extra_customer = extra_production.extra_production_customer()
+        extra_warehouse = None
+        if extra_customer:
+            extra_warehouse = extra_production.extra_production_warehouse(self.company)
 
         for row in self.pending_work_orders or []:
             # Always sync the row checkbox from the Sales Order line (team
@@ -1201,6 +1221,20 @@ class FinishWorkOrder(Document):
                 row.quality_required = line_quality_required(so_line, row.sales_order)
             else:
                 row.quality_required = 0
+
+            if not cint(row.make_it_unplanned) and extra_production.is_extra_production_order(
+                row.sales_order, extra_customer or ""
+            ):
+                row.quality_required = 0
+                if not extra_warehouse:
+                    extra_blocked.append(row)
+                    continue
+                finished_goods = None
+                if row.work_order and frappe.db.exists("Work Order", row.work_order):
+                    finished_goods = frappe.db.get_value("Work Order", row.work_order, "fg_warehouse")
+                if (not row.target_warehouse) or row.target_warehouse in (finished_goods, qi_warehouse):
+                    row.target_warehouse = extra_warehouse
+                continue
 
             if (
                 cint(row.make_it_unplanned)
@@ -1226,6 +1260,12 @@ class FinishWorkOrder(Document):
                 continue
 
             row.target_warehouse = qi_warehouse
+
+        if extra_blocked and not self.flags.get("fwo_silent_autosave"):
+            self._collect_save_error(
+                extra_production.missing_warehouse_message(self.company),
+                title=frappe._("For Mill (EXTRA) Warehouse"),
+            )
 
         if not blocked:
             return
