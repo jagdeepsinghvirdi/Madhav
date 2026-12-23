@@ -198,6 +198,7 @@ class TestPoNumberFilter(FrappeTestCase):
 
 	def test_typed_text_still_matches_part_of_the_number(self):
 		a, _ = self.two_po_numbers()
+		a = a.strip()  # some orders' numbers start with a space
 		part = a[: max(3, len(a) // 2)]
 		rows = po_sheet.get_data({"type": "Manufacturing", "po_no": part})
 		self.assertTrue(rows)
