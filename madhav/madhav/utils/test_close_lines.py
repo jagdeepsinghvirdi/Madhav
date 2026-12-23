@@ -136,8 +136,8 @@ class TestCloseLine(FrappeTestCase):
 
 		ev = madhav.hooks.doc_events
 		self.assertIn("madhav.madhav.utils.close_lines.refuse_delivery_of_closed_lines", ev["Delivery Note"]["validate"])
-		self.assertEqual(ev["Stock Reservation Entry"]["validate"],
-			"madhav.madhav.utils.close_lines.refuse_reservation_for_closed_line")
+		self.assertIn("madhav.madhav.utils.close_lines.refuse_reservation_for_closed_line",
+			ev["Stock Reservation Entry"]["validate"])
 
 	def test_closed_twice_or_delivered_refused(self):
 		cl.close_lines(self.so, [self.line])

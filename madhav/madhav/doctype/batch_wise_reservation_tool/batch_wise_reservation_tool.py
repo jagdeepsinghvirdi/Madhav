@@ -616,6 +616,11 @@ def get_auto_reserve_length_window(sales_order_item):
 	so_length = flt(line.get("length_size"))
 	if so_length <= 0 or is_assorted(line.get("assorted_length")):
 		return None, None, so_length
+	# Round / Flat trading items sold by weight only have no length (team, 21 Dec 2026).
+	from madhav.madhav.utils import weight_only
+
+	if weight_only.line_is_weight_only(sales_order_item):
+		return None, None, so_length
 	return so_length - EXACT_LENGTH_TOLERANCE, so_length + EXACT_LENGTH_TOLERANCE, so_length
 
 
@@ -796,6 +801,9 @@ class BatchWiseReservationTool(Document):
 		cancel_qc_moves(self.doctype, self.name)
 
 	def validate(self):
+		from madhav.madhav.utils.extra_production import refuse_reservation_in_tool
+
+		refuse_reservation_in_tool(self)
 		self._validate_reservation_within_batch()
 		self._validate_pieces_match_qty()
 		self._validate_qc_lines_not_from_qc_warehouse()

@@ -42,6 +42,11 @@ def for_mill_warehouse(company):
 	)
 
 
+def is_for_mill(warehouse):
+	"""For Mill (EXTRA) of any company ("For Mill (EXTRA) - MUPL"); no database call."""
+	return bool(warehouse) and (warehouse == FOR_MILL or warehouse.startswith(FOR_MILL + " - "))
+
+
 def _open_reservations(sales_order, so_details=None):
 	filters = {
 		"voucher_type": "Sales Order",

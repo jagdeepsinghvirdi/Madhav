@@ -95,3 +95,40 @@ def mark_fetched_rows(rows, company):
 		if warehouses[row_company]:
 			row["fg_warehouse"] = warehouses[row_company]
 	return rows
+
+
+# ----------------------------------------------------------------------
+# No reservation by hand (team feedback 22, 22 Dec 2026)
+# ----------------------------------------------------------------------
+
+# "Reserve button and Batch-Wise Reservation Tool should not allow reservation for
+# Advance Madhav Stelco": the entries these two make. Stock Upload, Purchase Receipt and
+# Party Transfer name themselves on the entry and are not touched.
+RESERVED_BY_HAND = ("", "Batch Wise Reservation Tool")
+
+
+def refuse_reservation(sales_order):
+	"""Stop when the order is the extra-production customer's."""
+	customer = extra_production_customer()
+	if not customer or not is_extra_production_order(sales_order, customer):
+		return
+	frappe.throw(
+		_("Stock is not reserved for {0} (Sales Order {1}): its production is extra stock and stays free in "
+			"For Mill (EXTRA).").format(
+			frappe.bold(frappe.db.get_value("Customer", customer, "customer_name") or customer), sales_order),
+		title=_("No reservation for this customer"),
+	)
+
+
+def refuse_reservation_in_tool(doc):
+	"""Batch-Wise Reservation Tool, on Save and Submit."""
+	for sales_order in dict.fromkeys(r.sales_order for r in doc.get("reservation_batches") or [] if r.sales_order):
+		refuse_reservation(sales_order)
+
+
+def refuse_reservation_entry(doc, method=None):
+	"""Stock Reservation Entry validate: an entry made by the Reserve button or the tool."""
+	if doc.get("voucher_type") != "Sales Order" or doc.docstatus != 0:
+		return
+	if (doc.get("from_voucher_type") or "") in RESERVED_BY_HAND:
+		refuse_reservation(doc.voucher_no)

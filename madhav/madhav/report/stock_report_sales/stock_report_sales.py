@@ -12,6 +12,15 @@ belongs to a Work Order, or a Finish Work Order line, of that order) shows
 that order and its customer, with Reserved unticked (team feedback 7, Q7,
 3 Dec 2026): an extra bar the mill made for an order stays visible against
 it until it is reserved again. Closed and cancelled orders are not shown.
+
+Free stock in For Mill (EXTRA) is never shown against an order (MAD-253, team,
+21 Dec 2026): "any material located in the For Mill (EXTRA) - MUPL warehouse
+represents unreserved, free stock and must not be mapped or displayed against
+any Sales Order or Party". A bar the mill made under an order's Work Order and
+sent to For Mill shows with the customer, PO and order blank. Stock still
+reserved in For Mill shows them blank too, with Reserved ticked (team feedback
+22, 22 Dec: "FOR mill warehouse customer name and order reference is still
+exists").
 """
 
 from collections import OrderedDict
@@ -19,6 +28,7 @@ from collections import OrderedDict
 import frappe
 from frappe.utils import cint, flt, getdate
 
+from madhav.madhav.utils.close_sales_order import is_for_mill
 from madhav.madhav.utils.stock_piece_utils import resolve_entry_pieces
 
 EPS = 0.0005
@@ -244,7 +254,8 @@ def get_data(filters):
 			as_dict=True,
 		):
 			lines[l.name] = l
-	made_for = made_for_orders(batches)
+	# MAD-253: For Mill stock is free stock, not made for any order.
+	made_for = made_for_orders(sorted({b for _, b, wh in stock if not is_for_mill(wh)}))
 	made_for_heads, made_for_lines = made_for_details(made_for)
 	item_names = dict(frappe.get_all("Item", filters={"name": ["in", list({i for i, _, _ in stock})]},
 		fields=["name", "item_name"], as_list=True)) if stock else {}
@@ -270,6 +281,8 @@ def get_data(filters):
 			batch_no=batch_no if show_batch else None)
 		for r, s_qty, s_pcs in slices:
 			line = lines.get(r.so_detail) or frappe._dict()
+			if is_for_mill(wh) and (customers or order_filtered):
+				continue  # shown without a customer or order, so not found by one
 			if customers and line.customer not in customers:
 				continue
 			if order_filtered and not line_matches(r.sales_order, line, order_filter):
@@ -277,11 +290,17 @@ def get_data(filters):
 			row = dict(base, customer=line.customer, customer_name=line.customer_name, po_no=line.po_no,
 				sales_order=r.sales_order, length=flt(line.length_size), assorted_length=line.assorted_length,
 				delivery_date=line.delivery_date, reserved=1)
+			if is_for_mill(wh):
+				# Team feedback 22 (MAD-253): no customer or order on any For Mill row, also when the
+				# stock is still reserved there (reserved before MAD-255 moved it to Finished Goods RD).
+				# Reserved stays ticked, so nobody takes it for free stock.
+				row.update(customer=None, customer_name=None, po_no=None, sales_order=None, delivery_date=None,
+					length=flt(info.average_length, 2), assorted_length=None)
 			add(tuple(row.get(k) for k in ("customer", "sales_order", "item_code", "length", "assorted_length",
 				"warehouse", "batch_no", "delivery_date", "reserved")), row, s_qty, s_pcs)
 		if free_qty <= EPS:
 			continue
-		so, so_detail = made_for.get(batch_no) or (None, None)
+		so, so_detail = (None, None) if is_for_mill(wh) else (made_for.get(batch_no) or (None, None))
 		head = made_for_heads.get(so) if so else None
 		if head:
 			# Made for an order and not reserved: shown against that order.

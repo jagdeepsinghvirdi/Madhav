@@ -233,6 +233,19 @@ def settle_by_pieces(row):
     row["balance_weight"] = balance_weight_after_pieces(pcs, row.get("balance_pcs"), row.get("balance_weight"))
     if pcs > 0 and "rfd_pc" in row and flt(row.get("rfd_pc")) <= 0:
         row["rfd"] = 0
+    return nothing_below_zero(row)
+
+
+def nothing_below_zero(row):
+    """RFD Qty and SO Balance Qty of a line are never below 0 (team feedback 22, MAD-245).
+
+    "We are filtering Order Status: Complete, but the RFD and balance figures do
+    not match the PO Sheet": a line sent beyond what was ready or ordered was
+    negative here and 0 in SO Consolidated Status (their 20 Dec ask), so the
+    totals of the two reports differed. Pieces are left as they are."""
+    for field in ("rfd", "balance_weight"):
+        if row.get(field) is not None and flt(row[field]) < 0:
+            row[field] = 0
     return row
 
 

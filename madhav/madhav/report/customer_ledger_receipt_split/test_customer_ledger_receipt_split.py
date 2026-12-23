@@ -34,11 +34,11 @@ def receipt(name, payment_type="Receive", paid_from=DEBTORS, paid_to=BANK):
 	return {name: frappe._dict(name=name, payment_type=payment_type, paid_from=paid_from, paid_to=paid_to)}
 
 
-def run(rows, pes, deductions, allocations, invoice_remarks=None):
+def run(rows, pes, deductions, allocations, invoice_remarks=None, **options):
 	with patch.object(report, "_deductions", return_value=(pes, deductions)), \
 		patch.object(report, "_allocations", return_value=allocations, create=True), \
 		patch.object(report, "_invoice_remarks", return_value=invoice_remarks or {}, create=True):
-		return report.split_receipts(rows)
+		return report.split_receipts(rows, **options)
 
 
 def lines(out):
@@ -235,6 +235,7 @@ class TestInvoiceRemarks(FrappeTestCase):
 			calls.append((doctype, kwargs.get("filters"), kwargs.get("or_filters")))
 			return data[doctype]
 
+		frappe.get_meta("Sales Invoice Item")  # read before get_all is replaced (empty cache after a restore)
 		with patch.object(report.frappe, "get_all", side_effect=fake_get_all):
 			got = report._invoice_remarks(["SI-1", "SI-2", "SI-3", "SI-4", "CN-1"])
 		self.assertEqual(got, {"SI-1": "SO-B, SO-A", "SI-2": "SO-C", "SI-3": "SO-D, SO-E", "SI-4": "", "CN-1": "SI-1"})
@@ -360,3 +361,52 @@ class TestRealData(FrappeTestCase):
 				self.assertEqual(remarks, ", ".join(dict.fromkeys(sos[name])), name)
 			elif h.remarks and not h.remarks.startswith("Against Customer Order"):
 				self.assertNotEqual(remarks, h.remarks, name)
+
+
+class TestOneLinePerReceipt(FrappeTestCase):
+	"""Team feedback 22 (22 Dec 2026): "add an option to consolidate receipts that are currently split within each
+	receipt voucher. In the consolidated entry, the Remarks field should list the references of all invoices"."""
+
+	def test_invoices_on_one_line_deductions_on_their_own(self):
+		pe = "MUBA-26-27-03292"
+		refs = [("SI-A", 309750), ("SI-B", 857889), ("SI-C", 1332361)]
+		rows = [gl(pe, c, against_type="Sales Invoice", against=si) for si, c in refs]
+		ded = {pe: [frappe._dict(account=TDS, amount=2500), frappe._dict(account=DISC, amount=25000)]}
+		alloc = {pe: [ple(pe, -c, "Sales Invoice", si) for si, c in refs]}
+		out = run(rows, receipt(pe), ded, alloc, one_line=True)
+		self.assertEqual(lines(out), [
+			(pe, 0, 2472500, BANK, "Amount INR 2472500 against Sales Invoice SI-A, SI-B, SI-C"),
+			(pe, 0, 2500, TDS, None),
+			(pe, 0, 25000, DISC, None),
+		])
+		split = run(rows, receipt(pe), ded, alloc)
+		self.assertEqual(sum(r["credit"] for r in out), sum(r["credit"] for r in split))
+
+	def test_other_vouchers_and_the_part_on_account_are_named(self):
+		pe = "RDCA-1"
+		rows = [gl(pe, 100, against_type="Sales Invoice", against="SI-1"),
+			gl(pe, 50, against_type="Journal Entry", against="JV-1"), gl(pe, 25.5)]
+		alloc = {pe: [ple(pe, -100, "Sales Invoice", "SI-1"), ple(pe, -50, "Journal Entry", "JV-1"),
+			ple(pe, -25.5, "Payment Entry", pe)]}
+		self.assertEqual(lines(run(rows, receipt(pe), {}, alloc, one_line=True)), [
+			(pe, 0, 175.5, BANK, "Amount INR 175.5 against Sales Invoice SI-1; Journal Entry JV-1 "
+				"(INR 25.5 of it on account, not allocated to an invoice)")])
+
+	def test_receipt_on_account_only_is_unchanged(self):
+		rows = [gl("PE-2", 1000)]
+		self.assertEqual(lines(run(rows, receipt("PE-2"), {}, {}, one_line=True)),
+			lines(run(rows, receipt("PE-2"), {}, {})))
+
+	def test_real_party_balance_is_the_same(self):
+		"""The customer with the most receipts: same totals and closing, one bank line per receipt."""
+		party = frappe.db.sql("""select party, company from `tabPayment Entry` where docstatus = 1 and party_type = 'Customer'
+			and posting_date >= '2026-10-01' group by party, company order by count(*) desc limit 1""")
+		if not party:
+			self.skipTest("no receipts")
+		filters = {"company": party[0][1], "party_type": "Customer", "party": party[0][0], "from_date": "2026-10-01",
+			"to_date": "2026-12-31"}
+		split, one = report.execute(filters)[1], report.execute(dict(filters, one_line_per_receipt=1))[1]
+		self.assertLess(len(one), len(split))
+		for i in (-1, -2):
+			self.assertAlmostEqual(flt(split[i].get("credit"), 2), flt(one[i].get("credit"), 2))
+			self.assertAlmostEqual(flt(split[i].get("debit"), 2), flt(one[i].get("debit"), 2))

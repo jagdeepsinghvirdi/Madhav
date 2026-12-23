@@ -2746,13 +2746,21 @@ def _over_delivery_rows_inside_tolerance(doc):
 
 
 def _block_blank_pieces_without_dimensions(doc):
-    """Keep entered pieces. Block Submit only when pieces are blank and a dimension is missing."""
+    """Keep entered pieces. Block Submit only when pieces are blank and a dimension is missing.
+
+    Not for Round / Flat trading items sold by weight only (team, 21 Dec 2026):
+    they go out in tonnes with a bundle count, with no length and no pieces.
+    """
+    from madhav.madhav.utils import weight_only
+
     for row in doc.items or []:
         if not cint(getattr(row, "custom_deliver_as_qty", 0)):
             continue
         if cint(flt(getattr(row, "pieces", 0))):
             continue
         if not row.batch_no and not row.serial_and_batch_bundle:
+            continue
+        if weight_only.is_weight_only(row.item_code):
             continue
         length = flt(getattr(row, "length_size", 0)) or flt(getattr(row, "average_length", 0))
         section_weight = flt(getattr(row, "section_weight", 0))

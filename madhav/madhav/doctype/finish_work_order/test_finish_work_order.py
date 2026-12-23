@@ -217,10 +217,11 @@ class TestFwoEntryValues(unittest.TestCase):
 		self.assertEqual(self._errors([row]), [])
 
 	def test_actual_weight_over_allowance_rejected_when_deliver_as_qty_off(self):
-		# The cap now applies to the weight typed, on every row.
+		# The cap applies to the weight typed. A row of a Sales Order follows the order's
+		# 20 % instead since team feedback 22 (test_fb22_order_allowance.py).
 		row = self._row(
 			qty=0.462, pieces=1, ready_qty=0.925, ready_pieces=2, length_size=10.15,
-			standard_weight=45.5, calculated_qty=0.924, sales_order="SO-1", deliver_as_qty=0,
+			standard_weight=45.5, calculated_qty=0.924, sales_order=None, deliver_as_qty=0,
 		)
 		errs = self._errors([row])
 		self.assertEqual(len(errs), 1)
@@ -236,7 +237,7 @@ class TestFwoEntryValues(unittest.TestCase):
 	def test_ready_qty_one_gram_over_is_rejected(self):
 		row = self._row(
 			qty=0.462, pieces=1, ready_qty=0.925, ready_pieces=2, length_size=10.15,
-			standard_weight=45.6, sales_order="SO-1", deliver_as_qty=1,
+			standard_weight=45.6, sales_order=None, deliver_as_qty=1,
 		)
 		errs = self._errors([row])
 		self.assertEqual(len(errs), 1)
