@@ -166,7 +166,7 @@ class TestForMillNonQcLine(Mad255Case):
 		pieces = cint(b["pieces"]) - 1
 		qty = bwrt.qty_for_pieces(pieces, flt(b["available_qty"]), cint(b["pieces"]))
 		fm_before, fg_before = batch_qty(b["batch"], FOR_MILL), batch_qty(b["batch"], FG_RD)
-		frappe.message_log = []
+		frappe.clear_messages()
 		t = self.stage([(b, pieces)])
 		t.submit()
 
@@ -198,7 +198,7 @@ class TestForMillNonQcLine(Mad255Case):
 			bwrt.get_batch_available_qty(self.line.item_code, FOR_MILL, b["batch"]),
 			flt(b["available_qty"]) - qty, 3,
 		)
-		self.assertTrue(any(moves[0].name in str(m) for m in frappe.message_log))
+		self.assertTrue(any(moves[0].name in str(m) for m in frappe.local.message_log))
 
 	def test_cancel_takes_back_reservation_then_transfer(self):
 		b = self.batches[0]
