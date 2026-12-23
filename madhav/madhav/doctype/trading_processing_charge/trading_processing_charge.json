@@ -95,7 +95,7 @@
    "fieldtype": "Date",
    "label": "Valid From",
    "in_list_view": 1,
-   "description": "For a new charge, add a new row with a later date. Compared with the receipt's Posting Date. Empty: always."
+   "description": "The charge applies to Blanket Orders made on or after this date; older orders keep the charge before it. To change a charge, use the button Change Charge. Empty: always."
   },
   {
    "fieldname": "disabled",

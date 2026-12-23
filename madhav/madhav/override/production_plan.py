@@ -136,6 +136,7 @@ def get_already_reserved_pieces(sales_order_item):
 	return (
 		total_pieces
 		+ get_party_transfer_received_pieces(sales_order_item).open
+		+ get_stock_upload_pieces(sales_order_item).open
 		+ _held_for_line(sales_order_item).base_pieces
 	)
 
@@ -174,6 +175,38 @@ def get_party_transfer_received_pieces(sales_order_item):
 		open_qty = max(0.0, flt(r.reserved_qty) - flt(r.delivered_qty))
 		out.delivered += flt(r.transfer_pieces) * min(1, flt(r.delivered_qty) / basis)
 		out.open += flt(r.transfer_pieces) * min(1, open_qty / basis)
+	return out
+
+
+def get_stock_upload_pieces(sales_order_item):
+	"""Pieces of uploaded stock reserved for the line, still reserved (open) and delivered, scaled
+	like the Party Transfer's (team feedback 23, 24 Dec 2026)."""
+	out = frappe._dict(open=0.0, delivered=0.0)
+	if not sales_order_item or not frappe.db.table_exists("Stock Upload Item"):
+		return out
+	tolerance_filter = (
+		"and ifnull(sre.custom_is_tolerance, 0) = 0"
+		if frappe.db.has_column("Stock Reservation Entry", "custom_is_tolerance")
+		else ""
+	)
+	for r in frappe.db.sql(
+		f"""
+		select sui.reserve_qty, sui.reserve_pieces, sre.reserved_qty, sre.delivered_qty
+		from `tabStock Reservation Entry` sre
+		inner join `tabStock Upload Item` sui on sui.name = sre.from_voucher_detail_no
+		where sre.voucher_type = 'Sales Order' and sre.voucher_detail_no = %s and sre.docstatus = 1
+			and sre.from_voucher_type = 'Stock Upload'
+			{tolerance_filter}
+		""",
+		sales_order_item,
+		as_dict=True,
+	):
+		basis = flt(r.reserve_qty)
+		if basis <= 0 or flt(r.reserve_pieces) <= 0:
+			continue
+		open_qty = max(0.0, flt(r.reserved_qty) - flt(r.delivered_qty))
+		out.delivered += flt(r.reserve_pieces) * min(1, flt(r.delivered_qty) / basis)
+		out.open += flt(r.reserve_pieces) * min(1, open_qty / basis)
 	return out
 
 
@@ -240,7 +273,11 @@ def get_bwrt_delivered_pieces(sales_order_item):
 		if staged_qty <= 0 or flt(r.delivered_qty) <= 0:
 			continue
 		total += flt(r.staged_pieces) * min(1, flt(r.delivered_qty) / staged_qty)
-	return total + get_party_transfer_received_pieces(sales_order_item).delivered
+	return (
+		total
+		+ get_party_transfer_received_pieces(sales_order_item).delivered
+		+ get_stock_upload_pieces(sales_order_item).delivered
+	)
 
 
 def get_delivered_pieces(sales_order_item):

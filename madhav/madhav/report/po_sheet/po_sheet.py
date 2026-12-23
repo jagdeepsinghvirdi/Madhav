@@ -787,12 +787,17 @@ def po_numbers(value):
 
 
 @frappe.whitelist()
-def po_number_options(txt=None):
-    """PO numbers of orders that are not cancelled, for the PO No multi-select."""
+def po_number_options(txt=None, party_name=None):
+    """PO numbers of orders that are not cancelled, for the PO No multi-select. With parties
+    chosen in the report, only theirs (team feedback 23, 24 Dec 2026)."""
     txt = (txt or "").strip()
+    filters = {"docstatus": ["!=", 2], "po_no": ["like", f"%{txt}%"] if txt else ["is", "set"]}
+    parties = frappe.parse_json(party_name) if (party_name or "").startswith("[") else party_name
+    if parties:
+        filters["customer"] = ["in", [parties] if isinstance(parties, str) else parties]
     rows = frappe.get_all(
         "Sales Order",
-        filters={"docstatus": ["!=", 2], "po_no": ["like", f"%{txt}%"] if txt else ["is", "set"]},
+        filters=filters,
         fields=["po_no", "customer_name"],
         order_by="transaction_date desc",
         limit_page_length=500,

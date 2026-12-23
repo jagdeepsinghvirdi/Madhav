@@ -14,10 +14,12 @@ bypassing the Purchase Order (PO) stage."
   request (Received Qty, % Received, status) and lets it go over the request: the request is not
   checked for over-receipt ("received quantities often exceed the requested quantity").
 * Where a row goes (``route_rows``, on every save of a receipt that has such a row):
-  - a line with QC (``Sales Order Item.quality_required``) to the company's Quality Inspection
-    warehouse "Quality Inspection RD"; it is reserved when a Stock Transfer accepts it from there
-    (as before for a receipt row of an order line);
-  - a line without QC to the line's own warehouse, and on Submit the received batch is reserved
+  - a line with QC (``Sales Order Item.quality_required``) to Quality Inspection for trading
+    material, "Quality Inspection - MUPL" (``Company.quality_warehouse``); it is reserved when a
+    Stock Transfer accepts it from there (as before for a receipt row of an order line). The RD
+    warehouses are for items Madhav makes (FG codes) only (team feedback 23, 24 Dec 2026: until
+    then these rows went to Quality Inspection RD);
+  - a line without QC to the line's own warehouse (Finished Goods), and on Submit the received batch is reserved
     for the line, the whole received qty and pieces, also past the request and the line
     (``reserve_received_rows``; the reservation check lets it, ``received_row_reserve_qty``);
   - a row not linked to an order line (extra material added by hand) to For Mill (EXTRA), not
@@ -35,7 +37,7 @@ from frappe import _
 from frappe.utils import cint, flt, get_datetime
 
 QTY_EPSILON = 0.0005
-MAX_ROWS = 500
+MAX_ROWS = 3000
 
 
 # ----------------------------------------------------------------------
@@ -51,15 +53,12 @@ def is_mr_receipt(doc):
 	return not cint(doc.get("is_return")) and any(is_order_row(d) for d in doc.get("items") or [])
 
 
-def receipt_qc_warehouse(company):
-	"""Quality Inspection RD (the team, MAD-256): the company's Default Quality Inspection Warehouse
-	(the one Finish Work Order uses), else its trading QI warehouse (Company.quality_warehouse)."""
-	warehouse = frappe.get_cached_value("Company", company, "default_quality_inspection_warehouse")
-	if warehouse and frappe.db.get_value("Warehouse", warehouse, "company") == company:
-		return warehouse
-	return frappe.get_cached_value("Company", company, "quality_warehouse") if frappe.db.has_column(
-		"Company", "quality_warehouse"
-	) else None
+def receipt_qc_warehouse(company, sales_order_item):
+	"""Quality Inspection for a trading line, Quality Inspection RD for an item Madhav makes: the
+	same choice as for reserved stock on a QC line."""
+	from madhav.madhav.utils.qc_line import qc_warehouse_for_line
+
+	return qc_warehouse_for_line(company, sales_order_item, throw=False)
 
 
 def line_warehouse(sales_order_item):
@@ -74,7 +73,7 @@ def row_route(company, row):
 
 	if is_order_row(row):
 		qc = line_quality_required(row.sales_order_item, row.sales_order)
-		warehouse = receipt_qc_warehouse(company) if qc else line_warehouse(row.sales_order_item)
+		warehouse = receipt_qc_warehouse(company, row.sales_order_item) if qc else line_warehouse(row.sales_order_item)
 		return warehouse or row.get("warehouse"), qc
 	if row.get("purchase_order_item") or row.get("material_request_item") or row.get("sales_order_item"):
 		return None, None

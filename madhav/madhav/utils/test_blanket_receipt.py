@@ -176,6 +176,27 @@ class TestRates(BlanketReceiptCase):
 		self.assertEqual(plain.items[0].rate, 47000)
 		self.assertFalse(any(plain.items[0].get(f) for f in br.FIELDS))
 
+	def test_a_changed_charge_is_for_blanket_orders_made_from_its_date(self):
+		from madhav.madhav.doctype.trading_processing_charge.trading_processing_charge import change_charge
+
+		found = br.find_charge(JB, self.ms, nowdate())
+		old, new = self.order(43900), self.order(43900)
+		frappe.db.set_value("Blanket Order", old.name, "creation", add_days(nowdate(), -3) + " 10:00:00")
+		before = frappe.db.get_value("Trading Processing Charge", found.rule, "valid_from")
+		self.assertRaises(frappe.ValidationError, change_charge, found.rule, 6000, before)
+		change_charge(found.rule, 6000, add_days(nowdate(), -1), "6000")
+		pr = self.apply(self.receipt((self.ms, 5, 0), (self.ms, 5, 0)), [old, new],
+			{"new-0": old.items[0].name, "new-1": new.items[0].name})
+		self.assertEqual([d.rate for d in pr.items], [43900 + found.charge, 49900])
+		pr.insert()  # the same after Save
+		self.assertEqual([d.rate for d in pr.items], [43900 + found.charge, 49900])
+
+	def test_an_order_older_than_the_first_charge_takes_the_first(self):
+		bo = self.order(43900)
+		frappe.db.set_value("Blanket Order", bo.name, "creation", "2025-01-05 10:00:00")
+		pr = self.apply(self.receipt((self.ms, 5, 0)), [bo])
+		self.assertEqual(pr.items[0].rate, 43900 + br.find_charge(JB, self.ms, nowdate()).charge)
+
 	def test_rows_from_a_material_request(self):
 		line = next(
 			(x for x in open_trading_lines(0) if br.find_charge(JB, x.item_code, nowdate()).charge), None

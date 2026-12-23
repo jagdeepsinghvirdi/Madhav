@@ -52,7 +52,14 @@ def line_is_weight_only(sales_order_item):
 ROUND_OR_FLAT_NAME = re.compile(r"^[FR]\s*\d", re.IGNORECASE)
 
 
+# The item templates every flat (FS000624) and round (FS000812) size is made from.
+ROUND_AND_FLAT_TEMPLATES = ("FS000624", "FS000812")
+
+
 def is_round_or_flat_trading_item(item):
-	"""By item group and name, as the team names them (feedback 22: "Flat items (codes starting
-	with F) and Round items (codes starting with R)"; all 119 of 22 Dec match, no other item does)."""
+	"""A variant of the flat or the round template (team feedback 23, 24 Dec 2026: "every variant of
+	Flat and Round will be routed through these only"), or an item of the group TRADING named as they
+	name them (feedback 22: "Flat items (codes starting with F) and Round items (codes starting with R)")."""
+	if item.get("variant_of") in ROUND_AND_FLAT_TEMPLATES or item.get("name") in ROUND_AND_FLAT_TEMPLATES:
+		return True
 	return item.get("item_group") == "TRADING" and bool(ROUND_OR_FLAT_NAME.match((item.get("item_name") or "").strip()))

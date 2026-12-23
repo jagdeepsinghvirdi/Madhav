@@ -210,3 +210,66 @@ def get_requested_item_qty(source_name):
 	)
 
 	return frappe._dict({row.sales_order_item: row for row in result})
+
+
+@frappe.whitelist()
+def pending_order_lines(filters=None, exclude_rows=None):
+	"""Trading Sales Order lines with something left to request, for Material Request > Get Items From >
+	Sales Order (team feedback 23, 24 Dec 2026). Same orders and same qty left as
+	``make_material_request``, which adds the ticked lines."""
+	frappe.has_permission("Sales Order", "read", throw=True)
+	filters = frappe._dict(frappe.parse_json(filters) or {})
+	exclude_rows = set(frappe.parse_json(exclude_rows) or [])
+	conditions, values = [], {}
+	for key, condition in (
+		("company", "so.company = %(company)s"),
+		("customer", "so.customer = %(customer)s"),
+		("sales_order", "so.name = %(sales_order)s"),
+		("delivery_date", "soi.delivery_date <= %(delivery_date)s"),
+	):
+		if filters.get(key):
+			conditions.append(condition)
+			values[key] = filters.get(key)
+	rows = frappe.db.sql(
+		f"""select soi.name, soi.parent as sales_order, so.customer, so.customer_name, so.po_no,
+			soi.delivery_date, soi.item_code, soi.item_name, soi.length_size, soi.assorted_length, soi.rate,
+			soi.qty, soi.pieces, soi.delivered_qty, soi.uom
+		from `tabSales Order Item` soi
+		join `tabSales Order` so on so.name = soi.parent
+		where so.docstatus = 1 and so.status not in ('Closed', 'On Hold') and so.per_delivered < 99.99
+			and ifnull(soi.is_manufacture, 0) = 0
+			and not exists (select 1 from `tabProduct Bundle` pb where pb.name = soi.item_code and pb.disabled = 0)
+			{"".join(" and " + c for c in conditions)}
+		order by so.transaction_date desc, so.name desc, soi.idx""",
+		values,
+		as_dict=True,
+	)
+	if not rows:
+		return []
+	requested = {
+		r.sales_order_item: r
+		for r in frappe.db.sql(
+			"""select mri.sales_order_item, sum(mri.qty) as qty, sum(mri.pieces) as pieces,
+				sum(mri.received_qty) as received_qty
+			from `tabMaterial Request Item` mri
+			join `tabMaterial Request` mr on mr.name = mri.parent
+			where mri.sales_order in %(orders)s and mr.docstatus = 1 and mr.material_request_type = 'Purchase'
+			group by mri.sales_order_item""",
+			{"orders": tuple({r.sales_order for r in rows})},
+			as_dict=True,
+		)
+	}
+	out = []
+	for r in rows:
+		if r.name in exclude_rows:
+			continue
+		got = requested.get(r.name) or frappe._dict()
+		r.pending_qty = flt(flt(r.qty) - flt(got.qty) - max(flt(r.delivered_qty) - flt(got.received_qty), 0), 3)
+		if r.pending_qty <= 0:
+			continue
+		if flt(got.pieces):
+			r.pending_pieces = flt(r.pieces) - flt(got.pieces)
+		else:
+			r.pending_pieces = flt(r.pieces) * r.pending_qty / flt(r.qty) if flt(r.qty) else 0
+		out.append(r)
+	return out

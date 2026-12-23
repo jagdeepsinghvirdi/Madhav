@@ -10,14 +10,11 @@ frappe.ui.form.on("Quality Inspection", {
 			frm.set_value("inspected_by", frappe.session.user);
 		}
 
-		// Store original sample size from PR to enforce max limit
-		if (frm.is_new() && frm.doc.sample_size) {
-			frm._max_sample_size_from_pr = frm.doc.sample_size;
-		} else if (!frm._max_sample_size_from_pr && frm.doc.sample_size) {
-			// Fallback: first time we see a value on existing doc
-			frm._max_sample_size_from_pr = frm.doc.sample_size;
-		}
+		set_sample_from_reference(frm);
 	},
+	reference_name: (frm) => set_sample_from_reference(frm),
+	item_code: (frm) => set_sample_from_reference(frm),
+	child_row_reference: (frm) => set_sample_from_reference(frm),
 
 	rejected_qty(frm) {
 	update_accepted_qty(frm);
@@ -44,8 +41,29 @@ frappe.ui.form.on("Quality Inspection", {
 	},
 });
 
+// The most that can be inspected is what came in on the receipt / invoice row. The form opens with a
+// default Sample Size of 0.001, which used to be taken as that limit (team feedback 23, MAD-244).
+const set_sample_from_reference = (frm) => {
+	const doc = frm.doc;
+	if (doc.docstatus !== 0 || !doc.reference_name || !["Purchase Receipt", "Purchase Invoice"].includes(doc.reference_type)) return;
+	const asked = [doc.reference_name, doc.item_code, doc.child_row_reference].join("|");
+	frappe.xcall("madhav.doc_events.quality_inspection.reference_row", {
+		reference_type: doc.reference_type,
+		reference_name: doc.reference_name,
+		item_code: doc.item_code,
+		child_row_reference: doc.child_row_reference,
+	}).then((row) => {
+		if ([frm.doc.reference_name, frm.doc.item_code, frm.doc.child_row_reference].join("|") !== asked) return;
+		frm._max_sample_size_from_pr = flt((row || {}).sample_size);
+		if (!frm._max_sample_size_from_pr) return;
+		if (flt(frm.doc.sample_size) <= 0.001 && frm._max_sample_size_from_pr > 0.001) {
+			frm.set_value("sample_size", frm._max_sample_size_from_pr);
+			if (!flt(frm.doc.sample_length_size) && flt(row.average_length)) frm.set_value("sample_length_size", row.average_length);
+		}
+	});
+};
+
 const update_accepted_qty = (frm) => {
-	console.log("checking for update_accepted_qty");
 	const sample_size = parseFloat(frm.doc.sample_size) || 0;
 	const rejected_qty = parseFloat(frm.doc.rejected_qty) || 0;
 
@@ -55,7 +73,6 @@ const update_accepted_qty = (frm) => {
 };
 
 const update_length_size = (frm) => {
-	console.log("checking for update_accepted_qty");
 	const sample_length_size = parseFloat(frm.doc.sample_length_size) || 0;
 	const rejected_length_size = parseFloat(frm.doc.rejected_length_size) || 0;
 

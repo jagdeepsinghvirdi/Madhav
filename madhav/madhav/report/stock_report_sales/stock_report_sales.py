@@ -295,7 +295,7 @@ def get_data(filters):
 				# stock is still reserved there (reserved before MAD-255 moved it to Finished Goods RD).
 				# Reserved stays ticked, so nobody takes it for free stock.
 				row.update(customer=None, customer_name=None, po_no=None, sales_order=None, delivery_date=None,
-					length=flt(info.average_length, 2), assorted_length=None)
+					length=flt(info.average_length, 3), assorted_length=None)
 			add(tuple(row.get(k) for k in ("customer", "sales_order", "item_code", "length", "assorted_length",
 				"warehouse", "batch_no", "delivery_date", "reserved")), row, s_qty, s_pcs)
 		if free_qty <= EPS:
@@ -312,11 +312,11 @@ def get_data(filters):
 			if order_filtered and not line_matches(so, line, order_filter):
 				continue
 			row = dict(base, customer=head.customer, customer_name=head.customer_name, po_no=head.po_no,
-				sales_order=so, length=flt(info.average_length, 2), delivery_date=line.delivery_date, reserved=0)
+				sales_order=so, length=flt(info.average_length, 3), delivery_date=line.delivery_date, reserved=0)
 			add((head.customer, so, item_code, row["length"], "", wh, row["batch_no"], line.delivery_date, 0),
 				row, free_qty, free_pcs)
 		elif not customers and not order_filtered:
-			row = dict(base, length=flt(info.average_length, 2), reserved=0)
+			row = dict(base, length=flt(info.average_length, 3), reserved=0)
 			add(("", "", item_code, row["length"], "", wh, row["batch_no"], None, 0), row, free_qty, free_pcs)
 
 	data = list(grouped.values())
@@ -349,7 +349,7 @@ def get_columns(filters):
 		{"label": "Sales Order", "fieldname": "sales_order", "fieldtype": "Link", "options": "Sales Order", "width": 130},
 		{"label": "Item Code", "fieldname": "item_code", "fieldtype": "Link", "options": "Item", "width": 100},
 		{"label": "Item Name", "fieldname": "item_name", "fieldtype": "Data", "width": 200},
-		{"label": "Length", "fieldname": "length", "fieldtype": "Float", "precision": 2, "width": 80},
+		{"label": "Length", "fieldname": "length", "fieldtype": "Float", "precision": 3, "width": 80},
 		{"label": "Assorted Length", "fieldname": "assorted_length", "fieldtype": "Data", "width": 90},
 		{"label": "Pcs", "fieldname": "pcs", "fieldtype": "Int", "width": 70},
 		{"label": "Quantity (MT)", "fieldname": "qty", "fieldtype": "Float", "precision": 3, "width": 110},

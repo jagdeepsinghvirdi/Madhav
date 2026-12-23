@@ -1,5 +1,53 @@
 
 import frappe
+from frappe.utils import flt
+
+# The site's default for Sample Size (Customize Form): not a quantity anybody weighed.
+DEFAULT_SAMPLE = 0.001
+
+
+@frappe.whitelist()
+def reference_row(reference_type, reference_name, item_code=None, child_row_reference=None):
+    """What came in on the receipt / invoice row an inspection is for: qty, pieces, length, section
+    weight. {} when the row is not known (no row given and the item is on several)."""
+    if reference_type not in ("Purchase Receipt", "Purchase Invoice") or not reference_name:
+        return {}
+    frappe.has_permission(reference_type, "read", doc=reference_name, throw=True)
+    return _reference_row(reference_type, reference_name, item_code, child_row_reference)
+
+
+def _reference_row(reference_type, reference_name, item_code=None, child_row_reference=None):
+    if reference_type not in ("Purchase Receipt", "Purchase Invoice") or not reference_name:
+        return {}
+    doctype = reference_type + " Item"
+    fields = ["name", "qty", "received_qty", "rejected_qty"]
+    fields += [f for f in ("pieces", "average_length", "section_weight") if frappe.db.has_column(doctype, f)]
+    filters = {"parent": reference_name}
+    if child_row_reference:
+        filters["name"] = child_row_reference
+    elif item_code:
+        filters["item_code"] = item_code
+    rows = frappe.get_all(doctype, filters=filters, fields=fields, limit=2)
+    if len(rows) != 1:
+        return {}
+    row = rows[0]
+    row.sample_size = flt(row.received_qty) or flt(row.qty) + flt(row.rejected_qty)
+    return row
+
+
+def fill_sample_size(self, method=None):
+    """before_validate (team feedback 23, MAD-244): an inspection made by hand opened with the
+    default Sample Size 0.001 and could not be raised, and 0.001 t went back to the receipt. A draft
+    that still has that default gets what came in on its row."""
+    if self.docstatus != 0 or flt(self.sample_size) > DEFAULT_SAMPLE:
+        return
+    row = _reference_row(self.reference_type, self.reference_name, self.item_code, self.get("child_row_reference"))
+    if flt(row.get("sample_size")) > DEFAULT_SAMPLE:
+        self.sample_size = row.get("sample_size")
+        if self.meta.has_field("sample_length_size") and not flt(self.get("sample_length_size")):
+            self.sample_length_size = row.get("average_length")
+            self.accepted_length_size = flt(self.sample_length_size) - flt(self.get("rejected_length_size"))
+
 
 def validate(self,method):
     self.accepted_qty = (self.sample_size or 0) - (self.rejected_qty or 0)

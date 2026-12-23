@@ -45,3 +45,5 @@ madhav.patches.v1_0.fb21_weight_only_items
 madhav.patches.v1_0.mad254_extra_production_customer
 madhav.patches.v1_0.fb22_weight_only_orders
 madhav.patches.v1_0.mad247_trading_processing_charge
+madhav.patches.v1_0.fb23_section_weight_from_item
+madhav.patches.v1_0.fb23_round_and_flat_templates

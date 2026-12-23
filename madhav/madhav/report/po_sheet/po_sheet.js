@@ -63,7 +63,11 @@ frappe.query_reports["PO Sheet"] = {
             label: __("PO No"),
             fieldtype: "MultiSelectList",
             get_data: function(txt) {
-                return frappe.xcall("madhav.madhav.report.po_sheet.po_sheet.po_number_options", { txt: txt });
+                return frappe.xcall("madhav.madhav.report.po_sheet.po_sheet.po_number_options", {
+                    txt: txt,
+                    // only the chosen parties' PO numbers (team feedback 23)
+                    party_name: JSON.stringify(frappe.query_report.get_filter_value("party_name") || []),
+                });
             }
         },
         {

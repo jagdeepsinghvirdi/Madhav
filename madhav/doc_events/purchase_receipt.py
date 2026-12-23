@@ -381,6 +381,18 @@ def auto_calculation(doc, method):
     else:
         doc.weight_demand = 0
 
+def set_section_weight(doc, method=None):
+    """before_validate: a row's Section Weight is the item's own (Item > Section Weight), and the batch
+    takes it from the row (team feedback 23, 24 Dec 2026). Before, a Client Script worked it out from
+    qty, pieces and length. An item without a section weight keeps what the row has."""
+    for row in doc.get("items") or []:
+        if not row.item_code or not row.meta.has_field("section_weight"):
+            continue
+        weight = flt(frappe.get_cached_value("Item", row.item_code, "weight_per_meter"))
+        if weight:
+            row.section_weight = weight
+
+
 def validation_section_weight(doc, method):
     if not doc.items or not doc.weight_received or not doc.total_length_in_meter:
         return

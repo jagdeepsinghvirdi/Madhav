@@ -49,3 +49,19 @@ class TradingProcessingCharge(Document):
 						"or give this one a later Valid From."
 					).format(frappe.bold(other.name), other.sizes)
 				)
+
+
+@frappe.whitelist()
+def change_charge(name, charge, valid_from, charge_details=None):
+	"""A new row like ``name`` with another charge from a later date. The old row stays for the Blanket
+	Orders made before that date. Permission: create on this master (insert checks it)."""
+	old = frappe.get_doc("Trading Processing Charge", name)
+	if old.valid_from and getdate(valid_from) <= getdate(old.valid_from):
+		frappe.throw(
+			_("The new charge must start after {0}, when the present one started.").format(
+				frappe.format(old.valid_from, "Date")
+			)
+		)
+	new = frappe.copy_doc(old)
+	new.charge, new.valid_from, new.charge_details = flt(charge), getdate(valid_from), charge_details
+	return new.insert().name

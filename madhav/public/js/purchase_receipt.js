@@ -107,44 +107,49 @@ frappe.ui.form.on("Purchase Receipt", {
 
 function madhav_mr_receipt_dialog(frm) {
     const METHOD = "madhav.madhav.utils.mr_receipt.";
-    const esc = (v) => frappe.utils.escape_html(v == null ? "" : String(v));
-    const selected = new Map(); // Material Request Item -> row
-    let shown = [];
-    let timer = null;
-
-    const d = new frappe.ui.Dialog({
+    madhav.row_picker({
         title: __("Get Items From Material Request"),
-        size: "extra-large",
+        key: "name",
         fields: [
-            { fieldtype: "Link", fieldname: "customer", label: __("Customer"), options: "Customer", change: () => reload() },
+            { fieldtype: "Link", fieldname: "customer", label: __("Customer"), options: "Customer" },
             { fieldtype: "Column Break" },
             {
                 fieldtype: "Link", fieldname: "sales_order", label: __("Sales Order"), options: "Sales Order",
                 get_query: () => ({ filters: { docstatus: 1, company: frm.doc.company } }),
-                change: () => reload(),
             },
             { fieldtype: "Column Break" },
-            { fieldtype: "Link", fieldname: "item_code", label: __("Item"), options: "Item", change: () => reload() },
+            { fieldtype: "Link", fieldname: "item_code", label: __("Item"), options: "Item" },
             { fieldtype: "Column Break" },
             {
                 fieldtype: "Link", fieldname: "material_request", label: __("Material Request"), options: "Material Request",
                 get_query: () => ({ filters: { docstatus: 1, material_request_type: "Purchase", company: frm.doc.company } }),
-                change: () => reload(),
             },
-            { fieldtype: "Section Break" },
-            { fieldtype: "HTML", fieldname: "rows_html" },
-            { fieldtype: "Section Break", label: __("Selected") },
-            { fieldtype: "HTML", fieldname: "selected_html" },
         ],
-        primary_action_label: __("Get Items"),
-        primary_action() {
-            if (!selected.size) {
-                frappe.msgprint(__("Tick the Material Request rows to receive."));
-                return;
-            }
+        columns: [
+            { key: "customer_name", label: __("Customer Name"), width: 200 },
+            { key: "po_no", label: __("Customer Order No"), width: 140 },
+            { key: "sales_order", label: __("Sales Order"), width: 130 },
+            { key: "item_code", label: __("Item Code"), width: 90 },
+            { key: "item_name", label: __("Item Name"), width: 190 },
+            { key: "length_size", label: __("Length"), type: "Float", width: 75 },
+            { key: "pending_pieces", label: __("PCS"), type: "Int", width: 65 },
+            { key: "pending_qty", label: __("Weight"), type: "Float", width: 80 },
+            { key: "material_request", label: __("Material Request"), width: 130 },
+            { key: "line_qc", label: __("QC"), type: "Check", width: 60 },
+        ],
+        empty: __("No Material Request rows for an order line are left to receive with these filters."),
+        note: (rows) => __("{0} rows ticked: {1} pcs, {2} t", [
+            rows.length, rows.reduce((sum, r) => sum + cint(r.pending_pieces), 0), flt(rows.reduce((sum, r) => sum + flt(r.pending_qty), 0), 3),
+        ]),
+        fetch: (values) => frappe.xcall(METHOD + "pending_rows", {
+            filters: { ...values, company: frm.doc.company },
+            exclude_receipt: frm.is_new() ? null : frm.doc.name,
+            exclude_rows: (frm.doc.items || []).map((row) => row.material_request_item).filter(Boolean),
+        }),
+        action(keys, dialog) {
             frappe.call({
                 method: METHOD + "make_purchase_receipt",
-                args: { mr_items: Array.from(selected.keys()), target_doc: frm.doc },
+                args: { mr_items: keys, target_doc: frm.doc },
                 freeze: true,
                 freeze_message: __("Adding the rows..."),
                 callback(r) {
@@ -152,107 +157,26 @@ function madhav_mr_receipt_dialog(frm) {
                     frappe.model.sync(r.message);
                     frm.dirty();
                     frm.refresh();
-                    d.hide();
+                    dialog.hide();
                 },
             });
         },
     });
-
-    function in_receipt() {
-        return (frm.doc.items || []).map((row) => row.material_request_item).filter(Boolean);
-    }
-
-    function reload() {
-        clearTimeout(timer);
-        timer = setTimeout(load, 250);
-    }
-
-    function load() {
-        const v = d.get_values(true) || {};
-        frappe.call({
-            method: METHOD + "pending_rows",
-            args: {
-                filters: {
-                    company: frm.doc.company,
-                    customer: v.customer,
-                    sales_order: v.sales_order,
-                    item_code: v.item_code,
-                    material_request: v.material_request,
-                },
-                exclude_receipt: frm.is_new() ? null : frm.doc.name,
-                exclude_rows: in_receipt(),
-            },
-            callback(r) {
-                shown = r.message || [];
-                render();
-            },
-        });
-    }
-
-    const header = () => `<tr>
-            <th style="width:28px"><input type="checkbox" class="madhav-mr-all"></th>
-            <th>${__("Customer Name")}</th><th>${__("Customer Order No")}</th><th>${__("Sales Order")}</th>
-            <th>${__("Item Name")}</th><th class="text-right">${__("Length")}</th>
-            <th class="text-right">${__("PCS")}</th><th class="text-right">${__("Weight")}</th>
-            <th>${__("Material Request")}</th><th>${__("QC")}</th></tr>`;
-
-    const line = (row, box) => `<tr>
-            <td>${box}</td>
-            <td>${esc(row.customer_name)}</td><td>${esc(row.po_no)}</td><td>${esc(row.sales_order)}</td>
-            <td>${esc(row.item_name)} <span class="text-muted">${esc(row.item_code)}</span></td>
-            <td class="text-right">${esc(flt(row.length_size))}</td>
-            <td class="text-right">${esc(cint(row.pending_pieces))}</td>
-            <td class="text-right">${esc(flt(row.pending_qty, 3))} ${esc(row.stock_uom)}</td>
-            <td>${esc(row.material_request)}</td><td>${row.line_qc ? __("Yes") : __("No")}</td></tr>`;
-
-    function render() {
-        const table = shown.length
-            ? `<div style="max-height:45vh;overflow:auto"><table class="table table-bordered table-condensed madhav-mr-rows">
-                <thead>${header()}</thead><tbody>${shown
-                    .map((row) => line(row, `<input type="checkbox" class="madhav-mr-row" data-name="${esc(row.name)}" ${selected.has(row.name) ? "checked" : ""}>`))
-                    .join("")}</tbody></table></div>`
-            : `<p class="text-muted">${__("No Material Request rows for an order line are left to receive with these filters.")}</p>`;
-        d.fields_dict.rows_html.$wrapper.html(table);
-        const $rows = d.fields_dict.rows_html.$wrapper;
-        $rows.find(".madhav-mr-all")
-            .prop("checked", shown.length && shown.every((row) => selected.has(row.name)))
-            .on("change", function () {
-                const on = $(this).prop("checked");
-                shown.forEach((row) => (on ? selected.set(row.name, row) : selected.delete(row.name)));
-                render();
-            });
-        $rows.find(".madhav-mr-row").on("change", function () {
-            const name = $(this).attr("data-name");
-            const row = shown.find((r) => r.name === name);
-            if ($(this).prop("checked") && row) selected.set(name, row);
-            else selected.delete(name);
-            render_selected();
-        });
-        render_selected();
-    }
-
-    function render_selected() {
-        const rows = Array.from(selected.values());
-        const qty = rows.reduce((sum, row) => sum + flt(row.pending_qty), 0);
-        const pcs = rows.reduce((sum, row) => sum + cint(row.pending_pieces), 0);
-        const html = rows.length
-            ? `<p>${__("{0} rows ticked: {1} pcs, {2}. They stay ticked when you change the filters.", [rows.length, pcs, flt(qty, 3)])}</p>
-               <div style="max-height:25vh;overflow:auto"><table class="table table-bordered table-condensed">
-               <thead>${header().replace('<input type="checkbox" class="madhav-mr-all">', "")}</thead><tbody>${rows
-                    .map((row) => line(row, `<a class="madhav-mr-untick" data-name="${esc(row.name)}" title="${__("Remove")}">&times;</a>`))
-                    .join("")}</tbody></table></div>`
-            : `<p class="text-muted">${__("Nothing ticked yet.")}</p>`;
-        d.fields_dict.selected_html.$wrapper.html(html);
-        d.fields_dict.selected_html.$wrapper.find(".madhav-mr-untick").on("click", function () {
-            selected.delete($(this).attr("data-name"));
-            render();
-        });
-        d.set_primary_action(rows.length ? __("Get Items ({0})", [rows.length]) : __("Get Items"), d.primary_action);
-    }
-
-    d.show();
-    load();
 }
+
+// Team feedback 23 (24 Dec 2026): Section Weight is the item's own (Item > Section Weight), no longer
+// worked out from qty, pieces and length. The server sets it on Save too.
+frappe.ui.form.on("Purchase Receipt Item", {
+    item_code(frm, cdt, cdn) {
+        const item_code = locals[cdt][cdn].item_code;
+        if (!item_code) return;
+        frappe.db.get_value("Item", item_code, "weight_per_meter").then((r) => {
+            const weight = flt((r.message || {}).weight_per_meter);
+            const row = (locals[cdt] || {})[cdn];
+            if (weight && row && row.item_code === item_code) frappe.model.set_value(cdt, cdn, "section_weight", weight);
+        });
+    },
+});
 
 // MAD-247 (team, 22 Dec 2026): the ingot rate is on the Blanket Order, the processing charge
 // (Trading Processing Charge: supplier, grade, section, size) is added on the Purchase Receipt.

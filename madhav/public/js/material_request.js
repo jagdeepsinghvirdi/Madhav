@@ -24,111 +24,68 @@ frappe.ui.form.on('Material Request', {
 			);
 		}
 	},
+	// Team feedback 23 (24 Dec 2026, point 9): order lines in one wide table with a filter under each
+	// column, instead of the narrow list of orders that loaded 20 at a time.
 	get_items_from_sales_order: function (frm) {
-		let opts = {
-			method: "madhav.doc_events.material_request.make_material_request",
-			source_doctype: "Sales Order",
-			target: frm,
-			allow_child_item_selection: 1,
-			child_fieldname: "items",
-			child_columns: [
-				"item_code",
-				"item_name",
-				"qty",
-				"uom",
-				"rate",
-				"length_size",
-				"pieces",
-				"assorted_length",
-				"delivery_date"
+		return madhav.row_picker({
+			title: __("Get Items From Sales Order"),
+			key: "name",
+			fields: [
+				{
+					fieldtype: "Link", fieldname: "customer", label: __("Customer"), options: "Customer",
+					default: frm.doc.customer || undefined,
+				},
+				{ fieldtype: "Column Break" },
+				{
+					fieldtype: "Link", fieldname: "sales_order", label: __("Sales Order"), options: "Sales Order",
+					get_query: () => ({ filters: { docstatus: 1, company: frm.doc.company } }),
+				},
+				{ fieldtype: "Column Break" },
+				{ fieldtype: "Date", fieldname: "delivery_date", label: __("Delivery Date up to") },
 			],
-			setters: {
-				customer: frm.doc.customer || undefined,
-				delivery_date: undefined,
-			},
-			get_query_filters: {
-				docstatus: 1,
-				status: ["not in", ["Closed", "On Hold"]],
-				per_delivered: ["<", 99.99],
-				company: frm.doc.company,
-			},
-		};
-
-		// Build the query args same as standard map_current_doc
-		let query_args = {};
-		if (opts.get_query_filters) {
-			query_args.filters = opts.get_query_filters;
-		}
-		if (opts.get_query_method) {
-			query_args.query = opts.get_query_method;
-		}
-		if (query_args.filters || query_args.query) {
-			opts.get_query = () => query_args;
-		}
-
-		// Create the dialog manually so we can override the action
-		const d = new frappe.ui.form.MultiSelectDialog({
-			doctype: opts.source_doctype,
-			target: opts.target,
-			date_field: opts.date_field || undefined,
-			setters: opts.setters,
-			get_query: opts.get_query,
-			add_filters_group: 1,
-			allow_child_item_selection: opts.allow_child_item_selection,
-			child_fieldname: opts.child_fieldname,
-			child_columns: opts.child_columns,
-			size: opts.size,
-			action: function(selections, args) {
-				let values = selections;
-				if (values.length === 0) {
-					frappe.msgprint(__("Please select {0}", [opts.source_doctype]));
-					return;
-				}
-
-				// Capture filter criteria from the dialog's filter area
-				let filter_criteria = {};
-				if (d.filter_area && d.filter_area.filter_list) {
-					d.filter_area.filter_list.get_filters().forEach(f => {
-						// f = [fieldname, condition, value, doctype]
-						if (f[0] && f[2] !== undefined && f[2] !== "") {
-							filter_criteria[f[0]] = {
-								condition: f[1],
-								value: f[2]
-							};
-						}
-					});
-				}
-
-				// Build args to pass to server
-				let call_args = {
-					"method": opts.method,
-					"source_names": values,
-					"target_doc": cur_frm.doc,
-					"args": {
-						filtered_children: args ? args.filtered_children : [],
-						filter_criteria: filter_criteria
-					}
-				};
-
-				d.dialog.hide();
-
-				// Call the mapper directly (same as _map in standard code)
+			columns: [
+				{ key: "sales_order", label: __("Sales Order"), width: 130 },
+				{ key: "customer_name", label: __("Customer Name"), width: 210 },
+				{ key: "po_no", label: __("Customer PO No"), width: 140 },
+				{ key: "delivery_date", label: __("Delivery Date"), type: "Date", width: 105 },
+				{ key: "item_code", label: __("Item Code"), width: 90 },
+				{ key: "item_name", label: __("Item Name"), width: 200 },
+				{ key: "length_size", label: __("Length"), type: "Float", width: 75 },
+				{ key: "assorted_length", label: __("Assorted Length"), width: 110 },
+				{ key: "pending_pieces", label: __("Pcs"), type: "Int", width: 65 },
+				{ key: "pending_qty", label: __("Qty"), type: "Float", width: 80 },
+				{ key: "rate", label: __("Rate"), type: "Float", width: 85 },
+			],
+			empty: __("No trading order lines are left to request with these filters."),
+			note: (rows) => __("{0} lines ticked: {1} pcs, {2} t", [
+				rows.length, rows.reduce((sum, r) => sum + cint(r.pending_pieces), 0), flt(rows.reduce((sum, r) => sum + flt(r.pending_qty), 0), 3),
+			]),
+			fetch: (values) => frappe.xcall("madhav.doc_events.material_request.pending_order_lines", {
+				filters: { ...values, company: frm.doc.company },
+				exclude_rows: (frm.doc.items || []).map((row) => row.sales_order_item).filter(Boolean),
+			}),
+			action(keys, dialog, rows) {
 				frappe.call({
 					type: "POST",
-					method: 'frappe.model.mapper.map_docs',
-					args: call_args,
-					callback: function(r) {
-						if (!r.exc) {
-							frappe.model.sync(r.message);
-							cur_frm.dirty();
-							cur_frm.refresh();
-						}
-					}
+					method: "frappe.model.mapper.map_docs",
+					args: {
+						method: "madhav.doc_events.material_request.make_material_request",
+						source_names: [...new Set(rows.map((row) => row.sales_order))],
+						target_doc: frm.doc,
+						args: { filtered_children: keys, filter_criteria: {} },
+					},
+					freeze: true,
+					freeze_message: __("Adding the rows..."),
+					callback(r) {
+						if (r.exc) return;
+						frappe.model.sync(r.message);
+						frm.dirty();
+						frm.refresh();
+						dialog.hide();
+					},
 				});
 			},
 		});
-
-		return d;
 	},
 })
 

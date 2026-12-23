@@ -37,3 +37,14 @@ frappe.ui.form.on("Blanket Order", {
         }
     },
 });
+
+// MAD-247 (team feedback 23, 24 Dec 2026): the way to the price list of processing charges, for the supplier.
+frappe.ui.form.on("Blanket Order", {
+    refresh(frm) {
+        if (frm.doc.blanket_order_type !== "Purchasing" || !frm.doc.supplier) return;
+        if (!frappe.model.can_read("Trading Processing Charge")) return;
+        frm.add_custom_button(__("Processing Charges"), () =>
+            frappe.set_route("List", "Trading Processing Charge", { supplier: frm.doc.supplier, disabled: 0 })
+        );
+    },
+});

@@ -12,6 +12,9 @@ purchase receipt."
 * The row keeps its Blanket Order line, the two parts of the rate and a sentence saying how the rate
   was made. On Save the rate is made again only when something it depends on has changed (item,
   line, charge, unit); a rate typed by hand is kept and the row says so (``set_rates``).
+* The charge is the one valid on the day the Blanket Order was made, not on the receipt's date: a
+  changed charge applies only to Blanket Orders made on or after its Valid From (team feedback 23,
+  24 Dec 2026; ``charge_date``).
 * No charge found: the rate is left as it is, the row and a message say why.
 * Rows from a Purchase Order, returns and rows without a Blanket Order are never touched.
 * The Blanket Order counts these receipts as ordered (``received_without_order``, used by
@@ -99,7 +102,7 @@ def open_lines(supplier, company, posting_date=None, exclude_receipt=None, keep=
 				["company", "=", company],
 				*open_filter(),
 			],
-			fields=["name", "from_date", "to_date"],
+			fields=["name", "from_date", "to_date", "supplier", "creation"],
 			limit_page_length=0,
 		)
 	}
@@ -117,6 +120,7 @@ def open_lines(supplier, company, posting_date=None, exclude_receipt=None, keep=
 		if not line.no_limit and line.balance <= QTY_EPSILON and line.name not in keep:
 			continue
 		line.from_date, line.to_date = order.from_date, order.to_date
+		line.supplier, line.order_creation = order.supplier, order.creation
 		line.ended = bool(order.to_date and getdate(order.to_date) < getdate(posting_date))
 		out.append(line)
 	drafts = draft_qty([line.name for line in out], exclude_receipt)
@@ -161,8 +165,21 @@ def propose(rows, lines, choices=None):
 # The rate of a row
 # ----------------------------------------------------------------------
 
-def row_rate(supplier, posting_date, row, order, ingot_rate):
+def charge_date(line):
+	"""The day the line's Blanket Order was made. An order older than the supplier's first charge
+	takes that first charge (there is no older one)."""
+	made = getdate(line.get("order_creation"))
+	starts = frappe.get_all(
+		"Trading Processing Charge", filters={"supplier": line.supplier, "disabled": 0}, pluck="valid_from"
+	)
+	if starts and all(starts):
+		return max(made, min(getdate(d) for d in starts))
+	return made
+
+
+def row_rate(supplier, date, row, order, ingot_rate):
 	"""{ingot, charge, rate, reason, note, basis} of a receipt row against a Blanket Order line.
+	``date``: which charge applies (``charge_date``).
 	``rate`` (in the row's unit) is None when there is no charge, with the ``reason``."""
 	out = frappe._dict(ingot=flt(ingot_rate), charge=None, rate=None, reason=None)
 	stock_uom = row.get("stock_uom") or frappe.get_cached_value("Item", row.item_code, "stock_uom")
@@ -173,7 +190,7 @@ def row_rate(supplier, posting_date, row, order, ingot_rate):
 	elif not out.ingot:
 		out.reason = _("the Blanket Order has no rate")
 	else:
-		found = find_charge(supplier, row.item_code, posting_date)
+		found = find_charge(supplier, row.item_code, date)
 		out.reason = found.reason
 	if found.charge is None:
 		out.note = _("Ingot rate {0} ({1}). No processing charge added: {2}. The rate was left as it is.").format(
@@ -201,7 +218,7 @@ def order_lines(names):
 		r.name: r
 		for r in frappe.db.sql(
 			f"""select boi.name, boi.parent, boi.item_code, boi.item_name, boi.rate, boi.qty, boi.ordered_qty,
-				bo.supplier, bo.company, bo.docstatus, bo.blanket_order_type, {status} as status
+				bo.supplier, bo.company, bo.creation as order_creation, bo.docstatus, bo.blanket_order_type, {status} as status
 			from `tabBlanket Order Item` boi
 			join `tabBlanket Order` bo on bo.name = boi.parent
 			where boi.name in %(names)s""",
@@ -241,7 +258,7 @@ def set_rates(doc, method=None):
 	for row in rows:
 		line = lines.get(row.get(LINE))
 		check_line(doc, row, line)
-		made = row_rate(doc.supplier, doc.get("posting_date"), row, line.parent, line.rate)
+		made = row_rate(doc.supplier, charge_date(line), row, line.parent, line.rate)
 		same = row.get(BASIS) == made.basis
 		label = _("Row {0}, {1}").format(row.idx, row.get("item_name") or row.item_code)
 		row.set(INGOT, made.ingot)
@@ -335,7 +352,7 @@ def preview(doc, lines, choices=None):
 	out = []
 	for row in rows:
 		line = by_name.get(plan[row.name])
-		made = row_rate(doc.supplier, doc.get("posting_date"), row, line.parent, line.rate) if line else frappe._dict()
+		made = row_rate(doc.supplier, charge_date(line), row, line.parent, line.rate) if line else frappe._dict()
 		out.append(
 			{
 				"name": row.name,

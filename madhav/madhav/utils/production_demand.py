@@ -39,7 +39,9 @@ from frappe.utils import cint, flt
 
 # Reservations that come from stock not produced for that order line.
 # The Production Plan rule subtracts them on top of the planned quantity.
-FREE_STOCK_SOURCES = ("Batch Wise Reservation Tool", "Party Transfer")
+# Stock Upload: team feedback 23 (24 Dec 2026): uploaded stock reserved for a line must not be planned
+# again, "like batch-wise reservation and Party Transfer".
+FREE_STOCK_SOURCES = ("Batch Wise Reservation Tool", "Party Transfer", "Stock Upload")
 
 # Reservations that are the output of the line's own Work Orders.
 PRODUCTION_SOURCES = ("Finish Work Order", "Stock Transfer")

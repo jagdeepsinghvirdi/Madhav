@@ -14,7 +14,7 @@ from frappe.utils import cint, flt, nowdate
 from madhav.madhav.utils import mr_receipt
 
 COMPANY = "MADHAV UDYOG PRIVATE LIMITED"
-QI_RD = "Quality Inspection RD - MUPL"
+QI = "Quality Inspection - MUPL"  # trading; Quality Inspection RD is for items Madhav makes (feedback 23)
 FOR_MILL = "For Mill (EXTRA) - MUPL"
 
 
@@ -159,7 +159,7 @@ class TestDialogAndMapping(MrReceiptCase):
 		self.assertAlmostEqual(flt(first.stock_qty), flt(plain.stock_qty), 3)
 		self.assertEqual(cint(first.pieces), cint(plain.pieces))
 		self.assertEqual(first.warehouse, self.plain.warehouse)
-		self.assertEqual(second.warehouse, QI_RD)
+		self.assertEqual(second.warehouse, QI)
 		self.assertEqual(cint(second.quality_required), 1)
 
 	def test_the_blank_row_of_a_new_receipt_is_dropped(self):
@@ -189,7 +189,7 @@ class TestDialogAndMapping(MrReceiptCase):
 
 
 class TestRoutingOnSave(MrReceiptCase):
-	def test_qc_line_to_quality_inspection_rd_and_extra_row_to_for_mill(self):
+	def test_qc_line_to_quality_inspection_and_extra_row_to_for_mill(self):
 		pr = self.new_receipt([self.mr_plain.items[0].name, self.mr_qc.items[0].name])
 		# the user puts the QC row in Finished Goods and adds extra material by hand
 		pr.items[1].warehouse = self.plain.warehouse
@@ -198,7 +198,15 @@ class TestRoutingOnSave(MrReceiptCase):
 			"pieces": 2, "warehouse": self.plain.warehouse, "branch": pr.branch, "cost_center": pr.cost_center,
 		})
 		pr.insert()
-		self.assertEqual([d.warehouse for d in pr.items], [self.plain.warehouse, QI_RD, FOR_MILL])
+		self.assertEqual([d.warehouse for d in pr.items], [self.plain.warehouse, QI, FOR_MILL])
+
+	def test_a_draft_saved_before_goes_to_the_right_warehouse_on_its_next_save(self):
+		pr = self.new_receipt([self.mr_qc.items[0].name])
+		pr.insert()
+		frappe.db.set_value("Purchase Receipt Item", pr.items[0].name, "warehouse", "Quality Inspection RD - MUPL")
+		pr.reload()
+		pr.save()
+		self.assertEqual(pr.items[0].warehouse, QI)
 
 	def test_a_receipt_without_request_rows_is_left_alone(self):
 		pr = frappe.new_doc("Purchase Receipt")
@@ -231,8 +239,8 @@ class TestSubmit(MrReceiptCase):
 		entries = frappe.get_all("Serial and Batch Entry", {"parent": sre.name}, ["batch_no", "qty", "pieces"])
 		batch = frappe.db.get_value("Serial and Batch Entry", {"parent": row.serial_and_batch_bundle}, "batch_no")
 		self.assertEqual([(e.batch_no, cint(e.pieces)) for e in entries], [(batch, cint(row.pieces))])
-		# the QC line waits in Quality Inspection RD, unreserved
-		self.assertEqual(qc_row.warehouse, QI_RD)
+		# the QC line waits in Quality Inspection, unreserved
+		self.assertEqual(qc_row.warehouse, QI)
 		# the request counts what came, over-receipt allowed
 		mr = frappe.get_doc("Material Request", self.mr_plain.name)
 		self.assertAlmostEqual(flt(mr.items[0].received_qty), flt(row.stock_qty), 3)

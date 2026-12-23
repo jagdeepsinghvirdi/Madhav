@@ -51,14 +51,14 @@ doctype_js = {
     "Sales Invoice": "public/js/sales_invoice.js",
     "Work Order": "public/js/work_order.js",
     "Production Plan": "public/js/production_plan.js",
-    "Material Request": "public/js/material_request.js",
+    "Material Request": ["public/js/row_picker.js", "public/js/material_request.js"],
     "Quality Inspection": "public/js/quality_inspection.js",
     "Delivery Note": "public/js/delivery_note.js",
     "Purchase Order": "public/js/purchase_order.js",
     # MAD-244: raw-material check (Verify button) on both
     "Purchase Invoice": ["public/js/purchase_invoice.js", "public/js/rm_verification.js"],
     "Journal Entry": "public/js/journal_entry.js",
-    "Purchase Receipt": ["public/js/purchase_receipt.js", "public/js/rm_verification.js"],
+    "Purchase Receipt": ["public/js/row_picker.js", "public/js/purchase_receipt.js", "public/js/rm_verification.js"],
     "Stock Reservation Entry": "public/js/stock_reservation_entry.js",
     "Payment Entry": "public/js/payment_entry.js",
     # Team item 8 (16 Dec 2026): Status > Hold / Close / Re-open
@@ -279,6 +279,8 @@ doc_events = {
             # MAD-229: from an own unit, from the start date: an internal transfer, not a purchase.
             "madhav.madhav.utils.own_units.set_internal_transfer",
             "madhav.doc_events.purchase_receipt.auto_calculation",
+            # Team feedback 23: section weight from the item
+            "madhav.doc_events.purchase_receipt.set_section_weight",
             "madhav.doc_events.purchase_receipt.prevent_edit_after_quality_inspection",
             # MAD-247: rate of a row against a Blanket Order = ingot rate + processing charge
             "madhav.madhav.utils.blanket_receipt.set_rates",
@@ -287,7 +289,7 @@ doc_events = {
             # MAD-244: raw-material check needed / cleared when the rows change
             "madhav.madhav.utils.rm_verification.validate",
             # MAD-256: rows from a Material Request for an order line: QC line to Quality
-            # Inspection RD, other lines to the line's warehouse, extra rows to For Mill (EXTRA)
+            # Inspection, other lines to the line's warehouse, extra rows to For Mill (EXTRA)
             "madhav.madhav.utils.mr_receipt.route_rows"],
         "before_submit": [
             # MAD-244: raw-material rows checked (Verify) before Submit
@@ -441,6 +443,7 @@ doc_events = {
     #     "on_submit": "madhav.doc_events.material_request.round_off_stock_qty"
     # }
     "Quality Inspection": {
+        "before_validate": "madhav.doc_events.quality_inspection.fill_sample_size",
         "on_submit": "madhav.doc_events.quality_inspection.update_purchase_receipt_quantities",
         "validate": "madhav.doc_events.quality_inspection.validate"
     },
