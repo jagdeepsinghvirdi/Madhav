@@ -16,6 +16,8 @@ MU/RM/26-27/3272", against the bank), one line for any unallocated part, and one
 against that account. The amounts add up to the ledger's own figure, so the balance is the General Ledger's.
 Team feedback 21 (21 Dec, their Table 1): a sales invoice line's Remarks show its Sales Order (else the customer's
 order), a credit note's the original invoice, never the invoice's own remarks (driver's name and phone).
+Team feedback 22 (22 Dec): the tick "One Line per Receipt" puts the invoices of a receipt back on one line, whose
+Remarks list all of them; the TDS and discount lines stay on their own.
 Nothing is posted or changed.
 """
 
@@ -23,7 +25,7 @@ from collections import OrderedDict
 
 import frappe
 from frappe import _
-from frappe.utils import flt, formatdate, getdate
+from frappe.utils import cint, flt, formatdate, getdate
 
 
 def execute(filters=None):
@@ -61,7 +63,8 @@ def get_data(filters):
 		filters,
 		as_dict=True,
 	)
-	lines = split_receipts(rows, frappe.get_cached_value("Company", filters.company, "default_currency") or "INR")
+	lines = split_receipts(rows, frappe.get_cached_value("Company", filters.company, "default_currency") or "INR",
+		one_line=cint(filters.get("one_line_per_receipt")))
 
 	out = [{"account": _("Opening"), "debit": opening if opening > 0 else 0, "credit": -opening if opening < 0 else 0,
 		"balance": opening, "bold": 1}]
@@ -201,7 +204,7 @@ def _num(amount):
 	return ("%.2f" % abs(flt(amount, 2))).rstrip("0").rstrip(".")
 
 
-def split_receipts(rows, currency="INR"):
+def split_receipts(rows, currency="INR", one_line=False):
 	"""GL rows in order. The party rows of each Payment Entry (per party account) become:
 	- one line per voucher it settles (Credit = the amount settled, against the bank, Remarks "Amount INR x
 	  against Sales Invoice y"), as its Payment Ledger records them;
@@ -209,7 +212,8 @@ def split_receipts(rows, currency="INR"):
 	- one line per deduction account (TDS, discount), against that account.
 	ERPNext's allocation to a voucher includes the deductions, so the deductions are taken off the bank lines,
 	starting from the last voucher settled (the earlier ones keep their full amount). All lines of a receipt add up
-	to the General Ledger's own figure for it, so the running balance is the General Ledger's."""
+	to the General Ledger's own figure for it, so the running balance is the General Ledger's.
+	one_line: the lines per voucher are added up in one line against the bank (see _in_one_line)."""
 	pe_names = {r.voucher_no for r in rows if r.voucher_type == "Payment Entry"}
 	pes, deductions = _deductions(pe_names)
 	allocations = _allocations(pe_names)
@@ -238,7 +242,7 @@ def split_receipts(rows, currency="INR"):
 		bank = (pe.paid_to if pe.payment_type == "Receive" else pe.paid_from) or r.against
 		for against, amount, remarks in _payment_lines(
 			r.voucher_no, g, [p for p in allocations.get(r.voucher_no, []) if p.account == r.account],
-			deductions.get(r.voucher_no, []), bank, currency,
+			deductions.get(r.voucher_no, []), bank, currency, one_line,
 		):
 			if not flt(amount, 2):
 				continue
@@ -247,7 +251,7 @@ def split_receipts(rows, currency="INR"):
 	return out
 
 
-def _payment_lines(pe_name, g, ple_rows, deductions, bank, currency):
+def _payment_lines(pe_name, g, ple_rows, deductions, bank, currency, one_line=False):
 	"""(against, credit amount, remarks) for the party rows of one Payment Entry; negative credit = debit."""
 	net = flt(g["credit"] - g["debit"], 2)  # > 0: the party is credited (a receipt)
 	sign = 1 if net >= 0 else -1
@@ -292,6 +296,9 @@ def _payment_lines(pe_name, g, ple_rows, deductions, bank, currency):
 		bank_lines.append([bank, on_account, None])
 	bank_lines[-1][1] += net - sum(b[1] for b in bank_lines) - sum(a for _acc, a in ded)
 
+	if one_line and lines:
+		return [(bank, *_in_one_line(bank_lines, currency))] + [(account, flt(amount, 2), None) for account, amount in ded]
+
 	result = []
 	for against, amount, line in bank_lines:
 		amount = flt(amount, 2)
@@ -305,6 +312,23 @@ def _payment_lines(pe_name, g, ple_rows, deductions, bank, currency):
 		result.append((against, amount, remarks))
 	result.extend((account, flt(amount, 2), None) for account, amount in ded)
 	return result
+
+
+def _in_one_line(bank_lines, currency):
+	"""(amount, remarks) of a receipt whose vouchers are shown on one line (team feedback 22, MAD-160): "In the
+	consolidated entry, the Remarks field should list the references of all invoices linked to that receipt"."""
+	amount = flt(sum(flt(b[1], 2) for b in bank_lines), 2)
+	by_type, on_account = OrderedDict(), 0.0
+	for _bank, part, line in bank_lines:
+		if line is None:
+			on_account += flt(part, 2)
+		else:
+			by_type.setdefault(line[0], []).append(line[1])
+	remarks = _("Amount {0} {1} against {2}").format(currency, _num(amount),
+		"; ".join(f"{_(vtype)} {', '.join(names)}" for vtype, names in by_type.items()))
+	if flt(on_account, 2):
+		remarks += " " + _("({0} {1} of it on account, not allocated to an invoice)").format(currency, _num(on_account))
+	return amount, remarks
 
 
 def get_columns():

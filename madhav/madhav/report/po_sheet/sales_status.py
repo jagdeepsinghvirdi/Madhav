@@ -30,7 +30,15 @@ def po_sheet_lines(filters, open_orders_only=False):
 
 
 def consolidate_by_order(lines):
-    """SO Consolidated Status: one row per order (one customer PO per order)."""
+    """SO Consolidated Status: one row per order (one customer PO per order).
+
+    Order and Dispatch Qty are the plain sums of the lines. RFD Qty is the sum of
+    the PO Sheet's RFD Qty and Order Balance Qty the sum of its SO Balance Qty
+    (settled by pieces), each line counted from 0 up (line_total_figure): the
+    same figures as the party summary, so the order rows of a party add up to
+    its party row (MAD-245, 21 Dec 2026). Before, Ready Qty was the PO Sheet's
+    Ready Qty (what was made) and Balance was Order Qty - Dispatch Qty.
+    """
     orders = OrderedDict()
     for r in lines:
         o = orders.get(r.get("sales_order"))
@@ -39,17 +47,14 @@ def consolidate_by_order(lines):
                 customer=r.get("customer"), party_name=r.get("party_name"),
                 sales_order=r.get("sales_order"), so_date=r.get("so_date"),
                 po_no=r.get("po_no"), po_date=r.get("po_date"),
-                order_qty=0, ready_qty=0, dispatch_qty=0, complete=True,
+                order_qty=0, ready_qty=0, dispatch_qty=0, balance_qty=0, complete=True,
             )
         o.order_qty += flt(r.get("total_weight"))
-        o.ready_qty += flt(r.get("ready_weight"))
+        o.ready_qty += line_total_figure(r, "rfd")
         o.dispatch_qty += flt(r.get("dispatch_weight"))
+        o.balance_qty += line_total_figure(r, "balance_weight")
         o.complete = o.complete and po_sheet.line_is_complete(r)
-    out = []
-    for o in orders.values():
-        o.balance_qty = o.order_qty - o.dispatch_qty
-        out.append(o)
-    return out
+    return list(orders.values())
 
 
 def filter_orders(orders, order_status):

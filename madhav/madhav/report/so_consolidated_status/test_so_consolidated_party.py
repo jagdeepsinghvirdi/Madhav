@@ -31,7 +31,7 @@ def fb20_lines():
 
 	L1: 10 t ordered, 8 t made, 1 t of it rejected in QC, 3 t reserved from For Mill, 4 t dispatched.
 	    Ready 8, RFD 8 + 3 - 1 - 4 = 6, balance 6.
-	L2: 5 t ordered, nothing made, 5.5 t dispatched (over-dispatched): balance -0.5, RFD -5.5.
+	L2: 5 t ordered, nothing made, 5.5 t dispatched (over-dispatched): balance and RFD 0 (were -0.5 and -5.5 until 22 Dec).
 	"""
 	wo = frappe._dict(name="WO-1", sales_order=SO.name, production_item="FG-1", sales_order_item="L1")
 	bulk = FakeBulk(
@@ -76,6 +76,24 @@ class TestPartyWise(FrappeTestCase):
 		balances = [flt(p["balance_qty"]) for p in parties]
 		self.assertEqual(balances, sorted(balances, reverse=True))
 
+		# MAD-245 (21 Dec 2026): the order rows (tick off) carry the same figures: RFD QTY and Balance of an
+		# order are its PO Sheet lines' RFD Qty and SO Balance Qty, and they add up to the party rows.
+		per_order = {}
+		for r in lines:
+			w = per_order.setdefault(r["sales_order"], [0.0, 0.0])
+			w[0] += max(0, flt(r["rfd"]))
+			w[1] += max(0, flt(r["balance_weight"]))
+		by_party = {}
+		for o in orders:
+			self.assertAlmostEqual(o.ready_qty, per_order[o.sales_order][0], places=6, msg=o.sales_order)
+			self.assertAlmostEqual(o.balance_qty, per_order[o.sales_order][1], places=6, msg=o.sales_order)
+			t = by_party.setdefault(o.customer, [0.0, 0.0, 0.0, 0.0])
+			for i, f in enumerate(("order_qty", "ready_qty", "dispatch_qty", "balance_qty")):
+				t[i] += flt(o.get(f))
+		for p in parties:
+			for i, f in enumerate(("order_qty", "ready_qty", "dispatch_qty", "balance_qty")):
+				self.assertAlmostEqual(p[f], by_party[p["customer"]][i], places=6, msg=(p["customer"], f))
+
 	def test_filter_on_the_report(self):
 		import os
 
@@ -89,7 +107,7 @@ class TestPartyWise(FrappeTestCase):
 		self.assertAlmostEqual(by_line["L1"]["ready_weight"], 8, 6)
 		self.assertAlmostEqual(by_line["L1"]["rfd"], 6, 6)
 		self.assertAlmostEqual(by_line["L1"]["balance_weight"], 6, 6)
-		self.assertAlmostEqual(by_line["L2"]["balance_weight"], -0.5, 6)
+		self.assertAlmostEqual(by_line["L2"]["balance_weight"], 0, 6)  # never below 0 (team, 22 Dec)
 		with patch.object(sales_status, "po_sheet_lines", return_value=lines):
 			cols, rows = report.execute({"order_status": "Incomplete", "summarize_party_wise": 1})
 		self.assertEqual(len(rows), 1)
@@ -104,8 +122,31 @@ class TestPartyWise(FrappeTestCase):
 		self.assertAlmostEqual(self._fb20_party()["ready_qty"], 6, 6)
 
 	def test_over_dispatched_line_does_not_reduce_the_balance(self):
-		# L1's 6 t still pending; L2's -0.5 t does not take it down to 5.5.
+		# L1's 6 t still pending; L2's 0.5 t sent beyond its qty does not take it down to 5.5.
 		self.assertAlmostEqual(self._fb20_party()["balance_qty"], 6, 6)
+
+	def test_order_view_shows_the_po_sheets_rfd_and_balance(self):
+		# MAD-245 (21 Dec 2026): tick off, the same order: RFD 6 (not Ready 8), balance 6 (not 15 - 9.5 = 5.5).
+		lines = fb20_lines()
+		with patch.object(sales_status, "po_sheet_lines", return_value=lines):
+			cols, rows = report.execute({"order_status": "Incomplete"})
+			party = report.execute({"order_status": "Incomplete", "summarize_party_wise": 1})[1][0]
+		self.assertEqual(len(rows), 1)
+		o = rows[0]
+		self.assertAlmostEqual(o.order_qty, 15, 6)
+		self.assertAlmostEqual(o.dispatch_qty, 9.5, 6)
+		self.assertAlmostEqual(o.ready_qty, 6, 6)
+		self.assertAlmostEqual(o.balance_qty, 6, 6)
+		for f in ("order_qty", "ready_qty", "dispatch_qty", "balance_qty"):
+			self.assertAlmostEqual(party[f], o[f], 6, f)
+
+	def test_column_is_named_rfd_qty_in_both_views(self):
+		for party_wise in (0, 1):
+			with patch.object(sales_status, "po_sheet_lines", return_value=[]):
+				cols = report.execute({"order_status": "Incomplete", "summarize_party_wise": party_wise})[0]
+			col = next(c for c in cols if c["fieldname"] == "ready_qty")
+			self.assertEqual(col["label"], "RFD QTY", party_wise)
+			self.assertNotIn("Ready Qty", [c["label"] for c in cols])
 
 	def test_sums_on_stand_in_lines(self):
 		lines = [

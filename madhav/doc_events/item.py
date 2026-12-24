@@ -48,3 +48,12 @@ def lock_inspection_required(doc, method=None):
 		+ _("Raw material that needs inspection is received with a Quality Inspection; ask an admin if the item really should not need one."),
 		title=_("Inspection setting is with the admin"),
 	)
+
+
+def tick_round_and_flat(doc, method=None):
+	"""Item before_insert (MAD-252, team, 22 Dec 2026): a new round or flat trading item is Sold by
+	Weight Only, like the ones on the team's lists. It can be unticked after."""
+	from madhav.madhav.utils.weight_only import ITEM_FIELD, is_round_or_flat_trading_item
+
+	if doc.meta.has_field(ITEM_FIELD) and is_round_or_flat_trading_item(doc):
+		doc.set(ITEM_FIELD, 1)

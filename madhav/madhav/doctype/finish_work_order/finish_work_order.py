@@ -10,7 +10,27 @@ from frappe.utils import now, nowdate, nowtime
 from frappe.utils import flt, cint
 from erpnext.stock.doctype.stock_reservation_entry.stock_reservation_entry import get_available_qty_to_reserve
 from madhav.madhav.utils.stock_piece_utils import absorb_rounding_dust
+from madhav.madhav.utils.close_sales_order import is_for_mill
+from madhav.madhav.utils.production_allowance import order_allowance, row_uses_order_allowance, rows_by_order
 from madhav.api import FINISHED_ORDER_STATUSES
+
+# MAD-253 (team, 21 Dec 2026): a row made into For Mill (EXTRA) is free stock,
+# not the order's. These row fields name the order or its customer.
+FOR_MILL_CLEARED_FIELDS = ("party", "party_name", "po_no", "sales_order", "old_sales_order")
+
+
+def clear_for_mill_party(row):
+    """Blank the customer and order on a row whose Target Warehouse is For Mill
+    (EXTRA). Returns True when something was cleared."""
+    if not is_for_mill(row.get("target_warehouse")):
+        return False
+    cleared = False
+    for field in FOR_MILL_CLEARED_FIELDS:
+        if row.get(field):
+            setattr(row, field, None)
+            cleared = True
+    return cleared
+
 
 # Finished output is treated as 97.5% of input. Required RM is therefore
 # (Total Work Order Qty + Scrap Qty) / 0.975; entered RM must be >= that.
@@ -443,6 +463,7 @@ class FinishWorkOrder(Document):
         silent = bool(self.flags.get("fwo_silent_autosave"))
         submitting = getattr(self, "_action", None) == "submit"
         self._set_validation_mode(collect=not silent and not submitting)
+        self.clear_for_mill_rows()
         self.apply_quality_inspection_warehouses()
         self.set_default_cost_center()
         self.set_row_calculations()
@@ -458,10 +479,18 @@ class FinishWorkOrder(Document):
         # red rows only; enforce them here so Save lists them and Submit
         # (validate runs again) still blocks anything that slipped through.
         self.validate_entry_values()
+        self.check_order_allowance()
         # RM is user-entered and split by ready/basis qty. All stock-readiness
         # errors (RM pool, scrap, WH, dimensions) run on manual Save below —
         # not on Fetch auto-save, and not delayed until Approve.
         self.validate_stock_readiness()
+
+    def clear_for_mill_rows(self):
+        """MAD-253: rows made into For Mill (EXTRA) carry no customer or order
+        (a row duplicated from an order's row kept them), so the stock is free:
+        no Sales Order length check, no Quality Inspection, no reservation."""
+        for row in self.pending_work_orders or []:
+            clear_for_mill_party(row)
 
     def set_rm_available_qty(self):
         """MAD-235: each raw-material row shows the item's free stock in its Source Warehouse
@@ -598,7 +627,9 @@ class FinishWorkOrder(Document):
                     title=frappe._("Invalid Entry"),
                 )
 
-            if not cint(row.make_it_unplanned):
+            if row_uses_order_allowance(row):
+                pass  # with the order's other rows, below (check_order_allowance)
+            elif not cint(row.make_it_unplanned):
                 # Strict cap, compared at stock precision: anything above
                 # Qty × (1 + overproduction %) is rejected, even 0.001
                 # (e.g. 0.462 at 100% → 0.924 allowed, 0.925 rejected).
@@ -668,6 +699,25 @@ class FinishWorkOrder(Document):
                     ),
                     title=frappe._("Invalid Entry"),
                 )
+
+    def check_order_allowance(self):
+        """Extra production of an order's rows stays within the order's 20 % (team
+        feedback 22, point 4), see order_allowance()."""
+        for sales_order, rows in rows_by_order(self.pending_work_orders).items():
+            limit = order_allowance(sales_order, rows)
+            if limit.extra <= limit.left + 0.0005:
+                continue
+            self._collect_save_error(
+                frappe._(
+                    "Pending Work Orders Row {0}: {1} t more than planned for Sales Order {2}, but only {3} t of the "
+                    "order's 20% extra ({4} t of its {5} t) is left. Lower Actual Ready Qty, or put the rest on a row "
+                    "with Make it unplanned."
+                ).format(
+                    ", ".join(str(r.idx) for r in rows), flt(limit.extra, 3), frappe.bold(sales_order),
+                    flt(limit.left, 3), flt(limit.pool, 3), flt(limit.ordered, 3),
+                ),
+                title=frappe._("More than the order's 20%"),
+            )
 
     def update_totals(self):
         total_wo_qty = 0
@@ -792,6 +842,9 @@ class FinishWorkOrder(Document):
         )
 
         if not sales_order:
+            return
+        if is_for_mill(warehouse):
+            # MAD-253: For Mill (EXTRA) stock stays free and unreserved.
             return
         from madhav.madhav.utils.extra_production import is_extra_production_order
 
@@ -2031,6 +2084,22 @@ class FinishWorkOrder(Document):
                 length=data.get("length"),
                 any_length=data.get("any_length"),
             )
+
+
+@frappe.whitelist()
+def work_order_party(work_order):
+    """Customer, PO and order of a Work Order, for a row moved out of For Mill
+    (EXTRA) again (MAD-253); as Fetch fills them."""
+    frappe.has_permission("Work Order", "read", work_order, throw=True)
+    wo = frappe.db.get_value("Work Order", work_order, ["sales_order", "customer", "po_no"], as_dict=True)
+    if not wo or not wo.sales_order:
+        return {}
+    return {
+        "sales_order": wo.sales_order,
+        "party": wo.customer,
+        "party_name": frappe.db.get_value("Sales Order", wo.sales_order, "customer_name"),
+        "po_no": wo.po_no,
+    }
 
 
 def stamp_fg_batch(batch_no, pwo):

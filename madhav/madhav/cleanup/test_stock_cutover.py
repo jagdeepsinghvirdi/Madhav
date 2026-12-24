@@ -205,15 +205,14 @@ def _count_file(rows):
 
 
 def _open_weight_only_line():
-	"""An open order line of a weight-only batch item with qty still to deliver (none where the tick is not there)."""
-	if not frappe.db.has_column("Item", "sold_by_weight_only"):
-		return []
+	"""An open order line of a weight-only batch item with qty still to deliver."""
 	return frappe.db.sql(
 		"""select soi.parent sales_order, soi.name, soi.item_code, soi.length_size from `tabSales Order Item` soi
 		join `tabSales Order` so on so.name = soi.parent join tabItem i on i.name = soi.item_code
 		where so.docstatus = 1 and so.status not in ('Closed', 'Completed', 'On Hold', 'Cancelled')
 			and i.sold_by_weight_only = 1 and i.has_batch_no = 1 and i.create_new_batch = 1 and i.disabled = 0
-			and soi.stock_qty - soi.delivered_qty > 1 and ifnull(soi.length_size, 0) > 0
+			and soi.stock_qty - greatest(soi.delivered_qty, ifnull(soi.stock_reserved_qty, 0)) > 1 and ifnull(soi.length_size, 0) > 0
+			and not exists (select 1 from `tabSales Order Item` o where o.parent = soi.parent and o.item_code = soi.item_code and o.name != soi.name)
 		order by so.name desc limit 1""", as_dict=True)
 
 

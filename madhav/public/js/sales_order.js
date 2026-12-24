@@ -502,7 +502,8 @@ frappe.ui.form.on('Sales Order', {
             frm: frm,
         });
     },
-    validate(frm) {
+    async validate(frm) {
+        await madhav_mark_weight_only_rows(frm);
         update_taxes_fields(frm);
         if (frm.is_new()) {  // Only set if new
             if (frm.doc.company === "MADHAV UDYOG PRIVATE LIMITED") {
@@ -1375,4 +1376,19 @@ function madhav_reopen_lines_dialog(frm) {
         },
     });
     d.show();
+}
+
+// Team feedback 22 (22 Dec 2026), MAD-252: round and flat items ask for Qty only, no length. "Assorted Length" is
+// mandatory on a row without a Length Size, except where the item is Sold by Weight Only. New rows take the tick from
+// the item; this covers rows made before, mapped rows and items ticked later, before the mandatory check of Save.
+async function madhav_mark_weight_only_rows(frm) {
+    const rows = (frm.doc.items || []).filter((d) => d.item_code && !flt(d.length_size) && !d.assorted_length
+        && !cint(d.sold_by_weight_only));
+    if (!rows.length || !frappe.meta.has_field("Sales Order Item", "sold_by_weight_only")) return;
+    const r = await frappe.db.get_list("Item", {
+        filters: { name: ["in", [...new Set(rows.map((d) => d.item_code))]], sold_by_weight_only: 1 },
+        fields: ["name"], limit: 0,
+    });
+    const ticked = new Set((r || []).map((d) => d.name));
+    rows.forEach((d) => { if (ticked.has(d.item_code)) d.sold_by_weight_only = 1; });
 }

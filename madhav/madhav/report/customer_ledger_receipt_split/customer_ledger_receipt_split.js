@@ -28,6 +28,10 @@ frappe.query_reports["Customer Ledger Receipt Split"] = {
             fieldname: "account", label: __("Account"), fieldtype: "Link", options: "Account",
             get_query: () => ({ filters: { company: frappe.query_report.get_filter_value("company"), is_group: 0 } }),
         },
+        {
+            // Team feedback 22 (22 Dec 2026): the invoices of a receipt on one line, all named in the Remarks.
+            fieldname: "one_line_per_receipt", label: __("One Line per Receipt"), fieldtype: "Check", default: 0,
+        },
     ],
     formatter(value, row, column, data, default_formatter) {
         value = default_formatter(value, row, column, data);
